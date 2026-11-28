@@ -130,6 +130,16 @@
       totals: { low: Number(totals.low) || 0, mid: Number(totals.mid) || 0, high: Number(totals.high) || 0 },
       overall: { low: Number(est.overall?.low) || 0, high: Number(est.overall?.high) || 0 },
       lots: (est.lots || []).map(lot => ({ label: lot.label, low: lot.low, high: lot.high })),
+      phases: (est.phases || []).map(phase => ({
+        step: phase.step,
+        label: phase.label,
+        milestone: phase.milestone,
+        sharePct: phase.sharePct,
+        low: phase.low,
+        mid: phase.mid,
+        high: phase.high,
+        cumulMid: phase.cumulMid
+      })),
       annexes: (est.annexes || []).map(item => ({ label: item.label, low: item.low, high: item.high })),
       materials: (est.materials || []).map(item => ({
         label: item.label,
@@ -351,6 +361,34 @@
       }
     } else {
       y = text(doc, 'Aucun poste détaillé disponible pour ce plan.', M, y, 9, { color: PALETTE.muted }) + 6;
+    }
+
+    // ---------- Phasage indicatif par étapes de chantier (décaissements FCFA) ----------
+    if (model.phases && model.phases.length) {
+      if (y > H - 95) { doc.addPage(); header(doc, model, 'Phasage chantier par tranches de décaissement'); y = 34; } else { y += 6; }
+      y = sectionTitle(doc, 'Phasage indicatif par étapes de chantier', y);
+      y = text(doc, 'Ventilation des travaux hors imprévus et taxes de permis en tranches d’avancement (ordre de grandeur non contractuel).',
+        M, y, 7.8, { color: PALETTE.muted, maxWidth: W - 2 * M }) + 4;
+      const phaseWorksLow = model.phases.reduce((s, p) => s + (Number(p.low) || 0), 0);
+      const phaseWorksHigh = model.phases.reduce((s, p) => s + (Number(p.high) || 0), 0);
+      const phaseWorksMid = model.phases.reduce((s, p) => s + (Number(p.mid) || 0), 0);
+      y = table(doc, [
+        { label: 'Étape / jalon', w: 72 },
+        { label: 'Part', w: 16, align: 'right' },
+        { label: 'Bas', w: 31, align: 'right' },
+        { label: 'Haut', w: 31, align: 'right' },
+        { label: 'Cumul méd.', w: 32, align: 'right' }
+      ], model.phases.map(p => [
+        `${p.step}. ${p.label} - ${p.milestone}`,
+        `${nf1.format(p.sharePct)} %`,
+        money(p.low),
+        money(p.high),
+        money(p.cumulMid)
+      ]), y, {
+        fontSize: 7.8,
+        totalRow: ['TOTAL TRAVAUX PHASÉS', '100 %', money(phaseWorksLow), money(phaseWorksHigh), money(phaseWorksMid)]
+      });
+      y += 4;
     }
 
     // ---------- Annexes, conditions, signatures ----------

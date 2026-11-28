@@ -16,9 +16,15 @@ Document A4 relié, produit localement (jsPDF local, aucun envoi du projet) :
 
 1. **Page de garde** — cartouche du dossier (maître d'ouvrage, localisation, agence, phase, indice, date), synthèse des surfaces, standing retenu, enveloppe travaux en fourchette (bas – haut, mi-point, ordre de grandeur au m²), total par lot ;
 2. **Bordereau quantitatif estimatif** — un poste par ligne (désignation, quantité, unité, prix unitaire, montant), prix non sourcés signalés par un astérisque, total des postes ;
-3. **Annexes et enveloppe globale**, puis **conditions et réserves** (TTC/HT, fourchette indicative, hors foncier et honoraires, quantités géométriques, caractère non contractuel) et bloc **Bon pour accord** (maître d'ouvrage / architecte).
+3. **Phasage indicatif par étapes de chantier** — ventilation des travaux (hors imprévus et taxes de permis) en 5 tranches d'avancement (implantation & fondations, élévation & structure BA, mise hors d'eau, mise hors d'air & réseaux, finitions & livraison) avec fourchette basse/haute et cumul médian ; affiché dans l'éditeur, le devis PDF, le livret de réunion et le cockpit 3D (strictement soumis à `meta.budgetShared`) ;
+4. **Annexes et enveloppe globale**, puis **conditions et réserves** (TTC/HT, fourchette indicative, hors foncier et honoraires, quantités géométriques, caractère non contractuel) et bloc **Bon pour accord** (maître d'ouvrage / architecte).
 
 Règles identiques à l'APS et au catalogue : **aucune mention légale n'est inventée**. Un champ non renseigné est masqué du cartouche et signalé en bas de page. Les montants restent une **fourchette d'avant-projet**, jamais un engagement de prix.
+
+## Équivalent EUR (parité fixe) & Bilan promoteur (`js/promoterAnalysis.js`)
+
+- **Parité officielle FCFA / EUR** : `CostEstimate.EUR_PARITY_XAF` (`655,957 FCFA = 1 EUR`, parité fixe CEMAC/BEAC) permet d'afficher un repère indicatif en euros dans l'éditeur et le cockpit (soumis au même verrou `meta.budgetShared` pour les clients invités).
+- **Bilan promoteur & rentabilité** : dans la fenêtre *Estimation FCFA* de l'éditeur, le panneau *Bilan promoteur & rentabilité* calcule en direct le prix de revient complet sur `1` à `N` unités (travaux, foncier, études/commercialisation, frais financiers), la marge prévisionnelle VEFA, le point mort de pré-commercialisation ainsi que le rendement locatif brut/net et le délai de retour. Le bouton **Bilan promoteur PDF** génère une fiche A4 locale (`pdfSafe()`, mention « non contractuel »).
 
 ### Diffusion à l'invité : `meta.budgetShared`
 

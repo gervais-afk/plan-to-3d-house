@@ -195,7 +195,7 @@ img {
     linear-gradient(90deg, rgba(216, 199, 160, 0.07) 1px, transparent 1px);
   background-size: 28px 28px;
   display: flex;
-  justify-content: flex-end;
+  justify-content: center;
   align-items: center;
 }
 .cover-drawing svg {

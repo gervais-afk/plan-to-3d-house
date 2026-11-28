@@ -35,6 +35,7 @@ class ClientDecisions {
     this.requestForm = document.getElementById('approval-request-form');
     this.comment = document.getElementById('approval-comment');
     this.returnButton = document.getElementById('approval-return');
+    this.pvButton = document.getElementById('approval-pv');
     this.card.hidden = false;
     this.cardProject.textContent = HOUSE_DATA.meta?.name || this.variants.project;
     this.approveButton.addEventListener('click', () => {
@@ -58,6 +59,37 @@ class ClientDecisions {
     this.returnButton.addEventListener('click', () => {
       if (this.item && !this.item.modelChanged) this.variants.apply(this.item.variant);
     });
+    if (this.pvButton) {
+      this.pvButton.addEventListener('click', () => {
+        if (this.item) void this.downloadPV(this.item, this.pvButton, this.cardStatus);
+      });
+    }
+  }
+
+  async downloadPV(item, button, statusNode) {
+    if (!item || !window.ValidationPvPdf) {
+      if (statusNode) statusNode.textContent = 'Module PV de validation indisponible.';
+      return;
+    }
+    const targetStatus = statusNode || this.status;
+    if (button) button.disabled = true;
+    if (targetStatus) targetStatus.textContent = 'Génération du procès-verbal PDF…';
+    try {
+      const isClient = Boolean(this.role && this.role !== 'architect');
+      const budgetVisible = !isClient || HOUSE_DATA?.meta?.budgetShared === true;
+      const cabinet = window.PdfIdentity?.loadCabinetProfile ? window.PdfIdentity.loadCabinetProfile() : null;
+      const { filename } = await window.ValidationPvPdf.exportPDF(HOUSE_DATA, item, {
+        cabinet,
+        notes: Array.isArray(this.feedback?.notes) ? this.feedback.notes : [],
+        budgetVisible,
+        modelHash: item.modelHash
+      });
+      if (targetStatus) targetStatus.textContent = `Procès-verbal exporté (${filename}).`;
+    } catch (error) {
+      if (targetStatus) targetStatus.textContent = error.message || 'Impossible de générer le PV PDF.';
+    } finally {
+      if (button) button.disabled = false;
+    }
   }
 
   async portalRequest(endpoint, body) {
@@ -140,6 +172,8 @@ class ClientDecisions {
       field.setAttribute('aria-label', `Lien de validation pour ${item.variant.name}, expire le ${new Date(invitation.expiresAt).toLocaleString('fr-FR')}`);
       const copy = document.createElement('button');
       copy.type = 'button'; copy.className = 'btn-toggle btn-small'; copy.textContent = 'Copier le lien';
+      const copyMsg = document.createElement('button');
+      copyMsg.type = 'button'; copyMsg.className = 'btn-toggle btn-small'; copyMsg.textContent = 'Copier le message';
       const status = document.createElement('span');
       status.setAttribute('role', 'status');
       status.setAttribute('aria-live', 'polite');
@@ -152,7 +186,27 @@ class ClientDecisions {
           status.textContent = 'Copiez le lien sélectionné. Il expire et peut être révoqué dans le portail.';
         }
       });
-      result.replaceChildren(field, copy);
+      copyMsg.addEventListener('click', async () => {
+        const projectName = HOUSE_DATA?.meta?.name || this.variants.project;
+        const ref = item.id.slice(0, 8).toUpperCase();
+        const expiry = new Date(invitation.expiresAt).toLocaleString('fr-FR');
+        const msg = [
+          'Bonjour,',
+          `La version « ${item.variant.name} » (réf. ${ref}) du projet « ${projectName} » est prête pour votre validation :`,
+          field.value,
+          '',
+          'Ouvrez le lien sur téléphone ou ordinateur, examinez la vue 3D puis choisissez « Valider cette version » ou « Demander une modification ».',
+          `Ce lien expire le ${expiry}.`
+        ].join('\n');
+        try {
+          await navigator.clipboard.writeText(msg);
+          status.textContent = 'Message prêt pour WhatsApp / e-mail copié dans le presse-papiers.';
+        } catch {
+          field.focus(); field.select();
+          status.textContent = 'Copie automatique indisponible : copiez le lien sélectionné.';
+        }
+      });
+      result.replaceChildren(field, copy, copyMsg);
       result.setAttribute('role', 'group');
       result.setAttribute('aria-label', `Lien de validation ${item.variant.name}`);
       const note = document.createElement('span');
@@ -233,6 +287,10 @@ class ClientDecisions {
           changes.addEventListener('click', () => this.addChangeForm(row, item, changes));
         }
       }
+      if (window.ValidationPvPdf && (decision || this.role === 'architect')) {
+        const pvBtn = button('Télécharger le PV (PDF)');
+        pvBtn.addEventListener('click', () => { void this.downloadPV(item, pvBtn, this.status); });
+      }
       this.list.append(row);
     }
   }
@@ -284,11 +342,13 @@ class ClientDecisions {
       this.cardActions.hidden = true;
       this.requestForm.hidden = true;
       this.requestToggle.hidden = false;
+      if (this.pvButton) this.pvButton.hidden = !window.ValidationPvPdf;
       this.cardStatus.textContent = decision.type === 'approved'
         ? `Vous avez validé cette version le ${new Date(decision.decidedAt).toLocaleString('fr-FR')}. Votre réponse a été transmise à l’architecte.`
         : `Votre demande de modification a été transmise le ${new Date(decision.decidedAt).toLocaleString('fr-FR')}. L’architecte la retrouvera dans le dossier.`;
     } else {
       this.cardActions.hidden = false;
+      if (this.pvButton) this.pvButton.hidden = true;
       this.cardStatus.textContent = '';
     }
   }

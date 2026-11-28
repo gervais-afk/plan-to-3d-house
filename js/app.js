@@ -1294,6 +1294,14 @@ window.startProjectViewer = () => {
       const result=CostEstimate.estimate(HOUSE_DATA,settings),q=result.quantities,fmt=n=>new Intl.NumberFormat('fr-FR',{maximumFractionDigits:1}).format(n);
       estimateOutput.replaceChildren();
       const rows=[['Surface habitable',`${fmt(q.habitable)} m²`],['Annexes',`${fmt(q.annexes)} m²`],['Parpaings 15 / 20',`${fmt(result.materials.find(x=>x.id==='parpaing-15')?.quantity||0)} / ${fmt(result.materials.find(x=>x.id==='parpaing-20')?.quantity||0)} unités`],['Toiture estimée',`${fmt(q.roofArea)} m²`],['Carrelages',`${fmt(q.tiledArea)} m²`],['Budget indicatif',`${CostEstimate.formatXAF(result.total.low)} – ${CostEstimate.formatXAF(result.total.high)}`]];
+      if(typeof CostEstimate.formatEUR==='function'){
+        rows.push(['Équivalent EUR (parité fixe 655,957)',`${CostEstimate.formatEUR(result.total.low)} – ${CostEstimate.formatEUR(result.total.high)}`]);
+      }
+      if(Array.isArray(result.phases)&&result.phases.length){
+        for(const p of result.phases){
+          rows.push([`Étape ${p.step} · ${p.label} (${fmt(p.sharePct)} %)`,`${CostEstimate.formatXAF(p.low)} – ${CostEstimate.formatXAF(p.high)}`]);
+        }
+      }
       for(const [label,value] of rows){const line=document.createElement('p');line.append(Object.assign(document.createElement('span'),{textContent:label}),Object.assign(document.createElement('strong'),{textContent:value}));estimateOutput.append(line);}
       document.getElementById('atlas-bqe').onclick=()=>{const csv=CostEstimate.bordereauCSV(result,HOUSE_DATA.meta.name),url=URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download=`${PROJECT_SLUG}-bqe.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
       const bqeXlsxBtn=document.getElementById('atlas-bqe-xlsx');

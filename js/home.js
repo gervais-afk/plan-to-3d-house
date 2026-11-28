@@ -270,7 +270,7 @@ window.ProjectCoverReady = (() => {
     current = (index + activeViews.length) % activeViews.length;
     const version = ++pictureVersion;
     const shot = activeViews[current];
-    const focal = current === 0 ? presentation?.focal : null;
+    const focal = current === 0 && shot.fit !== 'contain' ? presentation?.focal : null;
     if (shot.fit === 'contain') cover.dataset.slideFit = 'contain';
     else delete cover.dataset.slideFit;
     if (coverStrip) {

@@ -5,19 +5,35 @@
  */
 const BioclimaticAudit = (() => {
   const CITIES = {
-    douala:  { name: 'Douala, Cameroun',  zone: 'Équatorial côtier chaud et humide', lat: 4.05,  priorities: ['Ventilation traversante naturelle', 'Débords de toiture & vérandas profondes', 'Protection façades Est/Ouest'] },
-    yaounde: { name: 'Yaoundé, Cameroun', zone: 'Tropical humide d’altitude',        lat: 3.85,  priorities: ['Ventilation nocturne traversante', 'Protection solaire Est/Ouest', 'Inertie thermique modérée'] },
-    abidjan: { name: 'Abidjan, Côte d’Ivoire', zone: 'Subéquatorial littoral humide', lat: 5.36, priorities: ['Brise marine traversante', 'Casquettes solaires & persiennes', 'Toiture ventilée'] },
-    dakar:   { name: 'Dakar, Sénégal',    zone: 'Tropical côtier sec / alizés',      lat: 14.72, priorities: ['Alizés dominants Nord-Ouest', 'Façades claires à forte albédo', 'Brise-soleil verticaux Ouest'] },
-    paris:   { name: 'Paris, France',     zone: 'Tempéré océanique',                 lat: 48.86, priorities: ['Apports solaires passifs Sud', 'Compacité thermique Nord', 'Protection surchauffe été Ouest'] }
+    douala:       { name: 'Douala, Cameroun',       zone: 'Équatorial côtier chaud et humide',   climateType: 'equatorial-humide', lat: 4.05,  recommendedOverhangM: 0.90, minCeilingM: 2.80, priorities: ['Ventilation traversante continue', 'Débords de toiture >= 0,90 m & vérandas profondes', 'Protection solaire façades Est/Ouest'] },
+    yaounde:      { name: 'Yaoundé, Cameroun',      zone: 'Équatorial d’altitude (collines)',    climateType: 'tropical-altitude', lat: 3.85,  recommendedOverhangM: 0.80, minCeilingM: 2.80, priorities: ['Ventilation nocturne traversante', 'Protection solaire Est/Ouest', 'Inertie thermique modérée'] },
+    'buea-kribi': { name: 'Buea / Kribi, Cameroun', zone: 'Équatorial maritime très pluvieux',   climateType: 'equatorial-humide', lat: 3.55,  recommendedOverhangM: 1.00, minCeilingM: 2.80, priorities: ['Débords généreux anti-pluie (>= 1,00 m)', 'Ventilation naturelle anti-humidité', 'Protection façades Est/Ouest'] },
+    ebolowa:      { name: 'Ebolowa, Cameroun',      zone: 'Équatorial forestier humide',         climateType: 'equatorial-humide', lat: 2.90,  recommendedOverhangM: 0.90, minCeilingM: 2.80, priorities: ['Ventilation traversante naturelle', 'Débords anti-pluie & vérandas abritées', 'Protection solaire Est/Ouest'] },
+    bafoussam:    { name: 'Bafoussam, Cameroun',    zone: 'Tropical d’altitude (hauts plateaux)', climateType: 'tropical-altitude', lat: 5.48,  recommendedOverhangM: 0.75, minCeilingM: 2.75, priorities: ['Équilibre ventilation / confort nocturne frais', 'Protection façades Ouest', 'Inertie thermique modérée'] },
+    bamenda:      { name: 'Bamenda, Cameroun',      zone: 'Tropical d’altitude (hauts plateaux)', climateType: 'tropical-altitude', lat: 5.96,  recommendedOverhangM: 0.75, minCeilingM: 2.75, priorities: ['Protection pluies battantes', 'Ventilation maîtrisée (nuits fraîches)', 'Ombrage façades Ouest'] },
+    ngaoundere:   { name: 'Ngaoundéré, Cameroun',   zone: 'Tropical d’altitude de transition',   climateType: 'tropical-altitude', lat: 7.32,  recommendedOverhangM: 0.75, minCeilingM: 2.80, priorities: ['Inertie thermique contre l’amplitude diurne', 'Protection solaire Est/Ouest', 'Ventilation nocturne'] },
+    garoua:       { name: 'Garoua, Cameroun',       zone: 'Soudano-sahélien chaud et sec',       climateType: 'soudano-sahelien',  lat: 9.30,  recommendedOverhangM: 0.80, minCeilingM: 3.00, priorities: ['Forte inertie thermique & murs clairs', 'Limiter strictement les baies Est/Ouest', 'Toiture isolée/ventilée et patio ombragé'] },
+    maroua:       { name: 'Maroua, Cameroun',       zone: 'Sahélien très chaud et sec',          climateType: 'soudano-sahelien',  lat: 10.60, recommendedOverhangM: 0.80, minCeilingM: 3.00, priorities: ['Forte inertie thermique & façades claires', 'Réduire au minimum les ouvertures Ouest', 'Hauteur sous plafond >= 3,00 m et sur-toiture ventilée'] },
+    abidjan:      { name: 'Abidjan, Côte d’Ivoire', zone: 'Subéquatorial littoral humide',       climateType: 'equatorial-humide', lat: 5.36,  recommendedOverhangM: 0.90, minCeilingM: 2.80, priorities: ['Brise marine traversante', 'Casquettes solaires & persiennes', 'Toiture ventilée'] },
+    dakar:        { name: 'Dakar, Sénégal',         zone: 'Tropical côtier sec / alizés',        climateType: 'soudano-sahelien',  lat: 14.72, recommendedOverhangM: 0.75, minCeilingM: 2.80, priorities: ['Alizés dominants Nord-Ouest', 'Façades claires à fort albédo', 'Brise-soleil verticaux Ouest'] },
+    paris:        { name: 'Paris, France',          zone: 'Tempéré océanique',                   climateType: 'tempere',           lat: 48.86, recommendedOverhangM: 0.30, minCeilingM: 2.50, priorities: ['Apports solaires passifs Sud', 'Compacité thermique Nord', 'Protection surchauffe été Ouest'] }
   };
 
   function detectCityKey(project) {
-    const raw = String(project?.meta?.location || project?.config?.city || 'douala').toLowerCase();
+    const estCity = String(project?.estimate?.city || '').toLowerCase().trim();
+    if (estCity && CITIES[estCity]) return estCity;
+    const raw = String(project?.meta?.location || project?.config?.city || estCity || 'douala').toLowerCase();
+    if (/maroua|extr[êe]me-nord/.test(raw)) return 'maroua';
+    if (/garoua|b[ée]nou[ée]/.test(raw)) return 'garoua';
+    if (/ngaound[ée]r[ée]|adamaoua/.test(raw)) return 'ngaoundere';
+    if (/bafoussam|ouest/.test(raw)) return 'bafoussam';
+    if (/bamenda|nord-ouest/.test(raw)) return 'bamenda';
+    if (/buea|kribi|limbe|sud-ouest/.test(raw)) return 'buea-kribi';
+    if (/ebolowa/.test(raw)) return 'ebolowa';
     if (/yaound/.test(raw)) return 'yaounde';
     if (/abidjan/.test(raw)) return 'abidjan';
     if (/dakar/.test(raw)) return 'dakar';
-    if (/paris|france|lyon|bordeaux/.test(raw)) return 'paris';
+    if (/paris|france|lyon|bordeaux|marseille/.test(raw)) return 'paris';
     return 'douala';
   }
 
@@ -192,11 +208,13 @@ const BioclimaticAudit = (() => {
     score = Math.max(25, Math.min(98, Math.round(score)));
 
     const recommendations = [];
-    if (isTropical && westRow && westRow.glazingRatioPct > 14) {
+    const isDryNorth = climate.climateType === 'soudano-sahelien';
+    const westThreshold = isDryNorth ? 10 : 14;
+    if (isTropical && westRow && westRow.glazingRatioPct > westThreshold) {
       recommendations.push({
         priority: 'Haute',
         theme: 'Protection solaire Ouest',
-        detail: `La façade Ouest présente ${westRow.glazingRatioPct}% de baies exposées au soleil bas d’après-midi. Ajoutez des brise-soleil verticaux bois/alu ou prolongez la casquette d’au moins 1,10 m.`
+        detail: `La façade Ouest présente ${westRow.glazingRatioPct}% de baies exposées au soleil bas d’après-midi (${climate.name}). Ajoutez des brise-soleil verticaux bois/alu ou prolongez la casquette d’au moins 1,10 m.`
       });
     }
     if (isTropical && eastRow && eastRow.glazingRatioPct > 16) {
@@ -206,11 +224,28 @@ const BioclimaticAudit = (() => {
         detail: `La façade Est compte ${eastRow.openingsCount} ouverture(s) (${eastRow.glazingRatioPct}%). Prévoyez des persiennes orientables ou une végétation filtrante (palmiers/haies hautes).`
       });
     }
-    if (overhang < 0.65 && isTropical) {
+    const targetOverhang = climate.recommendedOverhangM || 0.80;
+    if (overhang < Math.min(0.65, targetOverhang) && isTropical) {
       recommendations.push({
         priority: 'Haute',
         theme: 'Débords de toiture tropicaux',
-        detail: `Le débord actuel (${overhang.toFixed(2)} m) peut être porté à 0,80–1,20 m pour protéger les façades des pluies battantes et du rayonnement zénithal.`
+        detail: `Le débord actuel (${overhang.toFixed(2)} m) peut être porté à ${targetOverhang.toFixed(2)}–1,20 m pour protéger les façades des pluies battantes et du rayonnement zénithal.`
+      });
+    }
+    const minCeiling = climate.minCeilingM || 2.80;
+    if (isTropical && wallHeight < minCeiling) {
+      recommendations.push({
+        priority: isDryNorth ? 'Haute' : 'Moyenne',
+        theme: 'Hauteur sous plafond en climat chaud',
+        detail: `La hauteur sous plafond (${wallHeight.toFixed(2)} m) est inférieure au repère de confort ${minCeiling.toFixed(2)} m pour ${climate.name} : relever le volume facilite la stratification de l’air chaud.`
+      });
+    }
+    const roofType = String(project?.estimate?.roofType || project?.config?.roof?.type || '').toLowerCase();
+    if (isDryNorth && /galva|aluzinc|prelaquee|tole/.test(roofType)) {
+      recommendations.push({
+        priority: 'Haute',
+        theme: 'Isolation et sur-ventilation de toiture',
+        detail: `En climat ${climate.zone.toLowerCase()}, une couverture métallique (${roofType}) nécessite un faux-plafond isolé avec lame d’air ventilée pour éviter le rayonnement thermique intérieur.`
       });
     }
     const monoRooms = roomDiagnostics.filter(r => !r.crossVentilation);
@@ -247,8 +282,11 @@ const BioclimaticAudit = (() => {
 
     return {
       projectName: project?.meta?.name || 'Projet architectural',
+      cityKey,
       city: climate.name,
       climateZone: climate.zone,
+      climateType: climate.climateType || (isTropical ? 'equatorial-humide' : 'tempere'),
+      latitude: climate.lat,
       priorities: climate.priorities,
       northAngle,
       score,

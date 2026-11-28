@@ -138,3 +138,74 @@ test('Villa Serena : la surface de référence suit le métré et le total reste
   const totalPerM2 = e.total.mid / e.reference;
   assert.ok(totalPerM2 > 290000 && totalPerM2 < 290000 * 1.25, `total ${e.total.mid} (${Math.round(totalPerM2)} FCFA/m²)`);
 });
+
+test('Phasage chantier FCFA : 5 tranches dont la somme vaut exactement 100 % des travaux et suit toiture / R+1', () => {
+  const DevisPdf = require('../js/devisPdf.js');
+  const slab = CostEstimate.estimate(box, { standing: 'moyen', city: 'douala', roofType: 'dalle' });
+  const aluzinc = CostEstimate.estimate(box, { standing: 'moyen', city: 'douala', roofType: 'aluzinc' });
+
+  assert.equal(slab.phases.length, 5);
+  const worksLow = slab.lots[0].low + slab.lots[1].low;
+  const worksMid = slab.lots[0].mid + slab.lots[1].mid;
+  const worksHigh = slab.lots[0].high + slab.lots[1].high;
+
+  near(slab.phases.reduce((s, p) => s + p.share, 0), 1, 1e-9);
+  near(slab.phases.reduce((s, p) => s + p.low, 0), worksLow, 1e-6);
+  near(slab.phases.reduce((s, p) => s + p.mid, 0), worksMid, 1e-6);
+  near(slab.phases.reduce((s, p) => s + p.high, 0), worksHigh, 1e-6);
+  near(slab.phases[4].cumulMid, worksMid, 1e-6);
+
+  // Une dalle de couverture pèse plus lourd en mise hors d'eau qu'une couverture aluzinc.
+  assert.ok(slab.phases[2].share > aluzinc.phases[2].share, 'dalle > aluzinc sur la tranche hors d’eau');
+
+  // En R+1, la part élévation & structure augmente par rapport au plain-pied.
+  const rPlus1 = {
+    ...box,
+    rooms: [
+      ...box.rooms,
+      { id: 'ch-etage', level: 1, bounds: { xMin: 0, xMax: 5, zMin: 0, zMax: 5 }, habitable: true }
+    ]
+  };
+  const multi = CostEstimate.estimate(rPlus1, { standing: 'moyen', roofType: 'dalle' });
+  assert.ok(multi.phases[1].share > slab.phases[1].share, 'R+1 renforce la tranche élévation & structure BA');
+
+  // Le modèle DevisPdf expose directement ces 5 tranches.
+  const model = DevisPdf.buildModel(box, slab, {});
+  assert.equal(model.phases.length, 5);
+  near(model.phases[4].cumulMid, worksMid, 1e-6);
+});
+
+test('Delta FCFA sur finitions (ClientFinishes.estimateDelta) : calculé depuis les métrés réels et soumis à meta.budgetShared', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const ClientFinishes = require('../js/clientFinishes.js');
+
+  const origin = ClientFinishes.estimateDelta(box, { floor: '', facade: '' }, { CostEstimate });
+  assert.equal(origin.isOrigin, true);
+  assert.equal(origin.deltaMid, 0);
+  assert.equal(origin.projectedLow, origin.baseLow);
+
+  // Pierre & Chaux : oak (14 000 FCFA/m² sur 80 m² habitables) + stone (22 000 FCFA/m² sur 100,5 m² de mur extérieur).
+  const pierre = ClientFinishes.estimateDelta(box, { floor: 'oak', facade: 'stone' }, { CostEstimate });
+  assert.equal(pierre.isOrigin, false);
+  assert.equal(pierre.floorArea, 80);
+  near(pierre.facadeArea, 100.5, 0.1);
+  assert.equal(pierre.floorDelta, Math.round(80 * 14000));
+  assert.equal(pierre.facadeDelta, Math.round(100.5 * 22000));
+  assert.ok(pierre.deltaLow > 0 && pierre.deltaLow < pierre.deltaMid && pierre.deltaMid < pierre.deltaHigh);
+  assert.equal(pierre.projectedLow, pierre.baseLow + pierre.deltaLow);
+  assert.equal(pierre.projectedHigh, pierre.baseHigh + pierre.deltaHigh);
+  assert.ok(pierre.deltaPct > 0);
+
+  // Béton & Bois > Villa tropicale sur ce même projet.
+  const beton = ClientFinishes.estimateDelta(box, { floor: 'concrete', facade: 'timber' }, { CostEstimate });
+  const tropicale = ClientFinishes.estimateDelta(box, { floor: 'tile', facade: 'plaster' }, { CostEstimate });
+  assert.ok(beton.deltaMid > tropicale.deltaMid);
+
+  // Vérification du verrou de confidentialité dans clientTools.js.
+  const toolsSrc = fs.readFileSync(path.join(__dirname, '..', 'js/clientTools.js'), 'utf8');
+  assert.match(toolsSrc, /meta\?\.budgetShared === true/);
+  assert.match(toolsSrc, /ClientFinishes\.estimateDelta/);
+});
+
+

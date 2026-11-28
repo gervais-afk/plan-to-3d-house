@@ -152,3 +152,40 @@ test('BioclimaticAnalysis - ROOM_PREFERENCES définit préférences par pièce',
     assert.ok(typeof pref.minSunHours === 'number');
   }
 });
+
+// =========================================================================
+// CLIMAT CAMEROUN (ÉQUATORIAL HUMIDE & SOUDANO-SAHÉLIEN)
+// =========================================================================
+
+test('BioclimaticAnalysis - intègre le moteur tropical Cameroun par ville', () => {
+  const doualaProject = {
+    ...mockProject,
+    meta: { name: 'Villa Douala', location: 'Douala, Cameroun' },
+    config: { wallHeight: 3.0, roof: { overhang: 0.9 } }
+  };
+  const res = BioclimaticAnalysis.analyzeBioclimatic(doualaProject);
+
+  assert.strictEqual(res.climateProfile, 'tropical');
+  assert.match(res.city, /Douala/i);
+  assert.ok(res.tropical);
+  assert.strictEqual(res.tropical.cityKey, 'douala');
+  assert.strictEqual(res.tropical.climateType, 'equatorial-humide');
+  assert.strictEqual(res.tropical.facades.length, 4);
+  assert.ok(Array.isArray(res.recommendations) && res.recommendations.length > 0);
+});
+
+test('BioclimaticAnalysis - détecte Garoua/Maroua (climat sec) et alerte sur toiture métallique et HSP', () => {
+  const marouaProject = {
+    ...mockProject,
+    meta: { name: 'Maison Nord' },
+    estimate: { city: 'maroua', roofType: 'aluzinc' },
+    config: { wallHeight: 2.6, roof: { overhang: 0.3 } }
+  };
+  const res = BioclimaticAnalysis.analyzeBioclimatic(marouaProject);
+
+  assert.strictEqual(res.tropical.cityKey, 'maroua');
+  assert.strictEqual(res.tropical.climateType, 'soudano-sahelien');
+  assert.ok(res.recommendations.some(r => /toiture/i.test(r)), 'alerte isolation toiture métallique en climat sahélien');
+  assert.ok(res.recommendations.some(r => /hauteur sous plafond/i.test(r)), 'alerte HSP < 3,00 m à Maroua');
+});
+

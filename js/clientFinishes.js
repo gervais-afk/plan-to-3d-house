@@ -121,3 +121,73 @@ ClientFinishes.PALETTES = {
     note: 'Crépi clair réflectif · Carrelage frais anthracite · Enveloppe maîtrisée.'
   }
 };
+
+/** Surcoûts indicatifs en FCFA/m² (marché Cameroun, fourniture + pose, non contractuel). */
+ClientFinishes.FINISH_RATES_XAF = {
+  floor: {
+    '': 0,
+    tile: 3500,
+    oak: 14000,
+    concrete: 18000
+  },
+  facade: {
+    '': 0,
+    plaster: 1500,
+    timber: 16000,
+    stone: 22000
+  }
+};
+
+/**
+ * Calcule le delta budgétaire indicatif en FCFA d'une combinaison sols + façades
+ * à partir des surfaces réelles mesurées sur le projet (`CostEstimate.quantities`).
+ */
+ClientFinishes.estimateDelta = function estimateDelta(project, choice = {}, options = {}) {
+  const CE = options.CostEstimate
+    || (typeof window !== 'undefined' && window.CostEstimate)
+    || (typeof require === 'function' ? (() => { try { return require('./costEstimate.js'); } catch { return null; } })() : null);
+  if (!CE || !project) return null;
+
+  const floor = String(choice.floor || '');
+  const facade = String(choice.facade || '');
+  const floorRate = ClientFinishes.FINISH_RATES_XAF.floor[floor] ?? 0;
+  const facadeRate = ClientFinishes.FINISH_RATES_XAF.facade[facade] ?? 0;
+
+  const q = CE.quantities(project);
+  const base = CE.estimate(project, { standing: options.standing || 'moyen', ...(project.estimate || {}) });
+  const floorArea = Number(q.habitable || 0);
+  const facadeArea = Number(q.wall20 || 0);
+
+  const floorDelta = Math.round(floorArea * floorRate);
+  const facadeDelta = Math.round(facadeArea * facadeRate);
+  const deltaMid = floorDelta + facadeDelta;
+  const roundK = v => Math.round(v / 1000) * 1000;
+  const deltaLow = deltaMid > 0 ? Math.max(1000, roundK(deltaMid * 0.85)) : 0;
+  const deltaHigh = deltaMid > 0 ? Math.max(deltaLow, roundK(deltaMid * 1.15)) : 0;
+  const baseMid = Number(base.total?.mid || 0);
+  const baseLow = Number(base.total?.low || 0);
+  const baseHigh = Number(base.total?.high || 0);
+  const deltaPct = baseMid > 0 ? Math.round((deltaMid / baseMid) * 1000) / 10 : 0;
+
+  return {
+    floor,
+    facade,
+    floorArea: Math.round(floorArea * 10) / 10,
+    facadeArea: Math.round(facadeArea * 10) / 10,
+    floorDelta,
+    facadeDelta,
+    deltaLow,
+    deltaMid: roundK(deltaMid),
+    deltaHigh,
+    deltaPct,
+    baseLow,
+    baseHigh,
+    projectedLow: baseLow + deltaLow,
+    projectedHigh: baseHigh + deltaHigh,
+    isOrigin: deltaMid === 0
+  };
+};
+
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = ClientFinishes;
+}

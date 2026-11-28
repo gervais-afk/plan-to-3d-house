@@ -12,6 +12,12 @@
 
   const nf = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const fmtMoney = n => `${new Intl.NumberFormat('fr-FR').format(Math.round(Number(n) || 0)).replace(/\u202f/g, ' ')} FCFA`;
+  const pdfSafe = value => String(value ?? '')
+    .replace(/[\u2018\u2019\u201A\u201B]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2013\u2014]/g, '-')
+    .replace(/\u00A0|\u202F/g, ' ')
+    .replace(/[^\x00-\xFF]/g, '');
 
   function resolveDep(overrides, key, globalName, relPath) {
     if (overrides && overrides[key]) return overrides[key];
@@ -54,10 +60,14 @@
     const savedPlanches = Array.isArray(planches) ? planches : [];
     const TechnicalDrawings = resolveDep(deps, 'TechnicalDrawings', 'TechnicalDrawings', './technicalDrawings.js');
     const CostEstimate = resolveDep(deps, 'CostEstimate', 'CostEstimate', './costEstimate.js');
+    const CodeCompliance = resolveDep(deps, 'CodeCompliance', 'CodeCompliance', './codeCompliance.js');
 
     const roof = TechnicalDrawings ? TechnicalDrawings.computeRoofPlan(p) : { valid: false };
     const secA = TechnicalDrawings ? TechnicalDrawings.computeSection(p, { axis: 'x', label: 'Coupe longitudinale A–A' }) : { valid: false };
     const est = CostEstimate && rooms.length ? CostEstimate.estimate(p, p.estimate || {}) : null;
+    const cameroonAudit = CodeCompliance && typeof CodeCompliance.checkCameroonPermit === 'function' && rooms.length
+      ? CodeCompliance.checkCameroonPermit(p, { city: p.estimate?.city || meta.location })
+      : null;
 
     const hasLocation = Boolean(String(meta.location || '').trim());
     const hasClient = Boolean(String(meta.client || '').trim());
@@ -145,7 +155,8 @@
       canExport: rooms.length > 0,
       roof,
       secA,
-      estimate: est
+      estimate: est,
+      cameroonAudit
     };
   }
 
@@ -337,13 +348,59 @@
     if (evaluation.estimate && y < 238) {
       y += 7;
       doc.setFont('times', 'bold'); doc.setFontSize(12); doc.setTextColor(...INK);
-      doc.text('Enveloppe financière indicative (PC-08)', 14, y);
+      doc.text(pdfSafe('Enveloppe financière indicative (PC-08)'), 14, y);
       y += 6;
       doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(...GREEN);
-      doc.text(`Total travaux estimé : ${fmtMoney(evaluation.estimate.total.low)} – ${fmtMoney(evaluation.estimate.total.high)}`, 14, y);
+      doc.text(pdfSafe(`Total travaux estimé : ${fmtMoney(evaluation.estimate.total.low)} - ${fmtMoney(evaluation.estimate.total.high)}`), 14, y);
       y += 5;
       doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...MUTED);
-      doc.text(`${evaluation.estimate.rate?.label || 'Référentiel agence'} · Surface de référence ${nf.format(evaluation.estimate.reference)} m² · Estimation non contractuelle.`, 14, y);
+      doc.text(pdfSafe(`${evaluation.estimate.rate?.label || 'Référentiel agence'} · Surface de référence ${nf.format(evaluation.estimate.reference)} m² · Estimation non contractuelle.`), 14, y);
+      y += 8;
+    }
+
+    // Pré-audit réglementaire Cameroun (repères avant-projet ONAC / mairie)
+    if (evaluation.cameroonAudit) {
+      const ca = evaluation.cameroonAudit;
+      if (y > 225) {
+        doc.addPage();
+        drawHeaderFooter('PC-01 · AUDIT', 'Pré-audit réglementaire Cameroun');
+        y = 32;
+      }
+      doc.setFont('times', 'bold'); doc.setFontSize(12); doc.setTextColor(...INK);
+      doc.text(pdfSafe(`Pré-audit réglementaire (${ca.standard || 'Cameroun'})`), 14, y);
+      y += 5.5;
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(...MUTED);
+      const m = ca.metrics || {};
+      const metricLine = [
+        `Profil : ${ca.profileLabel || ca.profile}`,
+        `Niveaux : R+${Math.max(0, (m.levelsCount || 1) - 1)}`,
+        `HSP : ${nf.format(m.ceilingHeightM || 2.8)} m`,
+        m.ces != null ? `CES : ${nf.format(m.ces * 100)} %` : 'CES : parcelle non renseignée',
+        m.cos != null ? `COS : ${nf.format(m.cos)}` : ''
+      ].filter(Boolean).join(' · ');
+      doc.text(pdfSafe(metricLine), 14, y, { maxWidth: W - 28 });
+      y += 6;
+      const items = [
+        ...(ca.violations || []).map(v => `[BLOQUANT] ${v.rule} : ${v.message}`),
+        ...(ca.warnings || []).map(w => `[VIGILANCE] ${w.rule} : ${w.message}`)
+      ];
+      if (!items.length) {
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5); doc.setTextColor(26, 102, 58);
+        doc.text(pdfSafe('Aucun point bloquant détecté sur les repères géométriques vérifiés.'), 14, y);
+        y += 5.5;
+      } else {
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...INK);
+        for (const line of items.slice(0, 6)) {
+          const wrapped = doc.splitTextToSize(pdfSafe(`- ${line}`), W - 28);
+          if (y + wrapped.length * 4 > 272) break;
+          doc.text(wrapped, 14, y);
+          y += wrapped.length * 4 + 1.5;
+        }
+      }
+      if (ca.disclaimer && y < 274) {
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(...MUTED);
+        doc.text(doc.splitTextToSize(pdfSafe(ca.disclaimer), W - 28), 14, y + 1);
+      }
     }
 
     // --- PAGE 3 : PLAN DE TOITURE + COUPES 2D VECTORIELLES (PC-04 & PC-05) ---

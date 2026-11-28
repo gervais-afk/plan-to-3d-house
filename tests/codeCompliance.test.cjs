@@ -420,3 +420,45 @@ test('CodeCompliance - workflow complet : projet non conforme', () => {
   assert.strictEqual(report.summary.compliant, false);
   assert.ok(report.summary.totalViolations > 0);
 });
+
+// =========================================================================
+// TESTS : PERMIS DE BÂTIR CAMEROUN
+// =========================================================================
+
+test('CodeCompliance - checkCameroonPermit() évalue HSP tropicale, étude de sol R+1 et check-list', () => {
+  const rPlus1 = {
+    meta: { client: 'M. Mbarga', location: 'Yaoundé', architect: 'Cabinet Exemple' },
+    config: { wallHeight: 2.65 },
+    estimate: { city: 'yaounde', plotArea: 300 },
+    rooms: [
+      { id: 'sej', name: 'Séjour', type: 'sejour', level: 0, area: 35 },
+      { id: 'ch1', name: 'Chambre 1', type: 'chambre', level: 1, area: 18 }
+    ],
+    walls: [
+      { from: [0, 0], to: [10, 0], openings: [{ type: 'window', w: 1.5, h: 1.2 }] },
+      { from: [10, 0], to: [10, 6], openings: [] },
+      { from: [10, 6], to: [0, 6], openings: [] }
+    ]
+  };
+  const res = CodeCompliance.checkCameroonPermit(rPlus1, { profile: 'lotissement-promoteur' });
+
+  assert.strictEqual(res.compliant, true);
+  assert.strictEqual(res.metrics.levelsCount, 2);
+  assert.strictEqual(res.metrics.needsGeotech, true);
+  assert.ok(res.warnings.some(w => /Confort tropical/i.test(w.rule)));
+  assert.ok(res.warnings.some(w => /Étude de sol/i.test(w.rule)));
+  assert.strictEqual(res.checklist.find(c => c.id === 'cartouche-dossier').status, 'pret');
+  assert.strictEqual(res.checklist.find(c => c.id === 'etude-sol').status, 'recommande');
+});
+
+test('CodeCompliance - checkCameroonPermit() signale une violation si HSP < 2,20 m et expose checkCompliance', () => {
+  const lowCeiling = { rooms: [{ id: 'ch', type: 'chambre', area: 12 }], walls: [], config: { wallHeight: 2.0 } };
+  const res = CodeCompliance.checkCameroonPermit(lowCeiling);
+  assert.strictEqual(res.compliant, false);
+  assert.ok(res.violations.some(v => v.rule === 'Hauteur sous plafond'));
+  assert.strictEqual(typeof CodeCompliance.checkCompliance, 'function');
+  assert.strictEqual(typeof CodeCompliance.checkAll, 'function');
+  const full = CodeCompliance.checkCompliance(lowCeiling);
+  assert.ok(full.checks.cameroon);
+});
+

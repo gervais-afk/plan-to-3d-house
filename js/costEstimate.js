@@ -547,6 +547,81 @@ const CostEstimate = (() => {
   const scale = (range, factor) => ({ low: range.low * factor, mid: range.mid * factor, high: range.high * factor });
 
   /** Estimation en fourchette, bordereau d'achats et budget global. */
+  /**
+   * Ventile l'enveloppe travaux (hors imprévus et taxes de permis) en 5 tranches
+   * réalistes d'avancement chantier au Cameroun, pour le financement par étapes
+   * (particuliers/diaspora), le suivi d'agence et la trésorerie promoteur.
+   * La somme des 5 parts vaut toujours exactement 100 % de `works`.
+   */
+  function buildPhases(works, s, q) {
+    const gross = Number(s.grossShare) || 0.55;
+    const finish = Math.max(0, 1 - gross);
+    const isSlabRoof = s.roofType === 'dalle';
+    const isMultiLevel = (Number(q?.levels) || 1) >= 2;
+
+    let gFound = isSlabRoof ? 0.27 : 0.30;
+    let gElev = isSlabRoof ? 0.43 : 0.45;
+    const gRoof = isSlabRoof ? 0.30 : 0.25;
+    if (isMultiLevel) {
+      gFound -= 0.04;
+      gElev += 0.04;
+    }
+
+    const specs = [
+      {
+        id: 'fondations',
+        step: 1,
+        label: 'Implantation & fondations',
+        milestone: 'Sortie de terre et dallage RDC',
+        share: gross * gFound
+      },
+      {
+        id: 'elevation',
+        step: 2,
+        label: isMultiLevel ? 'Élévation, planchers & structure BA' : 'Élévation maçonnerie & structure BA',
+        milestone: isMultiLevel ? 'Murs, poteaux, chaînages et dalle d’étage' : 'Murs montés, poteaux et chaînages',
+        share: gross * gElev
+      },
+      {
+        id: 'hors-eau',
+        step: 3,
+        label: isSlabRoof ? 'Mise hors d’eau (dalle étanchée)' : 'Mise hors d’eau (charpente & couverture)',
+        milestone: 'Bâtiment couvert et protégé des pluies',
+        share: gross * gRoof
+      },
+      {
+        id: 'hors-air',
+        step: 4,
+        label: 'Mise hors d’air & réseaux',
+        milestone: 'Menuiseries extérieures, plomberie et électricité',
+        share: finish * 0.45
+      },
+      {
+        id: 'finitions',
+        step: 5,
+        label: 'Finitions & livraison',
+        milestone: 'Enduits, carrelage, peintures et sanitaires',
+        share: finish * 0.55
+      }
+    ];
+
+    let cumulLow = 0, cumulMid = 0, cumulHigh = 0;
+    return specs.map(item => {
+      const low = works.low * item.share;
+      const mid = works.mid * item.share;
+      const high = works.high * item.share;
+      cumulLow += low;
+      cumulMid += mid;
+      cumulHigh += high;
+      return {
+        ...item,
+        sharePct: Math.round(item.share * 1000) / 10,
+        low, mid, high,
+        cumulLow, cumulMid, cumulHigh
+      };
+    });
+  }
+
   function estimate(project, input) {
     const s = settings(input);
     const q = quantities(project);
@@ -561,6 +636,7 @@ const CostEstimate = (() => {
     const permit = permitRule?.perM2 ? reference * permitRule.perM2 : permitRule?.share ? works.mid * permitRule.share : s.permitOther;
     const fixed = value => ({ low: value, mid: value, high: value });
     const total = { low: works.low + contingency.low + permit, mid: works.mid + contingency.mid + permit, high: works.high + contingency.high + permit };
+    const phases = buildPhases(works, s, q);
 
     // Bordereau d'achats : quantités commerciales, chutes comprises (repère, déjà inclus dans le gros œuvre).
     // Utilise les valeurs NETTES (après déduplication des jonctions et nu intérieur) pour éviter
@@ -616,6 +692,7 @@ const CostEstimate = (() => {
         { id: 'imprevus', label: `Imprévus (${Math.round(s.contingency * 100)} %)`, ...contingency },
         { id: 'permis', label: `Permis de bâtir — ${CITIES[s.city].label}`, ...fixed(permit) }
       ],
+      phases,
       total, materials, annexes, overall, structure,
       habitableNet, habitableNetLabel,
       excluded: overall ? 'Hors branchements ENEO et CAMWATER et honoraires de maîtrise d’œuvre.'
@@ -623,9 +700,16 @@ const CostEstimate = (() => {
     };
   }
 
+  const EUR_PARITY_XAF = 655.957;
   const money = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 });
   /** Montant arrondi au millier, lisible : « 31 450 000 FCFA ». */
   const formatXAF = value => `${money.format(Math.round(value / 1000) * 1000)} FCFA`;
+  /** Conversion indicative en euros à parité fixe officielle CEMAC/BEAC (1 EUR = 655,957 FCFA). */
+  const toEUR = value => Math.round((Number(value) || 0) / EUR_PARITY_XAF);
+  /** Montant en euros arrondi à la dizaine : « 47 950 EUR ». */
+  const formatEUR = value => `${money.format(Math.round(toEUR(value) / 10) * 10)} EUR`;
+  /** Montant en FCFA accompagné de son équivalent EUR (parité fixe 655,957). */
+  const formatXAFWithEUR = value => `${formatXAF(value)} (${formatEUR(value)})`;
 
   /** Bordereau d'achats au format CSV (séparateur « ; », décimales à virgule) pour un tableur ou une quincaillerie. */
   function bordereauCSV(result, projectName = 'Projet') {
@@ -783,7 +867,7 @@ const CostEstimate = (() => {
     };
   }
 
-  return { STRUCTURE_DEFAULTS, STRUCTURE_WARNINGS, structureSettings, structuralGeometry, reinforcedConcrete, steelKgPerMeter, PROFILES, STANDINGS, CITIES, TILES, ROOFS, LAND, VAT, DEFAULTS, SOURCES, settings, quantities, priceRange, estimate, roomArea, roomAreaNet, deduplicateWallLengths, computeStairwellExclusion, formatXAF, bordereauCSV, sanityChecks };
+  return { STRUCTURE_DEFAULTS, STRUCTURE_WARNINGS, structureSettings, structuralGeometry, reinforcedConcrete, steelKgPerMeter, PROFILES, STANDINGS, CITIES, TILES, ROOFS, LAND, VAT, DEFAULTS, SOURCES, EUR_PARITY_XAF, settings, quantities, priceRange, buildPhases, estimate, roomArea, roomAreaNet, deduplicateWallLengths, computeStairwellExclusion, formatXAF, toEUR, formatEUR, formatXAFWithEUR, bordereauCSV, sanityChecks };
 })();
 
 if (typeof module !== 'undefined') module.exports = CostEstimate;

@@ -58,7 +58,10 @@
         <button type="submit">Créer le lien d’invitation</button>
         <div id="portal-new-link" class="new-link" hidden>
           <label>Lien à transmettre <input id="portal-link" type="url" readonly></label>
-          <button id="portal-copy" class="secondary" type="button">Copier le lien</button>
+          <div class="cluster">
+            <button id="portal-copy" class="secondary" type="button">Copier le lien</button>
+            <button id="portal-copy-msg" class="secondary" type="button">Copier le message d’envoi</button>
+          </div>
           <p>Copiez ce lien maintenant. Le jeton n’est pas conservé en clair.</p>
         </div>
       </form>

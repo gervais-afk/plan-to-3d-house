@@ -5,17 +5,12 @@
  * Toutes les animations sont GPU-composited (transform / opacity) et réactives (<= 200ms routine).
  */
 .studio {
-  --linen: #F7F5F0;
-  --linen-2: #EFECE4;
-  --mat: #FCFBF8;
-  --ink: #161C19;
-  --ink-2: #444E48;
-  --muted: #656F68;
-  --gold: #B38646;
-  --gold-deep: #8A6124;
-  --sand: #D8C7A0;
-  --rule: #D2D3C8;
-  --rule-soft: rgba(22, 28, 25, 0.08);
+  --linen: var(--paper);
+  --linen-2: var(--paper-2);
+  --mat: var(--surface);
+  --gold: var(--accent);
+  --gold-deep: var(--accent-ink);
+  --sand: var(--accent-soft);
   --gutter: clamp(18px, 4.2vw, 64px);
   --ease: cubic-bezier(0.2, 0.7, 0.1, 1);
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
@@ -240,9 +235,9 @@
 .studio-print {
   grid-area: print;
   align-self: center;
-  justify-self: end;
+  justify-self: center;
   width: min(100%, calc((100svh - 265px) * 1.28), 740px);
-  min-width: min(100%, 380px);
+  min-width: min(100%, 360px);
   margin: 0;
   perspective: 1400px;
 }
@@ -288,6 +283,7 @@
   width: 100%;
   height: 100%;
   object-fit: contain;
+  object-position: center center;
   background: #F7F5F0;
   opacity: 0;
   transform: scale(1.016);
@@ -453,14 +449,13 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 16px;
+  gap: 2px 16px;
   margin-top: 9px;
-  padding-bottom: 6px;
   border-bottom: 1px solid var(--rule-soft);
 }
 .print-plates button {
   position: relative;
-  padding: 4px 0;
+  padding: 6px 0 8px;
   border: 0;
   background: none;
   font: inherit;
@@ -476,7 +471,7 @@
   position: absolute;
   left: 0;
   right: 0;
-  bottom: -7px;
+  bottom: 0;
   height: 2px;
   background: var(--gold);
   transform: scaleX(0);
@@ -1142,22 +1137,26 @@
   .studio-print { max-width: 600px; width: 100%; min-width: 0; justify-self: center; }
   .studio-doors { max-width: none; }
 }
-@media (max-width: 640px) {
-  .studio-sheet { inset: 8px; }
-  .studio-head {
-    grid-template-columns: 1fr auto;
-    padding-top: 20px;
-  }
+@media (max-width: 900px) {
+  /* En dessous de 900 px, 3 zones (marque 200 + 4 liens 432 + recherche 142 + marges) dépassent la ligne. */
+  .studio-head { grid-template-columns: 1fr auto; }
   .studio-top-links {
     grid-column: 1 / -1;
     justify-self: start;
-    gap: 16px;
+    flex-wrap: wrap;
+    gap: 6px 18px;
     padding-top: 6px;
   }
+}
+@media (max-width: 640px) {
+  .studio-sheet { inset: 8px; }
+  .studio-head { padding-top: 20px; }
+  .studio-top-links { gap: 4px 14px; }
   .studio-shortcuts-hint { display: none; }
   .studio-foot { justify-content: stretch; }
   .studio-cartouche { width: 100%; }
-  .studio-cartouche div { flex: 1; padding: 8px 10px; }
+  .studio-cartouche div { flex: 1; min-width: 0; padding: 8px 10px; }
+  .studio-cartouche dd { overflow-wrap: anywhere; }
   .door-kbd { display: none; }
   .print-frame { padding: 7px; }
   .print-caption { grid-template-columns: auto 1fr; }
@@ -1165,6 +1164,16 @@
   .index-item { grid-template-columns: 84px 1fr auto; gap: 12px; }
   .index-thumb { width: 84px; }
   .index-quick { padding-left: 96px; }
+}
+@media (pointer: coarse) {
+  .print-controls button,
+  .print-lightbox-actions button,
+  .index-close { min-width: var(--target); min-height: var(--target); height: auto; width: auto; }
+  .studio-top-link,
+  .print-plates button,
+  .resume-btn-primary,
+  .resume-btn-secondary,
+  .print-lightbox-link { display: inline-flex; align-items: center; min-height: var(--target); height: auto; }
 }
 @media (hover: none) { .print-stage { cursor: default; } }
 

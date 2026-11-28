@@ -73,11 +73,113 @@
   // VECTORIZATION
   // =====================================================================
 
+  const btnImportDXF = document.getElementById('btn-import-dxf');
+  const fileDXF = document.getElementById('file-dxf');
   const btnRunVectorize = document.getElementById('btn-run-vectorize');
   const btnExportDXF = document.getElementById('btn-export-dxf');
   const btnExportSVG = document.getElementById('btn-export-svg');
 
   let lastVectors = null;
+
+  function escapeText(value) {
+    return String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function applyDxfImport(text, filename) {
+    if (typeof DxfImport === 'undefined') {
+      showToast('Module DxfImport non chargé');
+      return;
+    }
+    const E = window.EditorAPI;
+    if (!E || !E.S || !E.S.p) {
+      showToast('Éditeur non initialisé');
+      return;
+    }
+    try {
+      const level = Number(E.S.activeLevel) || 0;
+      const parsed = DxfImport.parseDXF(text, { level });
+      if (!parsed.walls.length) {
+        throw new Error('Aucun mur exploitable n’a été détecté dans ce fichier DXF.');
+      }
+      if (E.S.p.walls.length > 0) {
+        const ok = confirm(
+          `Ce niveau contient déjà ${E.S.p.walls.length} mur(s).\n` +
+          `Remplacer ce niveau par les ${parsed.stats.wallsCreated} mur(s) du DXF « ${filename} » ?\n` +
+          '(Ctrl+Z reste disponible pour revenir en arrière.)'
+        );
+        if (!ok) return;
+      }
+
+      const importedRooms = parsed.rooms.map(r => ({
+        id: r.id,
+        name: r.name,
+        level,
+        bounds: Object.assign({}, r.bounds),
+        ...(Array.isArray(r.poly) && r.poly.length >= 3 ? { poly: r.poly.map(q => [q[0], q[1]]) } : {}),
+        floorType: r.habitable ? 'parquet' : 'stone',
+        habitable: r.habitable !== false,
+        desc: ''
+      }));
+
+      E.S.p.walls.splice(0, E.S.p.walls.length, ...parsed.walls);
+      E.S.p.rooms.splice(0, E.S.p.rooms.length, ...importedRooms);
+      if (E.S.levelData && E.S.levelData[level]) {
+        E.S.levelData[level].walls = E.S.p.walls;
+        E.S.levelData[level].rooms = E.S.p.rooms;
+      }
+      if (!E.S.p.meta.name || E.S.p.meta.name === 'Nouveau projet') {
+        E.S.p.meta.name = filename.replace(/\.dxf$/i, '').slice(0, 60) || 'Plan DXF importé';
+      }
+      E.commit();
+      E.refreshPanel();
+      E.fitView();
+      E.draw();
+
+      const summary = `${parsed.stats.wallsCreated} murs, ${parsed.stats.openingsSnapped} ouvertures, ${parsed.stats.roomsDetected} pièces (${parsed.stats.widthM} × ${parsed.stats.depthM} m, unité : ${parsed.unit})`;
+      E.toast(`DXF importé : ${summary}`);
+
+      const warnHtml = parsed.warnings.length
+        ? `<div style="margin-top:6px;font-size:12px;">${parsed.warnings.map(w => `• ${escapeText(w)}`).join('<br>')}</div>`
+        : '';
+      formatResult('vec-result', {
+        html: `<div class="ed-advanced-success">
+          <strong>Import DXF réussi : ${escapeText(filename)}</strong><br>
+          <strong>${parsed.stats.wallsCreated}</strong> murs (${parsed.stats.collapsedDoubleWalls} doubles traits fusionnés),
+          <strong>${parsed.stats.openingsSnapped}</strong> ouvertures,
+          <strong>${parsed.stats.roomsDetected}</strong> pièces —
+          emprise <strong>${parsed.stats.widthM} × ${parsed.stats.depthM} m</strong> (unité : ${escapeText(parsed.unit)})
+          ${warnHtml}
+        </div>`
+      });
+    } catch (e) {
+      showToast('Import DXF : ' + e.message, 4500);
+      formatResult('vec-result', {
+        html: `<div class="ed-advanced-error">Import DXF impossible : ${escapeText(e.message)}</div>`
+      });
+    }
+  }
+
+  if (btnImportDXF && fileDXF) {
+    btnImportDXF.addEventListener('click', () => fileDXF.click());
+  }
+
+  if (fileDXF) {
+    fileDXF.addEventListener('change', async () => {
+      const file = fileDXF.files && fileDXF.files[0];
+      fileDXF.value = '';
+      if (!file) return;
+      try {
+        const text = await file.text();
+        applyDxfImport(text, file.name || 'plan.dxf');
+      } catch (e) {
+        showToast('Lecture du fichier DXF impossible : ' + e.message, 4500);
+      }
+    });
+  }
 
   if (btnRunVectorize) {
     btnRunVectorize.addEventListener('click', () => {
@@ -99,17 +201,17 @@
         
         formatResult('vec-result', {
           html: `<div class="ed-advanced-success">
-            ✅ Vectorisation réussie !<br>
+            Vectorisation réussie :<br>
             <strong>${result.stats.wallCount}</strong> murs,
             <strong>${result.stats.openingCount}</strong> ouvertures,
-            longueur totale : <strong>${result.stats.totalLength.toFixed(2)}m</strong>
+            longueur totale : <strong>${result.stats.totalLength.toFixed(2)} m</strong>
           </div>`
         });
 
         if (btnExportDXF) btnExportDXF.disabled = false;
         if (btnExportSVG) btnExportSVG.disabled = false;
       } catch (e) {
-        formatResult('vec-result', { html: `<div class="ed-advanced-error">❌ Erreur : ${e.message}</div>` });
+        formatResult('vec-result', { html: `<div class="ed-advanced-error">Erreur : ${escapeText(e.message)}</div>` });
       }
     });
   }
@@ -192,6 +294,8 @@
   // ANALYSE BIOCLIMATIQUE
   // =====================================================================
 
+  const escapeHtml = value => String(value ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+
   const btnRunBioclimatic = document.getElementById('btn-run-bioclimatic');
 
   if (btnRunBioclimatic) {
@@ -204,38 +308,43 @@
       const project = getProject();
       try {
         const result = BioclimaticAnalysis.analyzeBioclimatic(project);
-        
+        const trop = result.tropical;
+
         let html = '<div class="ed-advanced-success">';
-        html += '✅ Analyse bioclimatique terminée<br><br>';
-        
-        if (result.orientation) {
-          html += `<strong>Orientation :</strong> ${result.orientation.dominantDirection || 'N/A'} (${result.orientation.angle?.toFixed(0) || '?'}°)<br>`;
+        html += `<strong>Analyse bioclimatique — ${escapeHtml(result.city || 'Cameroun')}</strong><br>`;
+        html += `Zone : ${escapeHtml(result.climateZone || '')}<br>`;
+        html += `<strong>Note globale :</strong> ${result.globalScore}/100${trop?.grade ? ` (${escapeHtml(trop.grade)})` : ''}<br>`;
+
+        if (trop?.metrics) {
+          html += `<strong>Ventilation traversante :</strong> ${trop.metrics.crossVentPct}% des pièces · `;
+          html += `<strong>Débord toiture :</strong> ${trop.metrics.overhangM.toFixed(2)} m · `;
+          html += `<strong>HSP :</strong> ${trop.metrics.wallHeightM.toFixed(2)} m<br>`;
+        } else if (result.ventilation) {
+          html += `<strong>Ventilation traversante :</strong> ${result.ventilation.crossVentilationRatio}%<br>`;
         }
-        
-        if (result.solar) {
-          html += `<strong>Gain solaire :</strong> ${result.solar.solarGain?.toFixed(1) || '?'} kWh/m²/an<br>`;
-          html += `<strong>Note exposition :</strong> ${result.solar.score?.toFixed(1) || '?'}/10<br>`;
-        }
-        
-        if (result.ventilation) {
-          html += `<strong>Ventilation naturelle :</strong> ${result.ventilation.score?.toFixed(1) || '?'}/10<br>`;
-        }
-        
-        if (result.inertia) {
-          html += `<strong>Inertie thermique :</strong> ${result.inertia.score?.toFixed(1) || '?'}/10<br>`;
-        }
-        
-        if (result.recommendations && result.recommendations.length > 0) {
-          html += '<br><strong>Recommandations :</strong><br>';
-          result.recommendations.forEach(r => {
-            html += `💡 ${r}<br>`;
+
+        if (trop?.facades?.length) {
+          html += '<br><strong>Exposition par façade :</strong><br>';
+          trop.facades.forEach(f => {
+            html += `${escapeHtml(f.orientation)} : ${f.glazingRatioPct}% vitré (${f.openingsCount} ouv.) — risque ${escapeHtml(f.exposureRisk)}<br>`;
           });
         }
-        
+
+        if (result.inertia) {
+          html += `<br><strong>Inertie thermique :</strong> ${escapeHtml(result.inertia.inertiaClass)} (${result.inertia.massPerArea} kg/m²)<br>`;
+        }
+
+        if (Array.isArray(result.recommendations) && result.recommendations.length > 0) {
+          html += '<br><strong>Recommandations :</strong><br>';
+          result.recommendations.forEach(r => {
+            html += `- ${escapeHtml(r)}<br>`;
+          });
+        }
+
         html += '</div>';
         formatResult('bioclim-result', { html });
       } catch (e) {
-        formatResult('bioclim-result', { html: `<div class="ed-advanced-error">❌ Erreur : ${e.message}</div>` });
+        formatResult('bioclim-result', { html: `<div class="ed-advanced-error">Erreur : ${escapeHtml(e.message)}</div>` });
       }
     });
   }
@@ -261,14 +370,14 @@
           siteName: 'Site',
           buildingName: 'Bâtiment'
         });
-        
+
         downloadFile(ifc, `${project.name || 'projet'}.ifc`, 'application/step');
-        
+
         formatResult('bim-result', {
-          html: `<div class="ed-advanced-success">✅ Fichier IFC exporté (${(ifc.length / 1024).toFixed(1)} KB)</div>`
+          html: `<div class="ed-advanced-success">Fichier IFC exporté (${(ifc.length / 1024).toFixed(1)} Ko)</div>`
         });
       } catch (e) {
-        formatResult('bim-result', { html: `<div class="ed-advanced-error">❌ Erreur : ${e.message}</div>` });
+        formatResult('bim-result', { html: `<div class="ed-advanced-error">Erreur : ${escapeHtml(e.message)}</div>` });
       }
     });
   }
@@ -283,20 +392,20 @@
       const project = getProject();
       try {
         const gbxml = BIMExport.exportToGbXML(project);
-        
+
         downloadFile(gbxml, `${project.name || 'projet'}.gbxml`, 'application/xml');
-        
+
         formatResult('bim-result', {
-          html: `<div class="ed-advanced-success">✅ Fichier gbXML exporté (${(gbxml.length / 1024).toFixed(1)} KB)</div>`
+          html: `<div class="ed-advanced-success">Fichier gbXML exporté (${(gbxml.length / 1024).toFixed(1)} Ko)</div>`
         });
       } catch (e) {
-        formatResult('bim-result', { html: `<div class="ed-advanced-error">❌ Erreur : ${e.message}</div>` });
+        formatResult('bim-result', { html: `<div class="ed-advanced-error">Erreur : ${escapeHtml(e.message)}</div>` });
       }
     });
   }
 
   // =====================================================================
-  // VÉRIFICATION RÉGLEMENTAIRE
+  // VÉRIFICATION RÉGLEMENTAIRE (PERMIS CAMEROUN, HABITABILITÉ & PMR)
   // =====================================================================
 
   const btnRunCompliance = document.getElementById('btn-run-compliance');
@@ -310,33 +419,50 @@
 
       const project = getProject();
       try {
-        const result = CodeCompliance.checkAll ? 
-          CodeCompliance.checkAll(project) :
-          CodeCompliance.checkCompliance(project);
-        
+        const report = CodeCompliance.generateComplianceReport(project, {
+          checkCameroon: true,
+          checkRE2020: false,
+          checkPMR: true
+        });
+        const cm = report.checks.cameroon;
+        const violations = report.summary?.violations || [];
+        const warnings = report.summary?.warnings || [];
+
         let html = '<div class="ed-advanced-success">';
-        html += '✅ Vérification réglementaire terminée<br><br>';
-        
-        if (result.errors && result.errors.length > 0) {
-          html += `<strong>🔴 Erreurs (${result.errors.length}) :</strong><br>`;
-          result.errors.forEach(e => { html += `• ${e}<br>`; });
+        html += `<strong>Pré-audit réglementaire — ${escapeHtml(cm?.standard || 'Cameroun')}</strong><br>`;
+        if (cm?.metrics) {
+          html += `Niveaux : R+${Math.max(0, cm.metrics.levelsCount - 1)} · Surface totale : ${cm.metrics.totalAreaM2} m² · HSP : ${cm.metrics.ceilingHeightM} m<br><br>`;
+        }
+
+        if (violations.length > 0) {
+          html += `<strong>Points bloquants (${violations.length}) :</strong><br>`;
+          violations.forEach(v => { html += `- ${escapeHtml(v.message || v)}<br>`; });
           html += '<br>';
         }
-        
-        if (result.warnings && result.warnings.length > 0) {
-          html += `<strong>🟡 Avertissements (${result.warnings.length}) :</strong><br>`;
-          result.warnings.forEach(w => { html += `• ${w}<br>`; });
+
+        if (warnings.length > 0) {
+          html += `<strong>Points de vigilance (${warnings.length}) :</strong><br>`;
+          warnings.forEach(w => { html += `- ${escapeHtml(w.message || w)}<br>`; });
           html += '<br>';
         }
-        
-        if ((!result.errors || result.errors.length === 0) && (!result.warnings || result.warnings.length === 0)) {
-          html += '🟢 <strong>Aucun problème détecté</strong><br>';
+
+        if (violations.length === 0 && warnings.length === 0) {
+          html += '<strong>Aucun point bloquant détecté sur le plan.</strong><br><br>';
         }
-        
+
+        if (cm?.checklist?.length) {
+          const labels = { pret: 'Prêt', 'a-completer': 'À compléter', 'a-joindre': 'À joindre', recommande: 'Recommandé', optionnel: 'Optionnel' };
+          html += '<strong>Pièces du dossier de permis de bâtir :</strong><br>';
+          cm.checklist.forEach(item => {
+            html += `- [${escapeHtml(labels[item.status] || item.status)}] ${escapeHtml(item.label)}<br>`;
+          });
+          if (cm.disclaimer) html += `<br><small>${escapeHtml(cm.disclaimer)}</small>`;
+        }
+
         html += '</div>';
         formatResult('compliance-result', { html });
       } catch (e) {
-        formatResult('compliance-result', { html: `<div class="ed-advanced-error">❌ Erreur : ${e.message}</div>` });
+        formatResult('compliance-result', { html: `<div class="ed-advanced-error">Erreur : ${escapeHtml(e.message)}</div>` });
       }
     });
   }

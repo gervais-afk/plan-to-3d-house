@@ -276,6 +276,22 @@ const BioclimaticAnalysis = (() => {
     }
   }
 
+  const ROOM_PREFERENCES_TROPICAL = {
+    sejour:  { preferredOrientation: 'NORTH', avoid: ['WEST', 'EAST'], note: 'Privilégier Nord/Sud + véranda ombragée' },
+    chambre: { preferredOrientation: 'SOUTH', avoid: ['WEST'], note: 'Éviter le soleil couchant Ouest dans les chambres' },
+    cuisine: { preferredOrientation: 'EAST',  avoid: ['WEST'], note: 'Ventilation haute et évacuation des chaleurs' },
+    sdb:     { preferredOrientation: 'WEST',  avoid: [], note: 'Pièce tampon utile côté Ouest pour protéger les pièces de vie' },
+    bureau:  { preferredOrientation: 'NORTH', avoid: ['WEST'], note: 'Lumière diffuse sans éblouissement' }
+  };
+
+  function resolveBioclimaticAudit() {
+    if (typeof BioclimaticAudit !== 'undefined') return BioclimaticAudit;
+    if (typeof require === 'function') {
+      try { return require('./bioclimaticAudit.js'); } catch { return null; }
+    }
+    return null;
+  }
+
   // =====================================================================
   // ANALYSE INERTIE THERMIQUE
   // =====================================================================
@@ -288,25 +304,21 @@ const BioclimaticAnalysis = (() => {
   function analyzeThermalInertia(project) {
     const walls = project.walls || [];
     const rooms = project.rooms || [];
-    
-    // Calcul simplifié basé sur les matériaux et surfaces
+    const height = Number(project?.config?.wallHeight || project?.config?.height) || 2.8;
+
     let totalMass = 0;
-    
     for (const wall of walls) {
+      if (!Array.isArray(wall?.from) || !Array.isArray(wall?.to)) continue;
       const length = Math.hypot(wall.to[0] - wall.from[0], wall.to[1] - wall.from[1]);
-      const height = 2.5; // Hauteur standard
       const thickness = wall.thick || 0.2;
       const volume = length * height * thickness;
-      
-      // Densité moyenne (béton/brique)
-      const density = 2000; // kg/m³
+      const density = 1800; // agglos creux / maçonnerie enduite (kg/m³)
       totalMass += volume * density;
     }
-    
-    const totalArea = rooms.reduce((sum, r) => sum + (r.area || 0), 0);
+
+    const totalArea = rooms.reduce((sum, r) => sum + (Number(r.area) || (r.bounds ? Math.max(0, (r.bounds.xMax - r.bounds.xMin) * (r.bounds.zMax - r.bounds.zMin)) : 0)), 0);
     const massPerArea = totalArea > 0 ? totalMass / totalArea : 0;
-    
-    // Classification inertie
+
     let inertiaClass;
     if (massPerArea > 300) {
       inertiaClass = 'LOURDE';
@@ -315,7 +327,7 @@ const BioclimaticAnalysis = (() => {
     } else {
       inertiaClass = 'LÉGÈRE';
     }
-    
+
     return {
       totalMass: Math.round(totalMass),
       totalArea: Math.round(totalArea),
@@ -331,11 +343,11 @@ const BioclimaticAnalysis = (() => {
   function generateInertiaRecommendation(inertiaClass) {
     switch (inertiaClass) {
       case 'LOURDE':
-        return 'Bonne inertie thermique : régulation naturelle efficace';
+        return 'Bonne inertie thermique : amortit les pics de chaleur diurnes (utile en climat sec ou d’altitude)';
       case 'MOYENNE':
-        return 'Inertie moyenne : acceptable pour climat tempéré';
+        return 'Inertie moyenne : adaptée au climat tropical humide si couplée à une ventilation traversante';
       case 'LÉGÈRE':
-        return 'Inertie faible : envisager matériaux lourds (béton, pierre)';
+        return 'Inertie faible : protéger la toiture et les façades Est/Ouest pour limiter la surchauffe';
       default:
         return 'Inertie non évaluée';
     }
@@ -346,54 +358,71 @@ const BioclimaticAnalysis = (() => {
   // =====================================================================
 
   /**
-   * Analyse bioclimatique complète.
+   * Analyse bioclimatique complète (avec moteur tropical Cameroun / Afrique centrale).
    * @param {object} project
+   * @param {object} [options] — { city, northAngle, climate: 'tropical'|'temperate' }
    * @returns {object} — rapport complet
    */
-  function analyzeBioclimatic(project) {
+  function analyzeBioclimatic(project, options = {}) {
     const orientation = computeBuildingOrientation(project);
     const solarExposure = analyzeSolarExposure(project);
     const ventilation = analyzeNaturalVentilation(project);
     const inertia = analyzeThermalInertia(project);
-    
-    // Score global (0-100)
+
+    const auditLib = resolveBioclimaticAudit();
+    const tropical = auditLib ? auditLib.analyze(project, options) : null;
+    const isTropical = options.climate === 'temperate'
+      ? false
+      : (tropical ? tropical.climateType !== 'tempere' : true);
+
     const scores = {
-      orientation: orientation.confidence * 100,
-      solar: solarExposure.reduce((sum, r) => sum + (r.match ? 100 : 50), 0) / Math.max(1, solarExposure.length),
-      ventilation: ventilation.crossVentilationRatio,
-      inertia: inertia.inertiaClass === 'LOURDE' ? 100 : inertia.inertiaClass === 'MOYENNE' ? 70 : 40
+      orientation: Math.round(orientation.confidence * 100),
+      solar: Math.round(solarExposure.reduce((sum, r) => sum + (r.match ? 100 : 50), 0) / Math.max(1, solarExposure.length)),
+      ventilation: tropical ? tropical.metrics.crossVentPct : ventilation.crossVentilationRatio,
+      inertia: inertia.inertiaClass === 'LOURDE' ? 100 : inertia.inertiaClass === 'MOYENNE' ? 75 : 45
     };
-    
-    const globalScore = Math.round(
+
+    const baseScore = Math.round(
       scores.orientation * 0.2 +
       scores.solar * 0.3 +
       scores.ventilation * 0.3 +
       scores.inertia * 0.2
     );
-    
+    const globalScore = tropical && isTropical ? tropical.score : baseScore;
+
+    const recommendations = tropical
+      ? tropical.recommendations.map(r => `[${r.priority}] ${r.theme} : ${r.detail}`)
+      : [ventilation.recommendation, inertia.recommendation].filter(Boolean);
+
     return {
+      climateProfile: isTropical ? 'tropical' : 'temperate',
+      city: tropical?.city || 'Douala, Cameroun',
+      climateZone: tropical?.climateZone || 'Équatorial côtier chaud et humide',
       orientation,
       solarExposure,
       ventilation,
       inertia,
+      tropical,
       scores,
       globalScore,
-      summary: generateSummary(globalScore)
+      recommendations,
+      summary: generateSummary(globalScore, tropical)
     };
   }
 
   /**
    * Génère un résumé de l'analyse.
    */
-  function generateSummary(score) {
+  function generateSummary(score, tropical) {
+    const scope = tropical ? ` (${tropical.city} — ${tropical.climateZone})` : '';
     if (score >= 80) {
-      return 'Excellente performance bioclimatique';
+      return `Excellente performance bioclimatique${scope}`;
     } else if (score >= 60) {
-      return 'Bonne performance bioclimatique, quelques optimisations possibles';
+      return `Bonne performance bioclimatique, quelques optimisations possibles${scope}`;
     } else if (score >= 40) {
-      return 'Performance bioclimatique moyenne, améliorations recommandées';
+      return `Performance bioclimatique moyenne, améliorations recommandées${scope}`;
     } else {
-      return 'Performance bioclimatique insuffisante, réorientation conseillée';
+      return `Performance bioclimatique insuffisante, protections solaires et ventilation à renforcer${scope}`;
     }
   }
 
@@ -406,23 +435,24 @@ const BioclimaticAnalysis = (() => {
     computeBuildingOrientation,
     computeWallAngle,
     angleToOrientation,
-    
+
     // Solaire
     analyzeSolarExposure,
     computeRoomSolarExposure,
-    
+
     // Ventilation
     analyzeNaturalVentilation,
-    
+
     // Inertie
     analyzeThermalInertia,
-    
+
     // Complet
     analyzeBioclimatic,
-    
+
     // Constants
     ORIENTATIONS,
-    ROOM_PREFERENCES
+    ROOM_PREFERENCES,
+    ROOM_PREFERENCES_TROPICAL
   };
 })();
 

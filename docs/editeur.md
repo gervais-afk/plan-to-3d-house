@@ -12,7 +12,7 @@ Toutes les dimensions sont centralisées dans `js/data.js` :
 ## Nouveau projet avec l'éditeur de plan (sans toucher au code)
 
 1. Lancez `start.bat`, puis ouvrez `http://localhost:8000/editor.html`.
-2. **Plan PDF / image…** : importez un PDF, JPG ou PNG, ou déposez le fichier sur la zone de dessin. Pour un PDF, seule la première page est utilisée ; PDF.js la rasterise en PNG haute résolution (jusqu'à 3600 px sur le grand côté). Le rendu devient le calque de référence et sert aussi à la calibration et à la lecture automatique du plan par IA.
+2. **Plan PDF / image…** ou **Importer DXF…** : importez un PDF, JPG ou PNG (rasterisé en PNG haute résolution par PDF.js comme calque de référence), ou importez directement un fichier **ASCII DXF** (`js/dxfImport.js`, hors ligne, 0 $) issu d'AutoCAD, ArchiCAD ou LibreCAD : les unités `$INSUNITS` (mm, cm, m) sont converties automatiquement, les murs doubles parallèles fusionnés en axes cotés, les battants de portes et fenêtres raccordés et l'historique **Ctrl+Z** conservé.
 3. **Échelle (K)** : cliquez les deux extrémités d'une cote connue, puis saisissez sa longueur en mètres. Les mêmes pixels rasterisés sont conservés pour éviter tout décalage de calibration.
 4. **Mur ext. (M)** puis **Cloison (C)** : tracez point après point (aimantation et murs droits automatiques ; Échap pour finir, Alt pour un mur en biais).
 5. **Porte (D)**, **Fenêtre (F)**, **Passage (B)** : cliquez sur un mur. La première porte extérieure devient l'entrée de la visite. Pour une porte sélectionnée, H inverse les gonds et J le sens d'ouverture.

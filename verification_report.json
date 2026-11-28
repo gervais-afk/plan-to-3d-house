@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-11-28T09:25:26.055Z",
+  "timestamp": "2026-11-28T18:53:05.553Z",
   "branch": "arena/1d9c67e2-plan-to-3d-house",
   "results": {
     "passed": 82,
@@ -23,7 +23,7 @@
     },
     {
       "status": "PASS",
-      "message": "js/bioclimaticAnalysis.js (433 lignes)"
+      "message": "js/bioclimaticAnalysis.js (463 lignes)"
     },
     {
       "status": "PASS",
@@ -47,7 +47,7 @@
     },
     {
       "status": "PASS",
-      "message": "js/codeCompliance.js (558 lignes)"
+      "message": "js/codeCompliance.js (767 lignes)"
     },
     {
       "status": "PASS",
@@ -95,7 +95,7 @@
     },
     {
       "status": "PASS",
-      "message": "docs/estimation.md (87 lignes)"
+      "message": "docs/estimation.md (93 lignes)"
     },
     {
       "status": "PASS",
@@ -115,11 +115,11 @@
     },
     {
       "status": "PASS",
-      "message": "editor.html (776 lignes)"
+      "message": "editor.html (794 lignes)"
     },
     {
       "status": "PASS",
-      "message": "index.html (560 lignes)"
+      "message": "index.html (561 lignes)"
     },
     {
       "status": "PASS",
@@ -191,7 +191,7 @@
     },
     {
       "status": "PASS",
-      "message": "Tous les tests passent (614/618)"
+      "message": "Tous les tests passent (634/638)"
     },
     {
       "status": "PASS",

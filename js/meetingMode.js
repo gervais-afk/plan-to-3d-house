@@ -162,6 +162,13 @@
                   ${est.lots.map(l => `<tr><td>${esc(l.label)}</td><td>${fmtXAF(l.low)}</td><td>${fmtXAF(l.high)}</td></tr>`).join('')}
                 </tbody>
               </table>
+              ${Array.isArray(est.phases) && est.phases.length ? `
+              <table class="meeting-table meeting-table-wide">
+                <thead><tr><th>Phasage chantier (tranches travaux)</th><th>Part</th><th>Fourchette indicative</th></tr></thead>
+                <tbody>
+                  ${est.phases.map(p => `<tr><td>${p.step}. ${esc(p.label)} — ${esc(p.milestone)}</td><td>${nf.format(p.sharePct)} %</td><td>${fmtXAF(p.low)} – ${fmtXAF(p.high)}</td></tr>`).join('')}
+                </tbody>
+              </table>` : ''}
             ` : '<p class="meeting-note">Dessinez au moins une pièce pour calculer l’enveloppe travaux.</p>'}
           </div>`
       },

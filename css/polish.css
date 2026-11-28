@@ -940,8 +940,8 @@ dialog::backdrop {
   max-width: var(--measure);
 }
 
-@media (min-width: 601px) and (max-width: 850px) {
-  /* Sur la couverture, .workspace-nav est masquée : une ligne d'en-tête suffit (≈ 528 px ≤ 768 px). */
+@media (min-width: 741px) and (max-width: 850px) {
+  /* Sur la couverture, .workspace-nav est masquée : l'en-tête complet avec « Aller à… » tient sur une ligne dès 741 px (≈ 710 px). */
   body[data-workspace-view="cover"] {
     --workspace-bar: 68px;
   }

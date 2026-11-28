@@ -460,13 +460,210 @@ const CodeCompliance = (() => {
   }
 
   // =====================================================================
+  // RÉFÉRENTIEL PERMIS DE BÂTIR CAMEROUN (REPÈRES GÉNÉRAUX D'AVANT-PROJET)
+  // =====================================================================
+
+  const CAMEROON_RULES = {
+    'residentiel-urbain': {
+      label: 'Zone résidentielle urbaine (repère général)',
+      maxCES: 0.50,
+      maxCOS: 1.50,
+      minFrontSetback: 4.0,
+      minSideSetback: 2.0,
+      recommendedCeilingM: 2.80,
+      minCeilingM: 2.20,
+      geotechFromLevels: 2,
+      geotechFromAreaM2: 200
+    },
+    'lotissement-promoteur': {
+      label: 'Lotissement / promotion immobilière (repère général)',
+      maxCES: 0.55,
+      maxCOS: 2.00,
+      minFrontSetback: 4.0,
+      minSideSetback: 2.5,
+      recommendedCeilingM: 2.80,
+      minCeilingM: 2.20,
+      geotechFromLevels: 2,
+      geotechFromAreaM2: 180
+    },
+    periurbain: {
+      label: 'Zone périurbaine / parcelle individuelle (repère général)',
+      maxCES: 0.45,
+      maxCOS: 1.20,
+      minFrontSetback: 5.0,
+      minSideSetback: 3.0,
+      recommendedCeilingM: 2.80,
+      minCeilingM: 2.20,
+      geotechFromLevels: 2,
+      geotechFromAreaM2: 220
+    }
+  };
+
+  const PERMIT_CHECKLIST_CM = [
+    { id: 'titre-foncier', label: 'Titre foncier ou certificat de propriété (hors logiciel)', source: 'externe' },
+    { id: 'certificat-urbanisme', label: 'Certificat d’urbanisme délivré par la mairie (hors logiciel)', source: 'externe' },
+    { id: 'cartouche-dossier', label: 'Cartouche complet (maître d’ouvrage, localisation, architecte)', source: 'projet' },
+    { id: 'plans-cotes', label: 'Plans d’architecture cotés (RDC / étages, façades, coupes)', source: 'projet' },
+    { id: 'devis-estimatif', label: 'Devis estimatif indicatif en FCFA & notice descriptive', source: 'projet' },
+    { id: 'assainissement', label: 'Implantation fosse septique, puisard et évacuation EP sur plan de masse', source: 'externe' },
+    { id: 'etude-sol', label: 'Étude géotechnique et note de calcul béton armé (dès R+1 ou grande emprise)', source: 'conditionnel' }
+  ];
+
+  function projectRoomArea(room) {
+    if (Number.isFinite(room?.area) && room.area > 0) return room.area;
+    if (room?.bounds) {
+      return Math.max(0, (room.bounds.xMax - room.bounds.xMin) * (room.bounds.zMax - room.bounds.zMin));
+    }
+    if (Array.isArray(room?.poly) && room.poly.length >= 3) {
+      let sum = 0;
+      for (let i = 0; i < room.poly.length; i += 1) {
+        const [x1, y1] = room.poly[i];
+        const [x2, y2] = room.poly[(i + 1) % room.poly.length];
+        sum += x1 * y2 - x2 * y1;
+      }
+      return Math.abs(sum) / 2;
+    }
+    return 0;
+  }
+
+  /**
+   * Vérifie les repères d'avant-projet pour un dossier de permis de bâtir au Cameroun.
+   * Les seuils urbanistiques réels dépendent du POS / plan d'urbanisme de la commune :
+   * ces contrôles constituent un pré-audit technique d'agence, jamais un avis juridique.
+   *
+   * @param {object} project
+   * @param {object} [options] — { profile, terrain, city }
+   * @returns {object}
+   */
+  function checkCameroonPermit(project, options = {}) {
+    const violations = [];
+    const warnings = [];
+    const profileKey = CAMEROON_RULES[options.profile] ? options.profile : 'residentiel-urbain';
+    const rules = CAMEROON_RULES[profileKey];
+    const rooms = Array.isArray(project?.rooms) ? project.rooms : [];
+    const walls = Array.isArray(project?.walls) ? project.walls : [];
+    const meta = project?.meta || {};
+
+    const levelsSet = new Set(rooms.map(r => Number(r.level) || 0));
+    if (levelsSet.size === 0) levelsSet.add(0);
+    const levelsCount = Math.max(1, levelsSet.size);
+    const groundArea = rooms
+      .filter(r => (Number(r.level) || 0) === 0)
+      .reduce((sum, r) => sum + projectRoomArea(r), 0);
+    const totalArea = rooms.reduce((sum, r) => sum + projectRoomArea(r), 0);
+
+    // 1. Emprise au sol (CES) et COS si la surface de parcelle est renseignée
+    const plotArea = Number(options.terrain?.area) || Number(project?.estimate?.plotArea) || 0;
+    let ces = null;
+    let cos = null;
+    if (plotArea > 0 && totalArea > 0) {
+      ces = groundArea / plotArea;
+      cos = totalArea / plotArea;
+      if (ces > rules.maxCES) {
+        warnings.push({
+          rule: 'CES (repère Cameroun)',
+          value: `${round2(ces * 100)}%`,
+          limit: `${Math.round(rules.maxCES * 100)}%`,
+          message: `Emprise au sol RDC (${(ces * 100).toFixed(1)}%) supérieure au repère usuel ${Math.round(rules.maxCES * 100)}% — vérifier le règlement de la commune`
+        });
+      }
+      if (cos > rules.maxCOS) {
+        warnings.push({
+          rule: 'COS (repère Cameroun)',
+          value: round2(cos),
+          limit: rules.maxCOS,
+          message: `COS estimé (${cos.toFixed(2)}) supérieur au repère usuel ${rules.maxCOS} — vérifier le POS local`
+        });
+      }
+    } else {
+      warnings.push({
+        rule: 'Parcelle',
+        message: 'Surface du terrain non renseignée : le CES/COS et les reculs sur limites ne peuvent pas être calculés'
+      });
+    }
+
+    // 2. Hauteur sous plafond en climat chaud
+    const ceilingHeight = Number(project?.config?.wallHeight || project?.config?.height) || 2.8;
+    if (ceilingHeight < rules.minCeilingM) {
+      violations.push({
+        rule: 'Hauteur sous plafond',
+        value: `${round2(ceilingHeight)}m`,
+        limit: `${rules.minCeilingM}m`,
+        message: `Hauteur sous plafond ${ceilingHeight.toFixed(2)}m inférieure au minimum d’habitabilité (${rules.minCeilingM}m)`
+      });
+    } else if (ceilingHeight < rules.recommendedCeilingM) {
+      warnings.push({
+        rule: 'Confort tropical (HSP)',
+        value: `${round2(ceilingHeight)}m`,
+        limit: `${rules.recommendedCeilingM}m`,
+        message: `Hauteur sous plafond ${ceilingHeight.toFixed(2)}m inférieure au repère de confort tropical (${rules.recommendedCeilingM}m recommandés)`
+      });
+    }
+
+    // 3. Exigence d'étude géotechnique / structure pour R+1 et grandes surfaces
+    const needsGeotech = levelsCount >= rules.geotechFromLevels || totalArea >= rules.geotechFromAreaM2;
+    if (needsGeotech) {
+      warnings.push({
+        rule: 'Étude de sol & structure',
+        value: `R+${levelsCount - 1} · ${round2(totalArea)}m²`,
+        message: `Projet en R+${levelsCount - 1} (${Math.round(totalArea)} m²) : prévoir étude géotechnique et note de calcul béton armé signée par un ingénieur`
+      });
+    }
+
+    // 4. Contrôle d'usage : présence d'au moins une ouverture extérieure vitrée
+    const glazedCount = walls.reduce((sum, w) => sum + (Array.isArray(w.openings) ? w.openings.filter(o => o.type === 'window' || o.type === 'bay').length : 0), 0);
+    if (rooms.length > 0 && glazedCount === 0) {
+      warnings.push({
+        rule: 'Éclairage & ventilation',
+        message: 'Aucune fenêtre ou baie détectée sur les murs : vérifier l’éclairage naturel et la ventilation des pièces de vie'
+      });
+    }
+
+    // 5. Check-list opérationnelle des pièces du dossier de permis
+    const hasCartouche = Boolean(meta.client && meta.location && (meta.architect || meta.agency));
+    const hasPlans = rooms.length > 0 && walls.length >= 3;
+    const hasEstimate = Boolean(totalArea > 0);
+    const checklist = PERMIT_CHECKLIST_CM.map(item => {
+      let status = 'a-joindre';
+      if (item.id === 'cartouche-dossier') status = hasCartouche ? 'pret' : 'a-completer';
+      else if (item.id === 'plans-cotes') status = hasPlans ? 'pret' : 'a-completer';
+      else if (item.id === 'devis-estimatif') status = hasEstimate ? 'pret' : 'a-completer';
+      else if (item.id === 'etude-sol') status = needsGeotech ? 'recommande' : 'optionnel';
+      return { ...item, status };
+    });
+
+    return {
+      standard: 'Cameroun (repères avant-projet)',
+      profile: profileKey,
+      profileLabel: rules.label,
+      city: options.city || project?.estimate?.city || meta.location || 'Cameroun',
+      compliant: violations.length === 0,
+      violations,
+      warnings,
+      checklist,
+      metrics: {
+        levelsCount,
+        groundAreaM2: round2(groundArea),
+        totalAreaM2: round2(totalArea),
+        plotAreaM2: round2(plotArea),
+        ces: ces == null ? null : round2(ces),
+        cos: cos == null ? null : round2(cos),
+        ceilingHeightM: round2(ceilingHeight),
+        glazedOpenings: glazedCount,
+        needsGeotech
+      },
+      disclaimer: 'Repères techniques d’avant-projet à confirmer auprès de la mairie compétente et d’un architecte inscrit à l’ONAC.'
+    };
+  }
+
+  // =====================================================================
   // RAPPORT COMPLET
   // =====================================================================
 
   /**
    * Génère un rapport de conformité complet.
    * @param {object} project
-   * @param {object} options — { terrain, climateZone, checkPMR: bool }
+   * @param {object} options — { terrain, climateZone, checkPMR: bool, checkCameroon: bool, profile, city }
    * @returns {object}
    */
   function generateComplianceReport(project, options = {}) {
@@ -474,28 +671,35 @@ const CodeCompliance = (() => {
       timestamp: new Date().toISOString(),
       checks: {}
     };
-    
-    // 1. PLU
+
+    // 1. Permis de bâtir & repères Cameroun
+    if (options.checkCameroon !== false) {
+      report.checks.cameroon = checkCameroonPermit(project, options);
+    }
+
+    // 2. PLU (si terrain transmis)
     if (options.terrain) {
       report.checks.plu = checkPLU(project, options.terrain);
     }
-    
-    // 2. RE2020
-    report.checks.re2020 = checkRE2020(project, options.climateZone);
-    
-    // 3. PMR
+
+    // 3. RE2020 (conservé pour rétrocompatibilité et projets hors Afrique)
+    if (options.checkRE2020 !== false) {
+      report.checks.re2020 = checkRE2020(project, options.climateZone);
+    }
+
+    // 4. PMR
     if (options.checkPMR !== false) {
       report.checks.pmr = checkPMR(project);
     }
-    
-    // 4. Habitabilité
+
+    // 5. Habitabilité
     report.checks.habitability = checkHabitability(project);
-    
+
     // Synthèse
     const allChecks = Object.values(report.checks);
     const allViolations = allChecks.flatMap(c => c.violations || []);
     const allWarnings = allChecks.flatMap(c => c.warnings || []);
-    
+
     report.summary = {
       compliant: allViolations.length === 0,
       totalViolations: allViolations.length,
@@ -503,7 +707,7 @@ const CodeCompliance = (() => {
       violations: allViolations,
       warnings: allWarnings
     };
-    
+
     return report;
   }
 
@@ -513,10 +717,10 @@ const CodeCompliance = (() => {
 
   function computeBounds(rooms) {
     if (rooms.length === 0) return { xMin: 0, xMax: 10, zMin: 0, zMax: 10 };
-    
+
     const allBounds = rooms.map(r => r.bounds).filter(Boolean);
     if (allBounds.length === 0) return { xMin: 0, xMax: 10, zMin: 0, zMax: 10 };
-    
+
     return {
       xMin: Math.min(...allBounds.map(b => b.xMin)),
       xMax: Math.max(...allBounds.map(b => b.xMax)),
@@ -535,15 +739,20 @@ const CodeCompliance = (() => {
 
   return {
     // Vérifications individuelles
+    checkCameroonPermit,
     checkPLU,
     checkRE2020,
     checkPMR,
     checkHabitability,
-    
-    // Rapport complet
+
+    // Rapport complet + alias de compatibilité UI
     generateComplianceReport,
-    
+    checkAll: generateComplianceReport,
+    checkCompliance: generateComplianceReport,
+
     // Règles
+    CAMEROON_RULES,
+    PERMIT_CHECKLIST_CM,
     PLU_RULES,
     RE2020_RULES,
     PMR_RULES,

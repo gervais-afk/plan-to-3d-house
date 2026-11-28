@@ -6,9 +6,25 @@
   const invite = hash.get('invite');
   const params = new URLSearchParams(location.search);
   let currentLinkId;
+  let currentInviteMeta = null;
   let listRequest = 0;
   const roleLabel = role => role === 'comment' ? 'Lecture et commentaires' : 'Lecture seule';
   const visit = project => project ? `index.html?project=${encodeURIComponent(project)}` : 'index.html';
+
+  function formatInviteMessage(meta, href) {
+    const projectName = meta?.projectName || meta?.project || 'votre projet';
+    const role = roleLabel(meta?.role);
+    const expiry = meta?.expiresAt ? new Date(meta.expiresAt).toLocaleString('fr-FR') : '';
+    const lines = [
+      `Bonjour,`,
+      `Voici votre lien privé pour consulter la maquette 3D et le dossier « ${projectName} » (${role}) :`,
+      href,
+      '',
+      'Sur téléphone ou ordinateur : ouvrez le lien puis appuyez sur « Ouvrir la visite invitée ».',
+      expiry ? `Lien personnel valable jusqu’au ${expiry}.` : ''
+    ].filter(line => line !== undefined);
+    return lines.join('\n').trim();
+  }
 
   async function request(endpoint, body) {
     const options = { cache: 'no-store' };
@@ -180,10 +196,13 @@
         validHours: el('duration').valueAsNumber, label: el('label').value });
       const href = new URL('portal.html', location.href);
       href.hash = new URLSearchParams({ invite: token }).toString();
+      const projectSelect = el('project');
+      const projectName = projectSelect?.selectedOptions?.[0]?.textContent || projectSelect?.value || '';
       currentLinkId = invitation.id;
+      currentInviteMeta = { project: invitation.project, projectName, role: invitation.role, expiresAt: invitation.expiresAt };
       el('link').value = href.href;
       el('new-link').hidden = false;
-      status.textContent = 'Invitation créée. Vous pouvez copier le lien.';
+      status.textContent = 'Invitation créée. Vous pouvez copier le lien ou le message d’envoi.';
       el('copy').focus();
       await listInvitations();
     });
@@ -199,13 +218,30 @@
       status.textContent = 'Lien copié dans le presse-papiers.';
       if (btn) {
         const prev = btn.textContent;
-        btn.textContent = 'Lien copié ✓';
+        btn.textContent = 'Lien copié';
         setTimeout(() => { btn.textContent = prev; }, 2200);
       }
     } catch {
       link.focus(); link.select(); status.textContent = 'Copiez le lien sélectionné.';
     }
   });
+  const copyMsgBtn = el('copy-msg');
+  if (copyMsgBtn) {
+    copyMsgBtn.addEventListener('click', async () => {
+      const link = el('link');
+      if (!link?.value) return;
+      const msg = formatInviteMessage(currentInviteMeta, link.value);
+      try {
+        await navigator.clipboard.writeText(msg);
+        status.textContent = 'Message prêt pour WhatsApp / e-mail copié dans le presse-papiers.';
+        const prev = copyMsgBtn.textContent;
+        copyMsgBtn.textContent = 'Message copié';
+        setTimeout(() => { copyMsgBtn.textContent = prev; }, 2200);
+      } catch {
+        link.focus(); link.select(); status.textContent = 'Copie automatique indisponible : copiez le lien sélectionné.';
+      }
+    });
+  }
   api('session').then(display).catch(error => {
     status.classList.add('is-error');
     status.textContent = error.message;

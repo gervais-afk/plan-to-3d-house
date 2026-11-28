@@ -51,6 +51,7 @@
       <span class="ed-sep" aria-hidden="true"></span>
       <div class="ed-action-group">
         <label class="ed-btn-file" for="file-plan" title="Importer une image ou un PDF de plan">Plan PDF / image…</label><input id="file-plan" type="file" hidden accept="application/pdf,.pdf,image/png,image/jpeg,.png,.jpg,.jpeg">
+        <label class="ed-btn-file" for="file-dxf" title="Importer directement un plan CAO ASCII DXF (AutoCAD, ArchiCAD, LibreCAD — hors ligne, 0 $)">Importer DXF…</label><input id="file-dxf" type="file" hidden accept=".dxf,application/dxf,image/vnd.dxf">
         <button id="btn-vector-pdf" type="button" title="Extraire directement les murs, portes et fenêtres d’un PDF CAO vectoriel (hors ligne, 0 $)">Vectoriel (0 $)</button>
         <button id="btn-ai-read" type="button" title="Lecture automatique du plan par IA (OpenRouter)"><svg class="i" aria-hidden="true"><use href="#i-sparkle"></use></svg> Lecture IA</button>
         <button id="btn-plan-cleanup" type="button" disabled title="Importez d’abord une image de plan">Nettoyage…</button>
@@ -263,11 +264,24 @@
       </fieldset>
     </form>
     <div id="est-result" aria-live="polite"></div>
+    <details id="est-promoter-box" class="ed-est-group">
+      <summary>Bilan promoteur &amp; rentabilité (FCFA / EUR)</summary>
+      <div class="ed-est-form" id="est-promoter-form">
+        <div class="ed-field"><label for="prom-units">Nombre d’unités / villas</label><input id="prom-units" type="number" min="1" max="500" step="1" value="1" inputmode="numeric"></div>
+        <div class="ed-field"><label for="prom-sale-m2">Prix de vente cible (FCFA/m²)</label><input id="prom-sale-m2" type="number" min="0" step="10000" value="550000" inputmode="numeric"></div>
+        <div class="ed-field"><label for="prom-rent">Loyer mensuel / unité (FCFA)</label><input id="prom-rent" type="number" min="0" step="10000" value="350000" inputmode="numeric"></div>
+        <div class="ed-field"><label for="prom-occupancy">Occupation locative (%)</label><input id="prom-occupancy" type="number" min="20" max="100" step="1" value="88" inputmode="numeric"></div>
+        <div class="ed-field"><label for="prom-soft">Études &amp; commercialisation (%)</label><input id="prom-soft" type="number" min="0" max="40" step="1" value="10" inputmode="numeric"></div>
+        <div class="ed-field"><label for="prom-land">Foncier total si hors estimation (FCFA)</label><input id="prom-land" type="number" min="0" step="500000" value="0" inputmode="numeric"></div>
+      </div>
+      <div id="est-promoter-result" aria-live="polite"></div>
+    </details>
     <div class="ed-dialog-actions">
       <button id="est-reset" type="button">Valeurs par défaut</button>
       <button id="est-csv" type="button">Bordereau CSV</button>
       <button id="est-xlsx" type="button">Exporter Excel (.xlsx)</button>
       <button id="est-devis-pdf" type="button">Devis estimatif PDF</button>
+      <button id="est-promoter-pdf" type="button">Bilan promoteur PDF</button>
       <button id="est-close" type="button" class="ed-primary">Fermer</button>
     </div>
   </dialog>
@@ -320,8 +334,9 @@
     
     <div class="ed-advanced-grid">
       <div class="ed-advanced-card" id="adv-vectorization">
-        <h4>📐 Vectorisation & Export DXF/SVG</h4>
-        <p class="ed-note">Convertir le plan en vecteurs et exporter en DXF/AutoCAD ou SVG.</p>
+        <h4>Import / Export DXF &amp; SVG</h4>
+        <p class="ed-note">Importer un plan ASCII DXF (AutoCAD / ArchiCAD) ou exporter le plan courant en DXF / SVG.</p>
+        <button id="btn-import-dxf" type="button">Importer un DXF…</button>
         <button id="btn-run-vectorize" type="button">Vectoriser le plan</button>
         <button id="btn-export-dxf" type="button" disabled>Exporter DXF</button>
         <button id="btn-export-svg" type="button" disabled>Exporter SVG</button>
@@ -336,14 +351,14 @@
       </div>
 
       <div class="ed-advanced-card" id="adv-bioclimatic">
-        <h4>🌿 Analyse bioclimatique</h4>
-        <p class="ed-note">Orientation solaire, ventilation naturelle, inertie thermique.</p>
+        <h4>Analyse bioclimatique (Cameroun)</h4>
+        <p class="ed-note">Protection solaire Est/Ouest, ventilation traversante, débords de toiture et inertie par ville.</p>
         <button id="btn-run-bioclimatic" type="button">Analyser le bioclimatique</button>
         <div id="bioclim-result" class="ed-advanced-result"></div>
       </div>
 
       <div class="ed-advanced-card" id="adv-bim">
-        <h4>🏢 Export BIM (IFC / gbXML)</h4>
+        <h4>Export BIM (IFC / gbXML)</h4>
         <p class="ed-note">Exporter le projet en format IFC (Revit/ArchiCAD) ou gbXML (analyse thermique).</p>
         <button id="btn-export-ifc" type="button">Exporter IFC</button>
         <button id="btn-export-gbxml" type="button">Exporter gbXML</button>
@@ -351,8 +366,8 @@
       </div>
 
       <div class="ed-advanced-card" id="adv-compliance">
-        <h4>✅ Vérification réglementaire</h4>
-        <p class="ed-note">Vérifier la conformité PLU, RE2020, PMR et habitabilité.</p>
+        <h4>Pré-audit permis de bâtir (Cameroun)</h4>
+        <p class="ed-note">Repères d’avant-projet Cameroun (emprise, HSP tropicale, étude de sol R+1, pièces du dossier), habitabilité et accessibilité.</p>
         <button id="btn-run-compliance" type="button">Vérifier la conformité</button>
         <div id="compliance-result" class="ed-advanced-result"></div>
       </div>
@@ -726,11 +741,14 @@
   <script src="js/costEstimate.js"></script>
   <script src="js/xlsxExport.js"></script>
   <script src="js/devisPdf.js"></script>
+  <script src="js/promoterAnalysis.js"></script>
   <script src="js/habitability.js"></script>
   <!-- Modules stratégiques -->
   <script src="js/vectorization.js"></script>
+  <script src="js/dxfImport.js"></script>
   <script src="js/structuralAnalysis.js"></script>
   <script src="js/bimExport.js"></script>
+  <script src="js/bioclimaticAudit.js"></script>
   <script src="js/bioclimaticAnalysis.js"></script>
   <script src="js/smartAnnotations.js"></script>
   <script src="js/realtimeCollaboration.js"></script>

@@ -65,16 +65,46 @@ class ClientTools {
     const syncAmbianceState = (activeId) => {
       ambianceBtns.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.ambiance === activeId)));
     };
+    const isBudgetVisible = () => {
+      const role = window.PORTAL_CONTEXT?.role;
+      if (role && role !== 'architect') return HOUSE_DATA?.meta?.budgetShared === true;
+      return true;
+    };
+    const updateAmbianceNote = (baseText, floor, facade) => {
+      if (!ambianceNote) return;
+      if (!isBudgetVisible() || typeof ClientFinishes.estimateDelta !== 'function' || typeof CostEstimate === 'undefined') {
+        ambianceNote.textContent = baseText;
+        return;
+      }
+      const delta = ClientFinishes.estimateDelta(HOUSE_DATA, { floor, facade });
+      if (!delta || delta.isOrigin) {
+        ambianceNote.textContent = baseText;
+        return;
+      }
+      const low = CostEstimate.formatXAF(delta.deltaLow);
+      const high = CostEstimate.formatXAF(delta.deltaHigh);
+      ambianceNote.textContent = `${baseText} Impact indicatif : +${low} à +${high} (+${delta.deltaPct.toFixed(1).replace('.', ',')} %, non contractuel).`;
+    };
     ambianceBtns.forEach(btn => btn.addEventListener('click', () => {
       const palette = this.finishes.applyPalette(btn.dataset.ambiance);
       if (floorSel) floorSel.value = palette.floor;
       if (facadeSel) facadeSel.value = palette.facade;
-      if (ambianceNote) ambianceNote.textContent = palette.note;
+      updateAmbianceNote(palette.note, palette.floor, palette.facade);
       syncAmbianceState(palette.id);
       onLiveView();
     }));
-    floorSel.addEventListener('change', event => { this.finishes.setFloor(event.target.value); syncAmbianceState(''); if (ambianceNote) ambianceNote.textContent = 'Combinaison personnalisée appliquée.'; onLiveView(); });
-    facadeSel.addEventListener('change', event => { this.finishes.setFacade(event.target.value); syncAmbianceState(''); if (ambianceNote) ambianceNote.textContent = 'Combinaison personnalisée appliquée.'; onLiveView(); });
+    floorSel.addEventListener('change', event => {
+      this.finishes.setFloor(event.target.value);
+      syncAmbianceState('');
+      updateAmbianceNote('Combinaison personnalisée appliquée.', floorSel.value, facadeSel?.value || '');
+      onLiveView();
+    });
+    facadeSel.addEventListener('change', event => {
+      this.finishes.setFacade(event.target.value);
+      syncAmbianceState('');
+      updateAmbianceNote('Combinaison personnalisée appliquée.', floorSel?.value || '', facadeSel.value);
+      onLiveView();
+    });
   }
 
   setHour(hour) {

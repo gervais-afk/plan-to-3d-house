@@ -409,3 +409,44 @@ test('Cockpit : panneau Outils sans carte imbriquée, volets ancrés et actions 
     assert.ok(html.includes(`id="${id}"`), `commande conservée dans les volets : #${id}`);
   }
 });
+
+// ============================================================================
+// 13. ACCUEIL & ENTRÉE ATELIER : PLANS CENTRÉS, ZÉRO COLLISION, ZÉRO DÉBORDEMENT
+// ============================================================================
+test('Accueil et entrée atelier : plans défilants centrés, en-tête sans débordement et couverture sans collision', () => {
+  const studioCss = read('css/studio.css');
+  const studioJs = read('js/studio.js');
+  const welcomeCss = read('css/welcome.css');
+  const accueilCss = read('css/accueil.css');
+  const homeJs = read('js/home.js');
+
+  // Entrée atelier (studio.html) : tirage centré, en-tête 2 lignes sous 900 px avec retour à la ligne,
+  // filet actif collé aux onglets, loupe proportionnelle et cibles tactiles 44 px.
+  assert.match(studioCss, /\.studio-print \{[\s\S]{0,160}justify-self: center;/, 'le cadre des plans qui défilent est centré dans sa colonne');
+  assert.match(studioCss, /\.print-img \{[\s\S]{0,180}object-position: center center;/, 'chaque planche est centrée dans son passe-partout');
+  assert.match(studioCss, /@media \(max-width: 900px\) \{[\s\S]{0,260}\.studio-top-links \{[\s\S]{0,140}flex-wrap: wrap;/,
+    'les liens d’en-tête passent à la ligne sous 900 px (aucun débordement à 375–834 px)');
+  assert.match(studioCss, /\.print-plates button::after \{[\s\S]{0,120}bottom: 0;/, 'le filet actif de .print-plates ne traverse plus la 2e ligne');
+  assert.match(studioCss, /@media \(pointer: coarse\) \{[\s\S]{0,240}min-height: var\(--target\);/, 'cibles tactiles 44 px sur studio.html');
+  assert.match(studioJs, /active\.naturalWidth[\s\S]{0,160}Math\.min\(box\.width \/ natW, box\.height \/ natH\)/,
+    'la loupe calcule le rectangle réel object-fit: contain');
+
+  // Accueil dossier (accueil.html) : planches centrées, pas de point focal photo sur planches,
+  // voile vertical préservé sur mobile, légende et contrôles séparés sans collision.
+  assert.match(welcomeCss, /\.welcome-cover\[data-slide-fit="contain"\] \.cover-art img \{[\s\S]{0,140}object-position: center center;/,
+    'les planches en défilement sur accueil.html sont centrées');
+  assert.match(accueilCss, /\.cover-drawing \{[\s\S]{0,260}justify-content: center;/, 'le dessin SVG de repli est centré');
+  assert.match(homeJs, /shot\.fit !== 'contain' \? presentation\?\.focal : null/,
+    'le point focal photo n’est pas appliqué en inline sur une planche contain');
+  assert.match(welcomeCss, /@media \(max-width: 960px\) \{\s*\.cover-strip \{ display: none; \}/,
+    'la bande de vignettes ne chevauche plus les boutons d’action entre 721 et 960 px');
+  const mobileStart = welcomeCss.indexOf('@media (max-width: 740px)');
+  assert.ok(mobileStart !== -1, 'le bloc mobile @media (max-width: 740px) existe');
+  const mobileBlock = welcomeCss.slice(mobileStart, welcomeCss.indexOf('@media (max-width: 390px)', mobileStart));
+  assert.match(mobileBlock, /\.welcome-cover\[data-slide-fit="contain"\] \.cover-shade \{/,
+    'le voile vertical mobile reste actif sur les planches (contraste AA/AAA garanti)');
+  assert.match(mobileBlock, /\.welcome-cover \.cover-caption \{[^}]*bottom: 4\.1rem;/,
+    'sur mobile la légende passe au-dessus de la barre de navigation (zéro chevauchement à 375 px)');
+  assert.match(mobileBlock, /\.welcome-cover \.cover-index \{[^}]*left: 50%;[^}]*transform: translateX\(-50%\);/,
+    'sur mobile la barre de navigation des vues est centrée avec des cibles de 44 px');
+});

@@ -301,14 +301,27 @@
 
   const ZOOM = 2.4;
   stage.addEventListener('pointermove', event => {
-    if (!finePointer.matches || images[activeIndex]?.dataset.videoSrc) return;
+    const active = images[activeIndex];
+    if (!finePointer.matches || !active || active.dataset.videoSrc) return;
     const box = stage.getBoundingClientRect();
     const x = event.clientX - box.left, y = event.clientY - box.top;
+    // Calculer la boîte réelle de l'image (object-fit: contain) pour ne pas déformer les planches portrait/paysage.
+    const natW = active.naturalWidth || box.width;
+    const natH = active.naturalHeight || box.height;
+    const scale = Math.min(box.width / natW, box.height / natH);
+    const drawW = natW * scale;
+    const drawH = natH * scale;
+    const offX = (box.width - drawW) / 2;
+    const offY = (box.height - drawH) / 2;
+    if (x < offX || x > offX + drawW || y < offY || y > offY + drawH) {
+      stage.classList.remove('is-zooming');
+      return;
+    }
     stage.classList.add('is-zooming');
     loupe.style.left = `${x}px`; loupe.style.top = `${y}px`;
-    loupe.style.backgroundSize = `${box.width * ZOOM}px ${box.height * ZOOM}px`;
+    loupe.style.backgroundSize = `${drawW * ZOOM}px ${drawH * ZOOM}px`;
     const half = loupe.offsetWidth / 2;
-    loupe.style.backgroundPosition = `${-(x * ZOOM - half)}px ${-(y * ZOOM - half)}px`;
+    loupe.style.backgroundPosition = `${-((x - offX) * ZOOM - half)}px ${-((y - offY) * ZOOM - half)}px`;
   });
   stage.addEventListener('pointerenter', () => {
     if (!finePointer.matches) return;

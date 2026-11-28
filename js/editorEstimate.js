@@ -70,6 +70,7 @@
     const m2 = value => `${num.format(value)} m²`;
     const range = (low, high) => `<td>${fmt(low)}</td><td>${fmt(high)}</td>`;
     const rows = e.lots.map(lot => `<tr><th scope="row">${escape(lot.label)}</th>${range(lot.low, lot.high)}</tr>`).join('');
+    const phaseRows = (e.phases || []).map(p => `<tr><th scope="row">${p.step}. ${escape(p.label)} <small>(${num.format(p.sharePct)} % — ${escape(p.milestone)})</small></th>${range(p.low, p.high)}</tr>`).join('');
     const annexRows = e.annexes.map(a => `<tr><th scope="row">${escape(a.label)}</th>${range(a.low, a.high)}</tr>`).join('');
     $('est-result').innerHTML = q.habitable + q.annexes <= 0
       ? '<p class="ed-note warn">Tracez d’abord des pièces : la surface de référence est nulle.</p>'
@@ -87,18 +88,69 @@
       <table class="ed-est-table">
         <thead><tr><th scope="col">Poste</th><th scope="col">Bas</th><th scope="col">Haut</th></tr></thead>
         <tbody>${rows}</tbody>
-        <tfoot><tr><th scope="row">Enveloppe travaux</th>${range(e.total.low, e.total.high)}</tr></tfoot>
+        <tfoot>
+          <tr><th scope="row">Enveloppe travaux</th>${range(e.total.low, e.total.high)}</tr>
+          ${typeof C.formatEUR === 'function' ? `<tr><th scope="row"><small>Équivalent EUR (parité fixe 655,957)</small></th><td><small>${C.formatEUR(e.total.low)}</small></td><td><small>${C.formatEUR(e.total.high)}</small></td></tr>` : ''}
+        </tfoot>
       </table>
+      ${phaseRows ? `<h4>Phasage chantier par tranches (hors imprévus et permis)</h4>
+      <table class="ed-est-table">
+        <thead><tr><th scope="col">Étape et jalon</th><th scope="col">Bas</th><th scope="col">Haut</th></tr></thead>
+        <tbody>${phaseRows}</tbody>
+      </table>` : ''}
       ${e.overall ? `<h4>Budget global</h4>
       <table class="ed-est-table">
         <tbody>${annexRows}</tbody>
-        <tfoot><tr><th scope="row">Budget global du projet</th>${range(e.overall.low, e.overall.high)}</tr></tfoot>
+        <tfoot>
+          <tr><th scope="row">Budget global du projet</th>${range(e.overall.low, e.overall.high)}</tr>
+          ${typeof C.formatEUR === 'function' ? `<tr><th scope="row"><small>Équivalent EUR (parité fixe 655,957)</small></th><td><small>${C.formatEUR(e.overall.low)}</small></td><td><small>${C.formatEUR(e.overall.high)}</small></td></tr>` : ''}
+        </tfoot>
       </table>` : ''}
       <h4>Bordereau d’achats (chutes comprises)</h4>
       <ul class="ed-est-materials">${e.materials.map(item => `<li><span>${escape(item.label)} : <strong>${num.format(item.quantity)} ${item.unit === 'u' ? 'u' : escape(item.unit)}</strong> × ${num.format(item.unitPrice)} FCFA <small>(${escape(item.source)})</small></span><strong>${fmt(item.cost)}</strong></li>`).join('')}</ul>
       <p class="ed-note">${escape(e.excluded)} Le bordereau est un repère d’achat déjà compris dans le gros œuvre : il ne s’ajoute pas au total.</p>
       <p class="ed-note">Sources : ${C.SOURCES.map(s => s.url ? `<a href="${escape(s.url)}" target="_blank" rel="noopener noreferrer">${escape(s.label)}</a>` : escape(s.label)).join(' · ')}</p>`;
+    renderPromoter(e);
     window.Motion?.pop($('est-result').querySelectorAll('tfoot td')); // l'enveloppe recalculée apparaît
+  }
+
+  function readPromoterSettings() {
+    const val = (id, fallback) => {
+      const node = $(id);
+      if (!node) return fallback;
+      const n = parseFloat(String(node.value).replace(',', '.'));
+      return Number.isFinite(n) ? n : fallback;
+    };
+    return {
+      units: val('prom-units', 1),
+      salePriceM2: val('prom-sale-m2', 550000),
+      monthlyRentPerUnit: val('prom-rent', 350000),
+      occupancyRate: val('prom-occupancy', 88) / 100,
+      softCostsRate: val('prom-soft', 10) / 100,
+      landCostTotal: val('prom-land', 0)
+    };
+  }
+
+  function renderPromoter(estimate) {
+    const out = $('est-promoter-result');
+    if (!out || typeof PromoterAnalysis === 'undefined') return;
+    const e = estimate || C.estimate(project(), E.S.p.estimate);
+    if (!e.reference || e.reference <= 0) {
+      out.innerHTML = '<p class="ed-note">Tracez des pièces pour simuler la rentabilité du programme.</p>';
+      return;
+    }
+    const a = PromoterAnalysis.analyze({ ...project(), estimate: E.S.p.estimate }, { estimate: e, promoter: readPromoterSettings() });
+    const eur = v => (typeof C.formatEUR === 'function' ? C.formatEUR(v) : `${PromoterAnalysis.toEUR(v)} EUR`);
+    out.innerHTML = `
+      <dl class="ed-est-quantities">
+        <div><dt>Surface vendable totale (${a.program.units} u.)</dt><dd>${num.format(a.program.totalSellableArea)} m²</dd></div>
+        <div><dt>Prix de revient médian</dt><dd>${fmt(a.costs.totalMid)} <small>(${eur(a.costs.totalMid)})</small></dd></div>
+        <div><dt>Chiffre d’affaires VEFA</dt><dd>${fmt(a.sale.revenue)} <small>(${eur(a.sale.revenue)})</small></dd></div>
+        <div><dt>Marge nette médiane</dt><dd>${fmt(a.sale.marginMid)} (${num.format(a.sale.marginRateMid)} %)</dd></div>
+        <div><dt>Point mort pré-vente</dt><dd>${a.sale.breakEvenPct != null ? `${num.format(a.sale.breakEvenPct)} % (${a.sale.breakEvenUnits}/${a.program.units} u.)` : '—'}</dd></div>
+        <div><dt>Rendement locatif brut / net</dt><dd>${num.format(a.rental.grossYieldPct)} % / ${num.format(a.rental.netYieldPct)} %${a.rental.paybackYears != null ? ` · retour ${num.format(a.rental.paybackYears)} ans` : ''}</dd></div>
+      </dl>
+      <p class="ed-note">${escape(a.disclaimer)}</p>`;
   }
 
   function apply() {
@@ -146,12 +198,33 @@
     E.toast('Métrés et BQE téléchargés (Excel .xlsx avec formules)');
   }
 
+  async function downloadPromoterPdf() {
+    if (typeof PromoterAnalysis === 'undefined') { E.toast('Module Bilan Promoteur indisponible.', true); return; }
+    const snap = { ...project(), meta: E.S.p.meta || {}, estimate: E.S.p.estimate };
+    const result = C.estimate(snap, E.S.p.estimate);
+    if (!result.reference || result.reference <= 0) { E.toast('Tracez d’abord des pièces pour exporter le bilan promoteur.', true); return; }
+    let cabinet = null;
+    try { cabinet = await fetch('api/cabinet/profile', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)); } catch { /* profil facultatif */ }
+    try {
+      const analysis = PromoterAnalysis.analyze(snap, { estimate: result, promoter: readPromoterSettings() });
+      const out = await PromoterAnalysis.exportPDF(snap, analysis, { cabinet });
+      E.toast(`Bilan promoteur PDF téléchargé (${out.filename})`);
+    } catch (err) {
+      E.toast(err.message || 'Export du bilan promoteur impossible.', true);
+    }
+  }
+
   formEl.addEventListener('change', apply);
   formEl.addEventListener('submit', event => event.preventDefault());
+  if ($('est-promoter-form')) {
+    $('est-promoter-form').addEventListener('input', () => renderPromoter());
+    $('est-promoter-form').addEventListener('change', () => renderPromoter());
+  }
   $('est-reset').onclick = () => { E.commit(); E.S.p.estimate = C.settings({}); E.refreshPanel(); fill(current()); render(); E.toast('Valeurs par défaut rétablies'); };
   $('est-csv').onclick = downloadCSV;
   if ($('est-xlsx')) $('est-xlsx').onclick = () => { void downloadXLSX(); };
   if ($('est-devis-pdf')) $('est-devis-pdf').onclick = () => { void downloadDevisPdf(); };
+  if ($('est-promoter-pdf')) $('est-promoter-pdf').onclick = () => { void downloadPromoterPdf(); };
   $('est-close').onclick = () => dialog.close();
   $('btn-estimate').onclick = () => { fill(current()); render(); dialog.showModal(); };
 })();
