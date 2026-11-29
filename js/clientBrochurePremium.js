@@ -597,9 +597,65 @@ const ClientBrochurePremium = (() => {
       drawProgram(doc, data, next);
     }
 
+    const totalPages = options._totalPages || 2;
     doc.setDrawColor('#c9cbbf').setLineWidth(0.3).line(margin, 280, margin + width, 280);
     premiumText(doc, data.meta?.name || 'Projet', margin, 286, 8, { color: COLORS.medium, maxWidth: 140 });
-    premiumText(doc, '02 / 02', margin + width, 286, 8, { bold: true, color: COLORS.medium, align: 'right' });
+    premiumText(doc, `02 / ${String(totalPages).padStart(2, '0')}`, margin + width, 286, 8, { bold: true, color: COLORS.medium, align: 'right' });
+  }
+
+  function drawGalleryPage(doc, data, variant, galleryPhotos, pageNum, totalPages) {
+    const COLORS = STYLES[currentStyle];
+    const ID = identityModule();
+    const margin = 15;
+    const width = 180;
+    const AP = typeof AiPrompt !== 'undefined' ? AiPrompt : (typeof globalThis !== 'undefined' ? globalThis.AiPrompt : null);
+    const warmDescFor = (item) => {
+      if (item?.notes && String(item.notes).trim()) return String(item.notes).trim();
+      if (!AP || typeof AP.warmRoomCaption !== 'function') return '';
+      const matched = (data.rooms || []).find(r => r.id === item?.room || (r.name && String(item?.label || '').toLowerCase().includes(String(r.name).toLowerCase())));
+      return AP.warmRoomCaption(matched || { name: item?.label || 'Ambiance architecturale' }, { label: item?.label });
+    };
+
+    doc.setFillColor(COLORS.bg).rect(0, 0, 210, 297, 'F');
+    doc.setFillColor(COLORS.primary).rect(0, 0, 210, 32, 'F');
+    if (ID) ID.drawWoodGrain(doc, { x: 0, y: 0, w: 210, h: 32 }, { color: COLORS.wood, seed: 15, knots: 1, spacing: 6.4 });
+    doc.setFillColor(COLORS.accent).rect(0, 32, 210, 0.8, 'F');
+    premiumText(doc, 'ARCHICAM STUDIO · GALERIE D’AMBIANCES', margin, 12, 6.2, { bold: true, color: COLORS.light, space: 1.0 });
+    premiumText(doc, data.meta?.name || 'Projet architectural', margin, 23.5, 16, { serif: true, bold: true, color: '#ffffff', maxWidth: width - 22 });
+    premiumText(doc, String(pageNum).padStart(2, '0'), margin + width, 23.5, 15, { serif: true, bold: true, color: COLORS.accent, align: 'right' });
+
+    premiumText(doc, 'Vues intérieures & perspectives', margin, 47, 18, { serif: true, bold: true });
+    premiumText(doc, 'Rendus photoréalistes ancrés sur la maquette 3D du dossier', margin, 53.5, 8.6, { color: COLORS.medium });
+
+    const gapX = 8, gapY = 18;
+    const cellW = (width - gapX) / 2;
+    const cellH = 82;
+    const startY = 61;
+    galleryPhotos.slice(0, 4).forEach((photo, idx) => {
+      const col = idx % 2;
+      const row = Math.floor(idx / 2);
+      const x = margin + col * (cellW + gapX);
+      const y = startY + row * (cellH + gapY);
+      drawFitted(doc, photo, x, y, cellW, cellH);
+      withOpacity(doc, 0.65, () => {
+        doc.setFillColor(COLORS.primary);
+        doc.rect(x, y + cellH - 10, cellW, 10, 'F');
+      });
+      doc.setDrawColor(COLORS.accent).setLineWidth(0.3).rect(x, y, cellW, cellH);
+      premiumText(doc, photo.label || 'Ambiance', x + 3, y + cellH - 3.4, 8.5, { bold: true, color: '#ffffff', maxWidth: cellW - 6 });
+      const warm = warmDescFor(photo);
+      if (warm) {
+        doc.setFont('helvetica', 'normal').setFontSize(6.8).setTextColor(COLORS.medium);
+        doc.splitTextToSize(pdfSafe(warm), cellW).slice(0, 3).forEach((ln, li) => doc.text(ln, x, y + cellH + 4.4 + li * 3.3));
+      }
+    });
+
+    const note = imagesCaption(galleryPhotos, data, variant);
+    if (note) premiumText(doc, note, margin, 272, 6.8, { color: COLORS.medium, maxWidth: width });
+
+    doc.setDrawColor('#c9cbbf').setLineWidth(0.3).line(margin, 280, margin + width, 280);
+    premiumText(doc, data.meta?.name || 'Projet', margin, 286, 8, { color: COLORS.medium, maxWidth: 140 });
+    premiumText(doc, `${String(pageNum).padStart(2, '0')} / ${String(totalPages).padStart(2, '0')}`, margin + width, 286, 8, { bold: true, color: COLORS.medium, align: 'right' });
   }
 
   // =====================================================================
@@ -612,7 +668,7 @@ const ClientBrochurePremium = (() => {
    * @param {object|null} studio — studio 3D ; sans studio, le plan remplace les vues 3D
    * @param {object|null} variant
    * @param {Function} prepare — préparation de la scène, renvoie une fonction de restauration
-   * @param {object} options — { style, includeStats, includePlan, includeInterior, images: { facade, interiors }, JsPDF, save }
+   * @param {object} options — { style, includeStats, includePlan, includeInterior, images: { facade, interiors, extras }, JsPDF, save }
    *   images : images IA en data URL ({ data, label, width, height }) ; elles priment sur le studio et le plan
    * @returns {Promise<object>} — le document jsPDF
    */
@@ -621,7 +677,13 @@ const ClientBrochurePremium = (() => {
     if (options.style) setStyle(options.style);
     const ID = identityModule();
     const cabinet = options.cabinet !== undefined ? options.cabinet : (ID ? await ID.loadCabinetProfile() : null);
-    const resolvedOptions = cabinet ? { ...options, cabinet } : options;
+    const allInteriors = options.includeInterior !== false
+      ? [...(options.images?.interiors || []), ...(options.images?.extras || [])].filter(image => image?.data)
+      : [];
+    const extraGallery = allInteriors.slice(2);
+    const extraPages = extraGallery.length ? Math.ceil(extraGallery.length / 4) : 0;
+    const totalPages = 2 + extraPages;
+    const resolvedOptions = { ...(cabinet ? { ...options, cabinet } : options), _totalPages: totalPages };
     const JsPDF = resolvedOptions.JsPDF || await loadJsPDF();
     const restore = prepare();
     try {
@@ -630,6 +692,10 @@ const ClientBrochurePremium = (() => {
       drawCoverPage(doc, data, studio, variant, resolvedOptions);
       doc.addPage();
       drawPlanPage(doc, data, studio, variant, resolvedOptions);
+      for (let p = 0; p < extraPages; p++) {
+        doc.addPage();
+        drawGalleryPage(doc, data, variant, extraGallery.slice(p * 4, p * 4 + 4), 3 + p, totalPages);
+      }
       if (resolvedOptions.save !== false) {
         // Le slug du projet passé prime : dans l'éditeur, ACTIVE_PROJECT_SLUG reste celui du projet par défaut.
         const active = typeof window !== 'undefined' ? window.ACTIVE_PROJECT_SLUG : null;

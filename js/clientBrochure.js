@@ -348,10 +348,19 @@ const ClientBrochure = (() => {
     }
 
     const imgY = Math.max(y + 6, 86), imgH = 85;
-    drawFitted(doc, capture(shots.facade, 1600, 800), 1600, 800, margin, imgY, width, imgH);
+    const facadeImg = options.images?.facade?.data ? options.images.facade : null;
+    if (facadeImg) {
+      drawFitted(doc, facadeImg.data, facadeImg.width || 1600, facadeImg.height || 900, margin, imgY, width, imgH);
+    } else {
+      drawFitted(doc, capture(shots.facade, 1600, 800), 1600, 800, margin, imgY, width, imgH);
+    }
     doc.setDrawColor(C.gold).setLineWidth(0.35).rect(margin, imgY, width, imgH);
     doc.setDrawColor(C.sand).setLineWidth(0.14).rect(margin + 1.4, imgY + 1.4, width - 2.8, imgH - 2.8);
-    text(doc, caption3d(data, false), margin, imgY + imgH + 5, 6.8, { color: C.sand, maxWidth: width });
+    const G = gateModule();
+    const coverCaption = facadeImg
+      ? (G && typeof G.imageCaption === 'function' ? G.imageCaption(facadeImg, { project: data, plural: false }) : 'Rendu architectural illustratif')
+      : caption3d(data, false);
+    text(doc, coverCaption, margin, imgY + imgH + 5, 6.8, { color: C.sand, maxWidth: width });
 
     const habitable = Number.isFinite(data.totals?.habitable)
       ? data.totals.habitable
@@ -381,9 +390,25 @@ const ClientBrochure = (() => {
     text(doc, 'Vues intérieures', margin, 191, 17, { serif: true, bold: true });
     const photoW = (width - 8) / 2, photoH = 54;
     const AP = typeof AiPrompt !== 'undefined' ? AiPrompt : (typeof globalThis !== 'undefined' ? globalThis.AiPrompt : null);
+    const aiInteriors = Array.isArray(options.images?.interiors) ? options.images.interiors.filter(im => im?.data) : [];
     for (let i = 0; i < 2; i++) {
+      const aiShot = aiInteriors[i] || null;
       const shot = shots.interior[i], x = margin + i * (photoW + 8);
-      if (shot) {
+      if (aiShot) {
+        drawFitted(doc, aiShot.data, aiShot.width || 1280, aiShot.height || 720, x, 197, photoW, photoH);
+        doc.setDrawColor(C.gold).setLineWidth(0.3).rect(x, 197, photoW, photoH);
+        const lbl = aiShot.label || 'Vue intérieure';
+        text(doc, lbl, x, 256.5, 8.8, { bold: true, maxWidth: photoW });
+        const matchedRoom = (data.rooms || []).find(r => r.id === aiShot.room || r.name === lbl);
+        const warm = aiShot.notes || (AP && typeof AP.warmRoomCaption === 'function'
+          ? AP.warmRoomCaption(matchedRoom || { name: lbl }, { label: lbl })
+          : '');
+        if (warm) {
+          doc.setFont('helvetica', 'normal').setFontSize(6.6).setTextColor(C.muted);
+          const wLines = doc.splitTextToSize(pdfSafe(warm), photoW).slice(0, 2);
+          wLines.forEach((ln, li) => doc.text(ln, x, 261 + li * 3.2));
+        }
+      } else if (shot) {
         drawFitted(doc, capture(shot, 1000, 659), 1000, 659, x, 197, photoW, photoH);
         doc.setDrawColor(C.gold).setLineWidth(0.3).rect(x, 197, photoW, photoH);
         text(doc, shot.label, x, 256.5, 8.8, { bold: true, maxWidth: photoW });
@@ -402,7 +427,10 @@ const ClientBrochure = (() => {
         text(doc, 'Pas de vue intérieure modélisée', x + photoW / 2, 224, 8, { align: 'center', color: C.muted });
       }
     }
-    text(doc, caption3d(data, shots.interior.length > 1), margin, 272.5, 6.8, { color: C.muted, maxWidth: width });
+    const interiorsCaption = aiInteriors.length
+      ? (G && typeof G.imageCaption === 'function' ? G.imageCaption(aiInteriors[0], { project: data, plural: aiInteriors.length > 1 }) : 'Rendus architecturaux illustratifs')
+      : caption3d(data, shots.interior.length > 1);
+    text(doc, interiorsCaption, margin, 272.5, 6.8, { color: C.muted, maxWidth: width });
 
     // Page 3 — Programme & tableau des surfaces
     doc.addPage();

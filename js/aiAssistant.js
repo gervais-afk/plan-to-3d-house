@@ -109,17 +109,52 @@
       const raw = sessionStorage.getItem(storageKey(slug));
       if (!raw) return [];
       const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed.slice(-24) : [];
+      return Array.isArray(parsed) ? parsed.slice(-40) : [];
     } catch {
       return [];
     }
   }
 
+  let serverSyncTimer = null;
+  function syncHistoryToServer(slug, msgs) {
+    if (isClientPortalMode() || !slug) return;
+    const clean = msgs
+      .filter(m => m && !m.error && !m.streaming && (m.role === 'user' || m.role === 'model') && typeof m.text === 'string' && m.text.trim())
+      .slice(-40)
+      .map(m => ({ role: m.role, text: m.text }));
+    if (serverSyncTimer) clearTimeout(serverSyncTimer);
+    serverSyncTimer = setTimeout(() => {
+      fetch(`api/projects/${encodeURIComponent(slug)}/assistant-history`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: clean })
+      }).catch(() => { /* persistance serveur non bloquante */ });
+    }, 250);
+  }
+
+  async function hydrateHistoryFromServer(slug) {
+    if (isClientPortalMode() || !slug) return;
+    try {
+      const res = await fetch(`api/projects/${encodeURIComponent(slug)}/assistant-history`, { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json().catch(() => null);
+      const serverMsgs = Array.isArray(data?.messages) ? data.messages : [];
+      if (!serverMsgs.length || slug !== activeSlug) return;
+      // Si la session locale est vide ou plus courte que la mémoire dossier serveur, on restaure
+      if (serverMsgs.length > history.length) {
+        history = serverMsgs.slice(-40);
+        try { sessionStorage.setItem(storageKey(slug), JSON.stringify(history)); } catch { /* quota */ }
+        if (isOpen) renderThread();
+      }
+    } catch { /* hors ligne ou projet non enregistré */ }
+  }
+
   function saveHistory(slug, msgs) {
     try {
-      const light = msgs.slice(-24).map(m => ({ role: m.role, text: m.text }));
+      const light = msgs.slice(-40).map(m => ({ role: m.role, text: m.text }));
       sessionStorage.setItem(storageKey(slug), JSON.stringify(light));
     } catch { /* quota */ }
+    syncHistoryToServer(slug, msgs);
   }
 
   // --- Listes blanches strictes des paramètres autorisés ---
@@ -133,6 +168,7 @@
   ]);
   const ALLOWED_TEMPLATES = new Set(['villa-f4', 'studio', 'villa-serena']);
   const ALLOWED_PHASES = new Set(['ESQ', 'APS', 'APD', 'PC', 'DCE', 'EXE']);
+  const ALLOWED_STUDIO_TABS = new Set(['site', 'inpaint', 'transition', 'voiceover', 'pano360', 'bioclimatic', 'repro']);
 
   function buildCrossPageUrl(pageFile, slug, actionId, param) {
     const targetSlug = slug || detectProjectSlug();
@@ -430,11 +466,16 @@
     }
     const { brief, project } = pendingGeneratedPlan;
     if (detectPage() === 'editor' && window.EditorAPI) {
+      const targetSlug = (activeSlug || detectProjectSlug() || '').trim();
+      const revTag = targetSlug
+        ? await createSafetyRevisionBeforeMutation(targetSlug, 'Avant chargement avant-projet IA')
+        : null;
       const ok = applyProjectToEditorWithUndo(project, 'Avant-projet chargé dans l’éditeur (Ctrl+Z pour annuler)');
       if (ok) {
         pendingGeneratedPlan = null;
+        const revNote = revTag ? ` (révision **${revTag}** sauvegardée)` : '';
         pushSystemAssistantMessage(
-          '**Plan 2D + maquette 3D chargés dans l’éditeur.** Utilisez **Ctrl+Z** à tout moment pour revenir au tracé précédent.\n\n[[ACTION:auto_furnish|Meubler automatiquement]]\n[[ACTION:view_split|Passer en vue 2D + 3D]]'
+          `**Plan 2D + maquette 3D chargés dans l’éditeur**${revNote}. Utilisez **Ctrl+Z** à tout moment pour revenir au tracé précédent.\n\n[[ACTION:auto_furnish|Meubler automatiquement]]\n[[ACTION:view_split|Passer en vue 2D + 3D]]`
         );
       }
       return ok;
@@ -502,21 +543,47 @@
     }
   }
 
+  async function createSafetyRevisionBeforeMutation(slug, label) {
+    if (isClientPortalMode() || !slug) return null;
+    try {
+      const snap = (detectPage() === 'editor' && window.EditorAPI?.toProjectJson)
+        ? window.EditorAPI.toProjectJson()
+        : null;
+      const body = { label: String(label || 'Instantané avant modification IA').slice(0, 80), note: 'Point de restauration automatique créé par ArchiCam AI' };
+      if (snap) body.snapshot = snap;
+      const res = await fetch(`api/projects/${encodeURIComponent(slug)}/revisions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json().catch(() => ({}));
+      return res.ok && data?.item ? (data.item.tag || data.item.version || 'V*') : null;
+    } catch {
+      return null;
+    }
+  }
+
   async function confirmApplyPlanPatch() {
     if (isClientPortalMode() || !pendingPlanPatch?.patchedProject) {
       pushSystemAssistantMessage('Aucune modification de plan en attente de confirmation.');
       return false;
     }
-    const { slug, patchedProject } = pendingPlanPatch;
+    const { slug, patchedProject, changes } = pendingPlanPatch;
+    const targetSlug = (slug || activeSlug || detectProjectSlug() || '').trim();
+    const revTag = targetSlug
+      ? await createSafetyRevisionBeforeMutation(targetSlug, `Avant patch IA : ${String(changes?.[0] || 'maquette').slice(0, 48)}`)
+      : null;
+    const revNote = revTag ? ` (point de restauration **${revTag}** enregistré automatiquement)` : '';
+
     if (detectPage() === 'editor' && window.EditorAPI) {
       const ok = applyProjectToEditorWithUndo(patchedProject, 'Modification appliquée par ArchiCam AI (Ctrl+Z pour annuler)');
       if (ok) {
         pendingPlanPatch = null;
-        pushSystemAssistantMessage('**Modification appliquée dans l’éditeur 2D/3D.** Utilisez **Ctrl+Z** pour annuler ou enregistrez le dossier.\n\n[[ACTION:save_project|Enregistrer le dossier]]');
+        pushSystemAssistantMessage(`**Modification appliquée dans l’éditeur 2D/3D**${revNote}. Utilisez **Ctrl+Z** pour annuler ou enregistrez le dossier.\n\n[[ACTION:save_project|Enregistrer le dossier]]\n[[ACTION:open_revisions|Voir le journal des révisions]]`);
       }
       return ok;
     }
-    if (!slug) {
+    if (!targetSlug) {
       pushSystemAssistantMessage('Ouvrez l’éditeur 2D/3D pour appliquer cette modification sur un brouillon.');
       return false;
     }
@@ -524,13 +591,13 @@
       const res = await fetch('api/save-project', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ slug, project: patchedProject })
+        body: JSON.stringify({ slug: targetSlug, project: patchedProject })
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) throw new Error(data.error || `Erreur HTTP ${res.status}`);
       pendingPlanPatch = null;
       pushSystemAssistantMessage(
-        `**Modification enregistrée sur le dossier ${slug}.**\n\n[[ACTION:view_2d|Ouvrir dans l’éditeur 2D/3D]]\n[[ACTION:view_3d|Voir la visite 3D]]`
+        `**Modification enregistrée sur le dossier ${targetSlug}**${revNote}.\n\n[[ACTION:view_2d|Ouvrir dans l’éditeur 2D/3D]]\n[[ACTION:view_3d|Voir la visite 3D]]\n[[ACTION:open_ai_studio:repro|Vérifier la reproductibilité IA]]`
       );
       return true;
     } catch (err) {
@@ -588,16 +655,22 @@
       return false;
     }
     const { slug, patchedProject } = pendingComplianceFix;
+    const targetSlug = (slug || activeSlug || detectProjectSlug() || '').trim();
+    const revTag = targetSlug
+      ? await createSafetyRevisionBeforeMutation(targetSlug, 'Avant auto-fix PMR / RE2020')
+      : null;
+    const revNote = revTag ? ` (révision **${revTag}** sauvegardée)` : '';
+
     if (detectPage() === 'editor' && window.EditorAPI) {
       const ok = applyProjectToEditorWithUndo(patchedProject, 'Corrections PMR / RE2020 appliquées (Ctrl+Z pour annuler)');
       if (ok) {
         pendingComplianceFix = null;
-        pushSystemAssistantMessage('**Corrections PMR & RE2020 appliquées sur le plan actif** (annulables avec **Ctrl+Z**).\n\n[[ACTION:save_project|Enregistrer le dossier]]\n[[ACTION:run_compliance|Relancer le contrôle complet]]');
+        pushSystemAssistantMessage(`**Corrections PMR & RE2020 appliquées sur le plan actif**${revNote} (annulables avec **Ctrl+Z**).\n\n[[ACTION:save_project|Enregistrer le dossier]]\n[[ACTION:run_compliance|Relancer le contrôle complet]]`);
       }
       return ok;
     }
     try {
-      const res = await fetch(`api/projects/${encodeURIComponent(slug)}/compliance-autofix`, {
+      const res = await fetch(`api/projects/${encodeURIComponent(targetSlug)}/compliance-autofix`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ apply: true })
@@ -605,10 +678,230 @@
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) throw new Error(data.error || `Erreur HTTP ${res.status}`);
       pendingComplianceFix = null;
-      pushSystemAssistantMessage(`**Corrections PMR / RE2020 enregistrées dans ${slug}.**\n\n[[ACTION:view_2d|Vérifier dans l’éditeur 2D/3D]]`);
+      pushSystemAssistantMessage(`**Corrections PMR / RE2020 enregistrées dans ${targetSlug}**${revNote}.\n\n[[ACTION:view_2d|Vérifier dans l’éditeur 2D/3D]]`);
       return true;
     } catch (err) {
       pushSystemAssistantMessage(`Échec de l’enregistrement des corrections : ${err.message || 'erreur réseau'}.`, true);
+      return false;
+    }
+  }
+
+  // --- NOUVEAUX FLUX LOT 1 & LOT 3 : Studio IA 7 onglets, Bible de Style, VLM 5 pts, Caméras canoniques, PV, Film HD, Comparaison multi-projets ---
+  function openAiStudioTabFlow(rawSlug, rawTab) {
+    if (isClientPortalMode()) return false;
+    const tab = ALLOWED_STUDIO_TABS.has(String(rawTab || '').trim()) ? String(rawTab).trim() : 'repro';
+    if (typeof window.__archicamOpenAiStudio === 'function') {
+      window.__archicamOpenAiStudio(tab);
+      return true;
+    }
+    const targetSlug = (rawSlug || activeSlug || detectProjectSlug() || '').trim();
+    location.href = buildCrossPageUrl('index.html', targetSlug, 'open_ai_studio', tab);
+    return true;
+  }
+
+  async function runSyncStyleBibleFlow(rawSlug) {
+    if (isClientPortalMode()) return false;
+    const slug = (rawSlug || activeSlug || detectProjectSlug() || '').trim();
+    if (!slug) {
+      pushSystemAssistantMessage('Ouvrez un dossier projet pour consulter ou synchroniser sa Bible de Style.');
+      return false;
+    }
+    try {
+      const res = await fetch(`api/projects/${encodeURIComponent(slug)}/style-bible`, { cache: 'no-store' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) throw new Error(data.error || `Erreur HTTP ${res.status}`);
+      const sb = data.styleBible || {};
+      const camCount = Array.isArray(sb.cameras) ? sb.cameras.length : 0;
+      const lines = [
+        `**Bible de Style — ${sb.paletteName || slug}**`,
+        `- **Version Bible** : \`${data.version || '—'}\` · **Version plan** : \`${data.planVersion || '—'}\` · **Caméras canoniques** : ${camCount}`,
+        `- **Façades** : ${sb.facadeFinish || sb.facade || 'enduit chaux blanc chaud'}`,
+        `- **Bois & Sols** : ${sb.woodTone || sb.wood || 'teck naturel'} · ${sb.floorFinish || sb.floor || 'travertin adouci'}`,
+        `- **Lumière** : ${sb.lightingMood || sb.lighting || 'lumière équatoriale douce'}`,
+        '\n[[ACTION:open_ai_studio:repro|Modifier dans Stabilité & Reproductibilité]]',
+        '[[ACTION:run_semantic_check|Lancer le contrôle VLM 5 points]]'
+      ];
+      pushSystemAssistantMessage(lines.join('\n'));
+      return true;
+    } catch (err) {
+      pushSystemAssistantMessage(`Impossible de lire la Bible de Style : ${err.message || 'erreur réseau'}.`, true);
+      return false;
+    }
+  }
+
+  async function runSemanticCheckFlow(rawSlug, targetFileParam) {
+    if (isClientPortalMode()) return false;
+    const slug = (rawSlug || activeSlug || detectProjectSlug() || '').trim();
+    if (!slug) {
+      pushSystemAssistantMessage('Ouvrez un dossier projet avant de lancer un contrôle sémantique VLM 5 points.');
+      return false;
+    }
+    try {
+      let mediaRes = await fetch(`api/gallery/media?project=${encodeURIComponent(slug)}`, { cache: 'no-store' });
+      const media = await mediaRes.json().catch(() => ({}));
+      const images = Array.isArray(media?.images) ? media.images : [];
+      const targetParam = String(targetFileParam || '').trim();
+      const targetItem = (targetParam
+        ? images.find(it => it && (it.id === targetParam || it.file === targetParam))
+        : [...images].reverse().find(it => it && (it.ai || it.model || /photor|ia|serena|veranda/i.test(String(it.id || '')))))
+        || images[images.length - 1];
+
+      if (!targetItem || !targetItem.file) {
+        pushSystemAssistantMessage('Aucun rendu IA trouvé dans la galerie de ce dossier pour le contrôle VLM 5 points.\n\n[[ACTION:open_ai_studio:repro|Ouvrir Stabilité & Reproductibilité]]');
+        return false;
+      }
+      const refImage = targetItem.sourceRender || targetItem.reference || targetItem.baseRender || (Array.isArray(media?.renders) && media.renders[0]) || '';
+      const res = await fetch('api/ai/semantic-check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          project: slug,
+          generatedUrl: targetItem.file,
+          referenceUrl: refImage || targetItem.file,
+          label: targetItem.label || targetItem.id || 'Rendu IA',
+          shotId: targetItem.id || ''
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = data.error || `Erreur HTTP ${res.status}`;
+        pushSystemAssistantMessage(`**Contrôle sémantique VLM indisponible** (${msg}). Vous pouvez aussi lancer et suivre les vérifications depuis l’onglet dédié :\n\n[[ACTION:open_ai_studio:repro|Ouvrir Stabilité & Reproductibilité]]`);
+        return false;
+      }
+      const issues = Array.isArray(data.issues) && data.issues.length ? data.issues : [];
+      const lines = [
+        `**Contrôle sémantique VLM 5 points — ${targetItem.label || targetItem.id}**`,
+        `- **Verdict** : ${data.verdict || (data.pass ? 'PASS' : 'FAIL')} · **Score** : ${data.score ?? '—'}/100`,
+        ...(issues.length ? issues.slice(0, 5).map(i => `- Point à corriger : ${i}`) : ['- Aucune hallucination structurelle détectée sur les 5 critères (façades, ouvertures, toiture, niveaux, garde-corps).']),
+        '\n[[ACTION:open_ai_studio:repro|Voir le tableau Reproductibilité]]',
+        '[[ACTION:resolve_document_safety|Synchroniser Porte E & cartouche]]'
+      ];
+      pushSystemAssistantMessage(lines.join('\n'));
+      return true;
+    } catch (err) {
+      pushSystemAssistantMessage(`Contrôle sémantique VLM interrompu : ${err.message || 'erreur réseau'}.`, true);
+      return false;
+    }
+  }
+
+  async function runCanonicalSuiteFlow(rawSlug) {
+    if (isClientPortalMode()) return false;
+    const slug = (rawSlug || activeSlug || detectProjectSlug() || '').trim();
+    if (detectPage() !== 'viewer' || !window.__archicamRenderStudio || typeof window.__archicamRenderStudio.captureCanonicalSuite !== 'function') {
+      location.href = buildCrossPageUrl('index.html', slug, 'capture_canonical_suite', '');
+      return true;
+    }
+    try {
+      pushSystemAssistantMessage('**Capture de la suite de caméras canoniques 3D en cours…** (contrôle preflight anti-écrêtage inclus)');
+      const suite = await window.__archicamRenderStudio.captureCanonicalSuite(window.HOUSE_DATA || {}, { width: 1280, height: 720 });
+      const items = Array.isArray(suite) ? suite : (suite?.shots || []);
+      const okCount = items.filter(it => it && it.preflight?.ok !== false).length;
+      const lines = [
+        `**Suite de caméras canoniques prête (${items.length} vue(s), ${okCount} preflight OK)**`,
+        ...items.slice(0, 6).map(it => `- **${it.label || it.id}** : ${it.preflight?.ok === false ? `vigilance (${it.preflight.reason || 'cadrage'})` : 'cadrage & contraste validés'}`),
+        '\n[[ACTION:open_ai_studio:repro|Ouvrir Stabilité & Reproductibilité]]',
+        '[[ACTION:open_gallery|Ouvrir la Galerie de vues]]'
+      ];
+      pushSystemAssistantMessage(lines.join('\n'));
+      return true;
+    } catch (err) {
+      pushSystemAssistantMessage(`Capture canonique impossible : ${err.message || 'scène 3D indisponible'}.`, true);
+      return false;
+    }
+  }
+
+  async function runExportValidationPvFlow(rawSlug) {
+    if (isClientPortalMode()) return false;
+    const pvBtn = document.querySelector('[data-export-pv], #btn-export-pv, .cd-pv-btn');
+    if (pvBtn && !pvBtn.hidden && !pvBtn.disabled) {
+      pvBtn.click();
+      return true;
+    }
+    const slug = (rawSlug || activeSlug || detectProjectSlug() || '').trim();
+    if (detectPage() !== 'viewer') {
+      location.href = buildCrossPageUrl('index.html', slug, 'export_validation_pv', '');
+      return true;
+    }
+    pushSystemAssistantMessage('Ouvrez le panneau **Décisions / Annotations client** dans la visite 3D pour sélectionner une proposition et générer son **PV de validation PDF**.\n\n[[ACTION:open_annotations|Ouvrir les annotations client]]\n[[ACTION:open_meeting|Passer en mode Réunion client]]');
+    return true;
+  }
+
+  async function runPlayHeroFilmFlow(rawSlug) {
+    const slug = (rawSlug || activeSlug || detectProjectSlug() || '').trim();
+    if (!slug) {
+      pushSystemAssistantMessage('Ouvrez un dossier projet pour lire son film architectural HD.');
+      return false;
+    }
+    try {
+      const res = await fetch(`api/gallery/media?project=${encodeURIComponent(slug)}`, { cache: 'no-store' });
+      const media = await res.json().catch(() => ({}));
+      const videos = Array.isArray(media?.videos) ? media.videos : [];
+      const hero = [...videos].reverse().find(v => /film-realiste/i.test(String(v?.id || '')) || /FFmpeg/i.test(String(v?.generator || '')) || /\.mp4$/i.test(String(v?.file || ''))) || videos[videos.length - 1];
+      if (!hero) {
+        pushSystemAssistantMessage('Aucun film architectural HD MP4 n’est encore enregistré pour ce dossier.\n\n[[ACTION:open_ai_studio:transition|Créer un film dans Studio IA]]\n[[ACTION:export_video|Exporter une vidéo 3D]]');
+        return false;
+      }
+      if (detectPage() === 'viewer') {
+        const gBtn = document.getElementById('btn-renders');
+        if (gBtn) gBtn.click();
+      }
+      pushSystemAssistantMessage(`**Film architectural HD disponible** : *${hero.label || hero.id || 'Film HD MP4'}*${hero.duration ? ` (${hero.duration} s)` : ''}.\n\n[[ACTION:open_meeting|Visionner en mode Réunion client]]\n[[ACTION:open_gallery|Ouvrir la Galerie média]]`);
+      return true;
+    } catch (err) {
+      pushSystemAssistantMessage(`Impossible de charger le film HD : ${err.message || 'erreur réseau'}.`, true);
+      return false;
+    }
+  }
+
+  async function runCompareProjectsFlow(rawSlug, param) {
+    if (isClientPortalMode()) return false;
+    const parts = String(param || '').split(/[,;|]/).map(s => s.trim()).filter(Boolean);
+    let slugA = parts[0] || (rawSlug || activeSlug || detectProjectSlug() || '').trim();
+    let slugB = parts[1] || '';
+
+    if (!slugA || !slugB) {
+      try {
+        const listRes = await fetch('api/projects', { cache: 'no-store' });
+        const listData = await listRes.json().catch(() => ({}));
+        const all = Array.isArray(listData?.projects) ? listData.projects.map(p => p.slug || p.id).filter(Boolean) : [];
+        if (!slugA) slugA = all[0] || '';
+        if (!slugB) slugB = all.find(s => s.toLowerCase() !== slugA.toLowerCase()) || '';
+      } catch { /* ignore */ }
+    }
+
+    if (!slugA || !slugB || slugA.toLowerCase() === slugB.toLowerCase()) {
+      pushSystemAssistantMessage('Il faut au moins deux dossiers distincts dans le cabinet pour établir un tableau comparatif.');
+      return false;
+    }
+
+    try {
+      const res = await fetch(`api/projects/compare?a=${encodeURIComponent(slugA)}&b=${encodeURIComponent(slugB)}`, { cache: 'no-store' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok || !Array.isArray(data.projects) || data.projects.length < 2) {
+        throw new Error(data.error || `Erreur HTTP ${res.status}`);
+      }
+      const [a, b] = data.projects;
+      const d = data.deltas || {};
+      const fmtMoney = (n, cur = 'FCFA') => (n != null ? `${Math.round(n).toLocaleString('fr-FR')} ${cur}` : '—');
+      const fmtDelta = (n, unit = '') => {
+        if (n == null) return '—';
+        const sign = n > 0 ? '+' : '';
+        return `${sign}${Math.round(n).toLocaleString('fr-FR')}${unit ? ` ${unit}` : ''}`;
+      };
+      const lines = [
+        `**Comparatif Multi-Projets : ${a.name} vs ${b.name}**`,
+        `- **Surface habitable** : ${a.habitableM2 ?? '—'} m² vs ${b.habitableM2 ?? '—'} m² *(écart : ${d.areaDeltaM2 != null ? `${d.areaDeltaM2 > 0 ? '+' : ''}${d.areaDeltaM2} m²` : '—'})*`,
+        `- **Programme** : ${a.roomsCount} pièces (${a.wallsCount} murs, HSP ${a.wallHeight} m) vs ${b.roomsCount} pièces (${b.wallsCount} murs, HSP ${b.wallHeight} m)`,
+        `- **Confort bioclimatique** : ${a.bioclimaticScore ?? '—'}/100 (vitrage ${a.glazingRatioPct ?? '—'} %) vs ${b.bioclimaticScore ?? '—'}/100 (vitrage ${b.glazingRatioPct ?? '—'} %)`,
+        `- **Budget estimatif** : ${fmtMoney(a.estimateTotalFcfa, a.currency)} (${fmtMoney(a.estimatePerM2Fcfa, a.currency)}/m²) vs ${fmtMoney(b.estimateTotalFcfa, b.currency)} (${fmtMoney(b.estimatePerM2Fcfa, b.currency)}/m²) *(écart : ${fmtDelta(d.budgetDeltaFcfa, a.currency)})*`,
+        `- **Reproductibilité & Porte E** : ${a.eligibleAi}/${a.totalAi} IA conformes${a.staleAi ? ` (${a.staleAi} obsolète)` : ''} · ${a.hasHeroFilm ? 'Film HD' : 'Sans film'} **vs** ${b.eligibleAi}/${b.totalAi} IA conformes${b.staleAi ? ` (${b.staleAi} obsolète)` : ''} · ${b.hasHeroFilm ? 'Film HD' : 'Sans film'}`,
+        '\n[[ACTION:open_ai_studio:repro|Tableau Stabilité & Reproductibilité]]',
+        '[[ACTION:open_index|Ouvrir l’index des dossiers]]'
+      ];
+      pushSystemAssistantMessage(lines.join('\n'));
+      return true;
+    } catch (err) {
+      pushSystemAssistantMessage(`Comparaison impossible : ${err.message || 'erreur réseau'}.`, true);
       return false;
     }
   }
@@ -916,7 +1209,7 @@
       const row = stepEls[id];
       if (!row) return;
       row.li.className = `ai-pipeline-step is-${state}`;
-      const glyphs = { idle: '○', running: '⏳', done: '✓', warn: '⚠', error: '✕', skipped: '–' };
+      const glyphs = { idle: '○', running: '…', done: '✓', warn: '!', error: '×', skipped: '–' };
       row.icon.textContent = glyphs[state] || '○';
       row.note.textContent = noteText;
       messagesEl.scrollTop = messagesEl.scrollHeight;
@@ -1145,10 +1438,10 @@
 
       // Actions rapides post-chaîne
       const postActions = [
-        { label: '💰 Ouvrir Devis détaillé', onClick: () => AGENT_ACTIONS.generate_estimate.run(pipelineSlug) },
-        { label: '📑 Dossier APD / Permis', onClick: () => AGENT_ACTIONS.generate_apd.run(pipelineSlug) },
-        { label: '🏛 Visite 3D', onClick: () => AGENT_ACTIONS.view_3d.run(pipelineSlug) },
-        { label: '🤝 Mode Réunion', onClick: () => AGENT_ACTIONS.open_meeting.run(pipelineSlug) }
+        { label: 'Ouvrir Devis détaillé', onClick: () => AGENT_ACTIONS.generate_estimate.run(pipelineSlug) },
+        { label: 'Dossier APD / Permis', onClick: () => AGENT_ACTIONS.generate_apd.run(pipelineSlug) },
+        { label: 'Visite 3D', onClick: () => AGENT_ACTIONS.view_3d.run(pipelineSlug) },
+        { label: 'Mode Réunion', onClick: () => AGENT_ACTIONS.open_meeting.run(pipelineSlug) }
       ];
       for (const pa of postActions) {
         const b = document.createElement('button');
@@ -1755,7 +2048,43 @@
     },
     open_bioclimatic: {
       defaultLabel: 'Ouvrir le Studio IA & Bioclimatique',
-      run: (slug) => clickViewerButton('btn-ai-studio', 'open_bioclimatic', slug)
+      run: (slug) => openAiStudioTabFlow(slug, 'bioclimatic')
+    },
+    open_ai_studio: {
+      defaultLabel: 'Ouvrir Studio IA',
+      run: (slug, param) => openAiStudioTabFlow(slug, param)
+    },
+    sync_style_bible: {
+      defaultLabel: 'Consulter la Bible de Style',
+      run: (slug) => runSyncStyleBibleFlow(slug)
+    },
+    run_semantic_check: {
+      defaultLabel: 'Contrôle sémantique VLM 5 points',
+      run: (slug, param) => runSemanticCheckFlow(slug, param)
+    },
+    capture_canonical_suite: {
+      defaultLabel: 'Capturer les caméras canoniques 3D',
+      run: (slug) => runCanonicalSuiteFlow(slug)
+    },
+    import_dxf: {
+      defaultLabel: 'Importer un plan CAO DXF',
+      run: (slug) => triggerEditorAdvancedButton('btn-import-dxf', 'import_dxf', slug)
+    },
+    export_dxf: {
+      defaultLabel: 'Exporter le plan en DXF',
+      run: (slug) => triggerEditorAdvancedButton('btn-export-dxf', 'export_dxf', slug)
+    },
+    export_validation_pv: {
+      defaultLabel: 'Éditer le PV de validation PDF',
+      run: (slug) => runExportValidationPvFlow(slug)
+    },
+    play_hero_film: {
+      defaultLabel: 'Lire le film architectural HD',
+      run: (slug) => runPlayHeroFilmFlow(slug)
+    },
+    compare_projects: {
+      defaultLabel: 'Comparer deux dossiers du cabinet',
+      run: (slug, param) => runCompareProjectsFlow(slug, param)
     },
     view_3d: {
       defaultLabel: 'Ouvrir la visite 3D immersive',
@@ -2181,6 +2510,7 @@
     if (!isClientPortalMode() && (extra?.stats?.liveSync || (page === 'editor' && window.EditorAPI?.toProjectJson))) {
       parts.push('Live Sync');
     }
+    if (extra?.fallback) parts.push('Mode local');
     if (extra?.mode === 'client' || isClientPortalMode()) parts.push('Mode client');
     contextLineEl.textContent = parts.join(' · ');
   }
@@ -2197,13 +2527,13 @@
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'ai-chat-agent-btn';
-        btn.textContent = act.id === 'resolve_document_safety' ? `🛡 ${act.label}` : `⚡ ${act.label}`;
+        btn.textContent = act.label;
         btn.addEventListener('click', async () => {
           const def = AGENT_ACTIONS[act.id];
           if (!def) return;
           btn.disabled = true;
           const prev = btn.textContent;
-          btn.textContent = '⏳ Exécution…';
+          btn.textContent = 'Exécution…';
           try {
             const ok = await Promise.resolve(def.run(activeSlug, act.param));
             if (ok) {
@@ -2324,7 +2654,7 @@
         const heroPipeBtn = document.createElement('button');
         heroPipeBtn.type = 'button';
         heroPipeBtn.className = 'ai-chat-pipeline-cta';
-        heroPipeBtn.textContent = '🚀 Chaîne complète : Conception → Meublage → APS · Devis · Cahier A3 · Catalogue · APD';
+        heroPipeBtn.textContent = 'Chaîne complète : Conception → Meublage → APS · Devis · Cahier A3 · Catalogue · APD';
         heroPipeBtn.title = 'Conçoit dans l’éditeur 2D/3D, meuble, sécurise puis génère le dossier complet';
         heroPipeBtn.addEventListener('click', () => {
           const typed = (textareaEl?.value || '').trim();
@@ -2337,7 +2667,7 @@
         quickGrid.className = 'ai-chat-quick-grid';
         const quickActions = [
           {
-            label: '📐 Plan depuis brief',
+            label: 'Plan depuis brief',
             title: 'Générer une esquisse 2D + 3D complète à partir d’un brief texte',
             onClick: () => {
               const typed = (textareaEl?.value || '').trim();
@@ -2350,17 +2680,17 @@
             }
           },
           {
-            label: '✅ Auto-fix PMR / RE2020',
+            label: 'Auto-fix PMR / RE2020',
             title: 'Corriger automatiquement les portes < 0,90 m, HSP < 2,20 m et le vitrage 1/6',
             onClick: () => void runComplianceAutoFixFlow(activeSlug)
           },
           {
-            label: '✍️ Parti & Notice',
+            label: 'Parti & Notice',
             title: 'Rédiger et injecter sous-titre, parti architectural et description dans le dossier',
             onClick: () => void runEditorialBriefFlow(activeSlug)
           },
           {
-            label: '⚖️ Variantes A / B',
+            label: 'Variantes A / B',
             title: 'Créer et chiffrer automatiquement deux variantes comparables en FCFA',
             onClick: () => void runCreateAbVariantsFlow(activeSlug)
           }
@@ -2574,12 +2904,12 @@
       rec.onerror = () => {
         isListening = false;
         btn.classList.remove('is-listening');
-        btn.textContent = '🎙';
+        btn.textContent = 'Micro';
       };
       rec.onend = () => {
         isListening = false;
         btn.classList.remove('is-listening');
-        btn.textContent = '🎙';
+        btn.textContent = 'Micro';
         textareaEl?.focus();
       };
       speechRec = rec;
@@ -2707,7 +3037,10 @@
       stopSpeaking();
       if (activeController) activeController.abort();
       history = [];
-      saveHistory(activeSlug, []);
+      try { sessionStorage.setItem(storageKey(activeSlug), '[]'); } catch { /* quota */ }
+      if (!isClientPortalMode() && activeSlug) {
+        fetch(`api/projects/${encodeURIComponent(activeSlug)}/assistant-history`, { method: 'DELETE' }).catch(() => {});
+      }
       setAttachment(null);
       renderThread();
     });
@@ -2814,7 +3147,7 @@
     micBtn = document.createElement('button');
     micBtn.type = 'button';
     micBtn.className = 'ai-chat-capture-btn';
-    micBtn.textContent = '🎙';
+    micBtn.textContent = 'Micro';
     micBtn.title = 'Dictée vocale (français)';
     micBtn.setAttribute('aria-label', 'Dicter un message au micro');
     setupVoiceInput(micBtn);
@@ -2825,17 +3158,17 @@
       const safetyBtn = document.createElement('button');
       safetyBtn.type = 'button';
       safetyBtn.className = 'ai-chat-capture-btn ai-chat-safety-btn';
-      safetyBtn.textContent = '🛡 Sécuriser PDF';
+      safetyBtn.textContent = 'Sécuriser PDF';
       safetyBtn.title = 'Appliquer toutes les résolutions de sécurité autorisées sur les générateurs PDF (Porte E, cartouche cabinet, conformité)';
       safetyBtn.addEventListener('click', async () => {
         if (safetyBtn.disabled) return;
         safetyBtn.disabled = true;
-        safetyBtn.textContent = '⏳ Contrôle…';
+        safetyBtn.textContent = 'Contrôle…';
         try {
           await runDocumentSafetyPass(activeSlug || detectProjectSlug());
         } finally {
           safetyBtn.disabled = false;
-          safetyBtn.textContent = '🛡 Sécuriser PDF';
+          safetyBtn.textContent = 'Sécuriser PDF';
         }
       });
       mediaTools.append(safetyBtn);
@@ -2872,6 +3205,7 @@
     history = loadHistory(activeSlug);
     updateContextBadge();
     renderThread();
+    void hydrateHistoryFromServer(activeSlug);
 
     if (!isOpen) {
       lastFocused = document.activeElement;

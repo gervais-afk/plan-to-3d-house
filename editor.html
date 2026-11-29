@@ -62,14 +62,14 @@
           <summary>Exporter &amp; Livrables ▾</summary>
           <div class="ed-menu-panel">
             <button id="btn-deliverables" type="button" title="Tableau de bord d’avancement et des 5 livrables">Livrables (tableau de bord)</button>
-            <button id="btn-export-premium" type="button" title="Exporter un catalogue PDF premium">🎨 Catalogue Premium</button>
-            <button id="btn-aps" type="button" title="Générer un Avant-Projet Sommaire automatique">📋 APS Auto</button>
+            <button id="btn-export-premium" type="button" title="Exporter un catalogue PDF premium">Catalogue Premium</button>
+            <button id="btn-aps" type="button" title="Générer un Avant-Projet Sommaire automatique">APS Auto</button>
             <button id="btn-apd-dossier" type="button" title="Checklist réglementaire PC-01 à PC-08 et export PDF du dossier APD / Permis de Construire">Dossier APD / Permis (PDF)</button>
             <button id="btn-tech-drawings" type="button" title="Plan de toiture et coupes 2D vectoriels générés depuis la maquette">Coupes 2D &amp; Toiture (maquette)</button>
             <button id="btn-annotations" type="button" title="Remarques épinglées 2D / 3D reliées au portail client">Annotations client (2D / 3D)</button>
             <button id="btn-estimate" type="button" title="Métré et estimation indicative en FCFA">Estimation FCFA</button>
             <hr>
-            <button id="btn-sublimate" type="button" title="Photoréaliser par IA (OpenRouter) les vues enregistrées dans la visite 3D">✨ Sublimer avec l’IA</button>
+            <button id="btn-sublimate" type="button" title="Photoréaliser par IA (OpenRouter) les vues enregistrées dans la visite 3D"><svg class="i" aria-hidden="true"><use href="#i-sparkle"></use></svg> Sublimer avec l’IA</button>
             <button id="btn-advanced" type="button" title="Outils avancés : export BIM, analyse structurelle, bioclimatique…"><svg class="i" aria-hidden="true"><use href="#i-sparkle"></use></svg> Outils avancés</button>
             <button id="btn-export-json" type="button">Exporter le JSON</button>
           </div>
@@ -139,6 +139,7 @@
 
         <div class="ed-status">
           <span id="ed-coords" class="tabular">x 0.00 · z 0.00 m</span>
+          <span id="ed-status-metrics" class="ed-status-metrics tabular" aria-live="polite">0 m² · 0 pièce · 0 mur</span>
           <button type="button" id="ed-scale-cal" class="ed-status-btn" title="Cliquer pour calibrer l’échelle sur une cote réelle (K)">Échelle : à calibrer (K)</button>
           <label class="ed-status-opacity" id="ed-opacity-wrap" hidden title="Comparer le tracé au plan source">
             <span>Calque plan</span>
@@ -232,50 +233,70 @@
   <dialog id="dlg-estimate" class="ed-dialog ed-estimate" aria-labelledby="dlg-estimate-title">
     <h3 id="dlg-estimate-title">Métré et estimation — Cameroun (FCFA)</h3>
     <p class="ed-note">Quantités calculées depuis le plan ; prix indicatifs sourcés, modifiables. Ce n’est ni un devis ni un engagement de prix.</p>
-    <form id="est-form" class="ed-est-form">
-      <fieldset class="ed-est-group"><legend>Prix au m²</legend>
-        <div class="ed-field"><label for="est-profile">Référence de prix</label><select id="est-profile" name="profile"></select></div>
-        <div class="ed-field"><label for="est-standing">Standing</label><select id="est-standing" name="standing"></select></div>
-        <div class="ed-field"><label for="est-city">Ville</label><select id="est-city" name="city"></select></div>
-        <div class="ed-field" id="est-vat-row" hidden><label for="est-vat">Ajouter la TVA (19,25 %)</label><input id="est-vat" name="vat" type="checkbox"></div>
-        <div class="ed-field"><label for="est-perM2">Prix au m² saisi (FCFA)</label><input id="est-perM2" name="perM2" type="number" min="0" step="5000" inputmode="numeric" placeholder="selon la référence"></div>
-        <div class="ed-field"><label for="est-annexWeight">Annexes comptées à (%)</label><input id="est-annexWeight" name="annexWeight" type="number" min="0" max="100" step="5" data-percent></div>
-        <div class="ed-field"><label for="est-grossShare">Part gros œuvre (%)</label><input id="est-grossShare" name="grossShare" type="number" min="20" max="90" step="1" data-percent></div>
-        <div class="ed-field"><label for="est-contingency">Imprévus (%)</label><input id="est-contingency" name="contingency" type="number" min="0" max="50" step="1" data-percent></div>
-        <div class="ed-field" id="est-permit-row" hidden><label for="est-permitOther">Taxe de permis (FCFA)</label><input id="est-permitOther" name="permitOther" type="number" min="0" step="10000" inputmode="numeric"></div>
-      </fieldset>
-      <fieldset class="ed-est-group"><legend>Bordereau d’achats</legend>
-        <div class="ed-field"><label for="est-blockPrice20">Parpaing de 20 (FCFA)</label><input id="est-blockPrice20" name="blockPrice20" type="number" min="0" step="5" inputmode="numeric"></div>
-        <div class="ed-field"><label for="est-blockPrice15">Parpaing de 15 (FCFA)</label><input id="est-blockPrice15" name="blockPrice15" type="number" min="0" step="5" inputmode="numeric"></div>
-        <div class="ed-field"><label for="est-tileFormat">Carrelage</label><select id="est-tileFormat" name="tileFormat"></select></div>
-        <div class="ed-field"><label for="est-tileWaste">Chutes de carrelage (%)</label><input id="est-tileWaste" name="tileWaste" type="number" min="0" max="50" step="1" data-percent></div>
-        <div class="ed-field"><label for="est-roofType">Couverture</label><select id="est-roofType" name="roofType"></select></div>
-      </fieldset>
-      <fieldset class="ed-est-group"><legend>Budget global (postes souvent oubliés)</legend>
-        <div class="ed-field"><label for="est-studies">Études et permis</label><input id="est-studies" name="studies" type="checkbox"></div>
-        <div class="ed-field"><label for="est-studiesLow">Études : de (FCFA)</label><input id="est-studiesLow" name="studiesLow" type="number" min="0" step="100000" inputmode="numeric"></div>
-        <div class="ed-field"><label for="est-studiesHigh">à (FCFA)</label><input id="est-studiesHigh" name="studiesHigh" type="number" min="0" step="100000" inputmode="numeric"></div>
-        <div class="ed-field"><label for="est-exterior">Clôture et extérieurs</label><input id="est-exterior" name="exterior" type="checkbox"></div>
-        <div class="ed-field"><label for="est-exteriorLow">Extérieurs : de (%)</label><input id="est-exteriorLow" name="exteriorLow" type="number" min="0" max="50" step="1" data-percent></div>
-        <div class="ed-field"><label for="est-exteriorHigh">à (%)</label><input id="est-exteriorHigh" name="exteriorHigh" type="number" min="0" max="50" step="1" data-percent></div>
-        <div class="ed-field"><label for="est-land">Terrain à acheter</label><input id="est-land" name="land" type="checkbox"></div>
-        <div class="ed-field"><label for="est-plotArea">Surface de la parcelle (m²)</label><input id="est-plotArea" name="plotArea" type="number" min="0" step="10" inputmode="numeric"></div>
-        <div class="ed-field"><label for="est-landZone">Situation</label><select id="est-landZone" name="landZone"></select></div>
-      </fieldset>
+    <div id="est-summary-strip" class="ed-est-summary" aria-live="polite"></div>
+    <div class="ed-est-tabs" role="tablist" aria-label="Sections de l’estimation">
+      <button type="button" role="tab" id="est-tab-works" data-est-tab="works" aria-controls="est-panel-works" aria-selected="true">Métré &amp; Travaux</button>
+      <button type="button" role="tab" id="est-tab-phases" data-est-tab="phases" aria-controls="est-panel-phases" aria-selected="false" tabindex="-1">Phasage &amp; Achats</button>
+      <button type="button" role="tab" id="est-tab-promoter" data-est-tab="promoter" aria-controls="est-panel-promoter" aria-selected="false" tabindex="-1">Bilan Promoteur &amp; EUR</button>
+    </div>
+    <form id="est-form">
+      <section id="est-panel-works" class="ed-est-panel" role="tabpanel" aria-labelledby="est-tab-works">
+        <div class="ed-est-form">
+          <fieldset class="ed-est-group"><legend>Prix au m²</legend>
+            <div class="ed-field"><label for="est-profile">Référence de prix</label><select id="est-profile" name="profile"></select></div>
+            <div class="ed-field"><label for="est-standing">Standing</label><select id="est-standing" name="standing"></select></div>
+            <div class="ed-field"><label for="est-city">Ville</label><select id="est-city" name="city"></select></div>
+            <div class="ed-field" id="est-vat-row" hidden><label for="est-vat">Ajouter la TVA (19,25 %)</label><input id="est-vat" name="vat" type="checkbox"></div>
+            <div class="ed-field"><label for="est-perM2">Prix au m² saisi (FCFA)</label><input id="est-perM2" name="perM2" type="number" min="0" step="5000" inputmode="numeric" placeholder="selon la référence"></div>
+            <div class="ed-field"><label for="est-annexWeight">Annexes comptées à (%)</label><input id="est-annexWeight" name="annexWeight" type="number" min="0" max="100" step="5" data-percent></div>
+            <div class="ed-field"><label for="est-grossShare">Part gros œuvre (%)</label><input id="est-grossShare" name="grossShare" type="number" min="20" max="90" step="1" data-percent></div>
+            <div class="ed-field"><label for="est-contingency">Imprévus (%)</label><input id="est-contingency" name="contingency" type="number" min="0" max="50" step="1" data-percent></div>
+            <div class="ed-field" id="est-permit-row" hidden><label for="est-permitOther">Taxe de permis (FCFA)</label><input id="est-permitOther" name="permitOther" type="number" min="0" step="10000" inputmode="numeric"></div>
+          </fieldset>
+          <fieldset class="ed-est-group"><legend>Budget global (postes souvent oubliés)</legend>
+            <div class="ed-field"><label for="est-studies">Études et permis</label><input id="est-studies" name="studies" type="checkbox"></div>
+            <div class="ed-field"><label for="est-studiesLow">Études : de (FCFA)</label><input id="est-studiesLow" name="studiesLow" type="number" min="0" step="100000" inputmode="numeric"></div>
+            <div class="ed-field"><label for="est-studiesHigh">à (FCFA)</label><input id="est-studiesHigh" name="studiesHigh" type="number" min="0" step="100000" inputmode="numeric"></div>
+            <div class="ed-field"><label for="est-exterior">Clôture et extérieurs</label><input id="est-exterior" name="exterior" type="checkbox"></div>
+            <div class="ed-field"><label for="est-exteriorLow">Extérieurs : de (%)</label><input id="est-exteriorLow" name="exteriorLow" type="number" min="0" max="50" step="1" data-percent></div>
+            <div class="ed-field"><label for="est-exteriorHigh">à (%)</label><input id="est-exteriorHigh" name="exteriorHigh" type="number" min="0" max="50" step="1" data-percent></div>
+            <div class="ed-field"><label for="est-land">Terrain à acheter</label><input id="est-land" name="land" type="checkbox"></div>
+            <div class="ed-field"><label for="est-plotArea">Surface de la parcelle (m²)</label><input id="est-plotArea" name="plotArea" type="number" min="0" step="10" inputmode="numeric"></div>
+            <div class="ed-field"><label for="est-landZone">Situation</label><select id="est-landZone" name="landZone"></select></div>
+          </fieldset>
+        </div>
+        <div id="est-result" aria-live="polite"></div>
+      </section>
+
+      <section id="est-panel-phases" class="ed-est-panel" role="tabpanel" aria-labelledby="est-tab-phases" hidden>
+        <div class="ed-est-form">
+          <fieldset class="ed-est-group"><legend>Paramètres du bordereau d’achats</legend>
+            <div class="ed-field"><label for="est-blockPrice20">Parpaing de 20 (FCFA)</label><input id="est-blockPrice20" name="blockPrice20" type="number" min="0" step="5" inputmode="numeric"></div>
+            <div class="ed-field"><label for="est-blockPrice15">Parpaing de 15 (FCFA)</label><input id="est-blockPrice15" name="blockPrice15" type="number" min="0" step="5" inputmode="numeric"></div>
+            <div class="ed-field"><label for="est-tileFormat">Carrelage</label><select id="est-tileFormat" name="tileFormat"></select></div>
+            <div class="ed-field"><label for="est-tileWaste">Chutes de carrelage (%)</label><input id="est-tileWaste" name="tileWaste" type="number" min="0" max="50" step="1" data-percent></div>
+            <div class="ed-field"><label for="est-roofType">Couverture</label><select id="est-roofType" name="roofType"></select></div>
+          </fieldset>
+        </div>
+        <div id="est-phases-result" aria-live="polite"></div>
+      </section>
     </form>
-    <div id="est-result" aria-live="polite"></div>
-    <details id="est-promoter-box" class="ed-est-group">
-      <summary>Bilan promoteur &amp; rentabilité (FCFA / EUR)</summary>
-      <div class="ed-est-form" id="est-promoter-form">
-        <div class="ed-field"><label for="prom-units">Nombre d’unités / villas</label><input id="prom-units" type="number" min="1" max="500" step="1" value="1" inputmode="numeric"></div>
-        <div class="ed-field"><label for="prom-sale-m2">Prix de vente cible (FCFA/m²)</label><input id="prom-sale-m2" type="number" min="0" step="10000" value="550000" inputmode="numeric"></div>
-        <div class="ed-field"><label for="prom-rent">Loyer mensuel / unité (FCFA)</label><input id="prom-rent" type="number" min="0" step="10000" value="350000" inputmode="numeric"></div>
-        <div class="ed-field"><label for="prom-occupancy">Occupation locative (%)</label><input id="prom-occupancy" type="number" min="20" max="100" step="1" value="88" inputmode="numeric"></div>
-        <div class="ed-field"><label for="prom-soft">Études &amp; commercialisation (%)</label><input id="prom-soft" type="number" min="0" max="40" step="1" value="10" inputmode="numeric"></div>
-        <div class="ed-field"><label for="prom-land">Foncier total si hors estimation (FCFA)</label><input id="prom-land" type="number" min="0" step="500000" value="0" inputmode="numeric"></div>
+
+    <section id="est-panel-promoter" class="ed-est-panel" role="tabpanel" aria-labelledby="est-tab-promoter" hidden>
+      <div id="est-promoter-box" class="ed-est-group">
+        <h4>Simulation programme promoteur &amp; rentabilité (FCFA / EUR)</h4>
+        <div class="ed-est-form" id="est-promoter-form">
+          <div class="ed-field"><label for="prom-units">Nombre d’unités / villas</label><input id="prom-units" type="number" min="1" max="500" step="1" value="1" inputmode="numeric"></div>
+          <div class="ed-field"><label for="prom-sale-m2">Prix de vente cible (FCFA/m²)</label><input id="prom-sale-m2" type="number" min="0" step="10000" value="550000" inputmode="numeric"></div>
+          <div class="ed-field"><label for="prom-rent">Loyer mensuel / unité (FCFA)</label><input id="prom-rent" type="number" min="0" step="10000" value="350000" inputmode="numeric"></div>
+          <div class="ed-field"><label for="prom-occupancy">Occupation locative (%)</label><input id="prom-occupancy" type="number" min="20" max="100" step="1" value="88" inputmode="numeric"></div>
+          <div class="ed-field"><label for="prom-soft">Études &amp; commercialisation (%)</label><input id="prom-soft" type="number" min="0" max="40" step="1" value="10" inputmode="numeric"></div>
+          <div class="ed-field"><label for="prom-land">Foncier total si hors estimation (FCFA)</label><input id="prom-land" type="number" min="0" step="500000" value="0" inputmode="numeric"></div>
+        </div>
+        <div id="est-promoter-result" aria-live="polite"></div>
       </div>
-      <div id="est-promoter-result" aria-live="polite"></div>
-    </details>
+    </section>
+
     <div class="ed-dialog-actions">
       <button id="est-reset" type="button">Valeurs par défaut</button>
       <button id="est-csv" type="button">Bordereau CSV</button>
@@ -329,8 +350,8 @@
   </dialog>
 
   <dialog id="dlg-advanced" class="ed-dialog ed-dialog-wide" aria-labelledby="dlg-advanced-title">
-    <h3 id="dlg-advanced-title">🚀 Outils avancés</h3>
-    <p class="ed-note">Modules stratégiques : export BIM, analyse structurelle, bioclimatique, collaboration temps réel…</p>
+    <h3 id="dlg-advanced-title">Outils avancés</h3>
+    <p class="ed-note">Modules stratégiques : import/export CAO, analyse structurelle, bioclimatique, pré-audit permis et BIM.</p>
     
     <div class="ed-advanced-grid">
       <div class="ed-advanced-card" id="adv-vectorization">
@@ -344,7 +365,7 @@
       </div>
 
       <div class="ed-advanced-card" id="adv-structural">
-        <h4>🏗️ Analyse structurelle</h4>
+        <h4>Analyse structurelle</h4>
         <p class="ed-note">Détecter les murs porteurs, calculer les charges, vérifier la stabilité.</p>
         <button id="btn-run-structural" type="button">Analyser la structure</button>
         <div id="struct-result" class="ed-advanced-result"></div>
@@ -373,21 +394,21 @@
       </div>
 
       <div class="ed-advanced-card" id="adv-variants">
-        <h4>🎨 Générateur de variantes</h4>
+        <h4>Générateur de variantes</h4>
         <p class="ed-note">Générer des variantes d'aménagement automatiquement.</p>
         <button id="btn-generate-variants" type="button">Générer des variantes</button>
         <div id="variants-result" class="ed-advanced-result"></div>
       </div>
 
       <div class="ed-advanced-card" id="adv-copilot">
-        <h4>🤖 Copilot IA</h4>
+        <h4>Copilot IA</h4>
         <p class="ed-note">Suggestions IA basées sur votre plan actuel.</p>
         <button id="btn-run-copilot" type="button">Obtenir des suggestions</button>
         <div id="copilot-result" class="ed-advanced-result"></div>
       </div>
 
       <div class="ed-advanced-card" id="adv-compare">
-        <h4>🔀 Comparaison de versions</h4>
+        <h4>Comparaison de versions</h4>
         <p class="ed-note">Comparer deux versions du projet et voir les différences.</p>
         <button id="btn-compare-versions" type="button">Comparer avec la dernière sauvegarde</button>
         <div id="compare-result" class="ed-advanced-result"></div>
@@ -400,7 +421,7 @@
   </dialog>
 
   <dialog id="dlg-premium" class="ed-dialog ed-dialog-wide" aria-labelledby="dlg-premium-title">
-    <h3 id="dlg-premium-title">🎨 Catalogue PDF Premium</h3>
+    <h3 id="dlg-premium-title">Catalogue PDF Premium</h3>
     <p class="ed-note">Générer un catalogue digne des grands magazines immobiliers avec effets visuels premium.</p>
     
     <div class="ed-premium-options">
@@ -419,14 +440,14 @@
             <input type="radio" name="pdf-style" value="luxury">
             <span class="ed-style-preview luxury"></span>
             <span class="ed-style-name">Luxe</span>
-            <span class="ed-style-desc">Émeraude & or</span>
+            <span class="ed-style-desc">Émeraude &amp; or</span>
           </label>
           
           <label class="ed-style-option industrial">
             <input type="radio" name="pdf-style" value="industrial">
             <span class="ed-style-preview industrial"></span>
             <span class="ed-style-name">Industriel</span>
-            <span class="ed-style-desc">Ardoise & cuivre</span>
+            <span class="ed-style-desc">Ardoise &amp; cuivre</span>
           </label>
         </div>
       </div>
@@ -462,13 +483,13 @@
 
       <!-- Statut IA -->
       <div class="ed-premium-section" id="premium-ai-status">
-        <h4>✨ Amélioration IA</h4>
+        <h4>Amélioration IA</h4>
         <div id="premium-ai-info" class="ed-ai-info">
-          <p class="ed-ai-badge">✨ Images IA validées disponibles</p>
+          <p class="ed-ai-badge">Images IA validées disponibles</p>
           <p class="ed-note">Les images cochées « Catalogue » dans la galerie illustreront la couverture et les vues intérieures, avec la mention « générées par IA ».</p>
         </div>
         <div id="premium-ai-none" class="ed-ai-none">
-          <p class="ed-note">Aucune image validée pour ce projet : le catalogue utilisera le plan. « ✨ Sublimer avec l'IA » photoréalise les vues enregistrées dans la visite 3D (appel OpenRouter facturé, confirmation demandée) ; vérifiez ensuite chaque rendu dans la galerie et cochez « Catalogue ».</p>
+          <p class="ed-note">Aucune image validée pour ce projet : le catalogue utilisera le plan. « Sublimer avec l'IA » photoréalise les vues enregistrées dans la visite 3D (appel OpenRouter facturé, confirmation demandée) ; vérifiez ensuite chaque rendu dans la galerie et cochez « Catalogue ».</p>
         </div>
       </div>
 
@@ -487,7 +508,7 @@
 
     <div class="ed-dialog-actions">
       <button id="premium-cancel" type="button">Annuler</button>
-      <button id="premium-export" type="button" class="ed-primary">🎨 Générer le catalogue</button>
+      <button id="premium-export" type="button" class="ed-primary">Générer le catalogue</button>
     </div>
   </dialog>
 
@@ -768,6 +789,7 @@
   <script src="js/clientBrochurePremium.js"></script>
   <script src="js/aiPrompt.js"></script>
   <script src="js/fidelityCheck.js"></script>
+  <script src="js/plateOverlay.js"></script>
   <script src="js/deliverableGate.js"></script>
   <script src="js/deliverableChecklist.js"></script>
   <script src="js/aiEnhance.js"></script>
@@ -778,6 +800,7 @@
   <script src="js/furniture2d.js"></script>
   <script src="js/autoFurnish.js"></script>
   <script src="js/editorLive3d.js"></script>
+  <script src="js/confirmDialog.js"></script>
   <script src="js/editor.js"></script>
   <script src="js/planCleanup.js"></script>
   <script src="js/aiTopology.js"></script>

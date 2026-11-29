@@ -2552,8 +2552,35 @@
     wireDiagnostic(container);
   }
 
+  function updateStatusMetrics() {
+    const metricsEl = $('ed-status-metrics');
+    if (!metricsEl) return;
+    const rooms = allLevelItems('rooms');
+    const walls = allLevelItems('walls');
+    let habitable = 0;
+    for (const r of rooms) {
+      if (r.habitable === false) continue;
+      let a = 0;
+      if (Array.isArray(r.poly) && r.poly.length >= 3) {
+        for (let i = 0; i < r.poly.length; i++) {
+          const [x1, z1] = r.poly[i];
+          const [x2, z2] = r.poly[(i + 1) % r.poly.length];
+          a += x1 * z2 - x2 * z1;
+        }
+        a = Math.abs(a) / 2;
+      } else if (r.bounds) {
+        a = Math.max(0, (r.bounds.xMax - r.bounds.xMin) * (r.bounds.zMax - r.bounds.zMin));
+      }
+      habitable += a;
+    }
+    const rCount = rooms.length;
+    const wCount = walls.length;
+    metricsEl.textContent = `${habitable.toFixed(1).replace('.', ',')} m² hab. · ${rCount} pièce${rCount > 1 ? 's' : ''} · ${wCount} mur${wCount > 1 ? 's' : ''}`;
+  }
+
   function refreshPanel() {
     $('ed-project-name').textContent = S.p.meta.name + (S.dirty ? ' •' : '');
+    updateStatusMetrics();
     const s = S.sel;
     if (!s && S.tool === 'camera') { camerasPanel(); syncDossierPane(); syncProjectInfoDialog(); return; }
     if (!s) {
@@ -2721,8 +2748,20 @@
       <div class="ed-list">${list.map((wp, i) => `<button data-wp="${i}"><span>${i + 1}. ${wp.label || 'Étape'}</span><small>${isEye(wp) ? 'intérieur' : 'vue aérienne'}</small></button>`).join('')}</div>
       <div class="ed-row"><button id="btn-cam-gen">${list.length ? 'Régénérer automatiquement' : 'Générer le parcours'}</button><button id="btn-cam-preview">Aperçu 3D ↗</button></div>`;
     el.querySelectorAll('[data-wp]').forEach(b => { b.onclick = () => select({ kind: 'camera', obj: list[+b.dataset.wp] }); });
-    $('btn-cam-gen').onclick = () => {
-      if (list.length && !confirm('Remplacer le parcours actuel par un parcours généré automatiquement ?')) return;
+    $('btn-cam-gen').onclick = async () => {
+      if (list.length) {
+        const ok = window.ConfirmDialog
+          ? await window.ConfirmDialog.ask({
+            eyebrow: 'PARCOURS CAMÉRA',
+            title: 'Remplacer le parcours actuel ?',
+            message: 'Un parcours automatique sera recalculé en passant par les portes et l’escalier.',
+            detail: 'Vous pourrez toujours annuler cette opération avec Ctrl+Z.',
+            confirmLabel: 'Régénérer le parcours',
+            cancelLabel: 'Annuler'
+          })
+          : false;
+        if (!ok) return;
+      }
       commit(); setGeneratedTour(); refreshPanel(); draw(); toast('Parcours généré : passage par les portes et l’escalier');
     };
     const keep = $('btn-cam-keep');
@@ -3172,6 +3211,15 @@
   function setSaveState(message, error = false) {
     const state = $('ed-save-state');
     state.classList.toggle('is-error', error);
+    state.dataset.state = error
+      ? 'error'
+      : !message
+        ? 'clean'
+        : /non enregistr|brouillon|attente/i.test(message)
+          ? 'dirty'
+          : /enregistr/i.test(message)
+            ? 'saved'
+            : 'info';
     // Retour animé : coche à l'enregistrement, secousse en cas de refus (css/motion.css).
     if (!message || !window.Motion) { state.textContent = message; return; }
     if (error) Motion.error(state, message, $('btn-save'));
@@ -3262,7 +3310,7 @@
         details.textContent = `${it.slug} · ${new Date(it.updated).toLocaleDateString('fr-FR')}`;
         button.append(title, details);
         button.onclick = async () => {
-          if (!confirmLose() || list.getAttribute('aria-busy') === 'true') return;
+          if (list.getAttribute('aria-busy') === 'true' || !(await confirmLose())) return;
           list.setAttribute('aria-busy', 'true');
           status.textContent = 'Ouverture du projet…';
           try {
@@ -3298,14 +3346,28 @@
   // ---------------------------------------------------------------------------
   // BOUTONS DU HAUT
   // ---------------------------------------------------------------------------
-  const confirmLose = () => !S.dirty || confirm('Des modifications ne sont pas enregistrées. Continuer ?');
-  $('btn-new').onclick = () => { if (confirmLose()) { loadProject(emptyProject()); setTool('select'); toast('Nouveau projet : importez l\'image du plan'); } };
+  const confirmLose = async () => {
+    if (!S.dirty) return true;
+    if (window.ConfirmDialog) {
+      return window.ConfirmDialog.ask({
+        eyebrow: 'MODIFICATIONS NON ENREGISTRÉES',
+        title: 'Quitter le plan en cours ?',
+        message: 'Certaines modifications n’ont pas encore été enregistrées dans le dossier.',
+        detail: 'Si vous continuez maintenant, les changements non enregistrés seront perdus.',
+        confirmLabel: 'Continuer sans enregistrer',
+        cancelLabel: 'Rester sur le plan',
+        tone: 'danger'
+      });
+    }
+    return false;
+  };
+  $('btn-new').onclick = async () => { if (await confirmLose()) { loadProject(emptyProject()); setTool('select'); toast('Nouveau projet : importez l\'image du plan'); } };
   $('btn-open').onclick = openDialog;
   document.querySelectorAll('.ed-level-tabs [data-level]').forEach(b => b.addEventListener('click', () => switchLevel(b.dataset.level)));
   $('ed-ghost-toggle').addEventListener('change', draw);
   $('dlg-open-close').onclick = () => $('dlg-open').close();
-  $('btn-import-villa').onclick = () => {
-    if (!confirmLose()) return;
+  $('btn-import-villa').onclick = async () => {
+    if (!(await confirmLose())) return;
     const villa = JSON.parse(JSON.stringify(window.HOUSE_DATA));
     villa.meta = { name: 'VILLA SERENA', slug: 'villa-serena', subtitle: 'Villa contemporaine de plain-pied — plan d’origine : Eng Dollar' };
     loadProject(villa, { keepExtras: true });
@@ -3335,10 +3397,10 @@
     dropOverlay.classList.add('hidden');
     importPlanFile(e.dataTransfer.files[0]);
   });
-  $('file-json').onchange = e => {
+  $('file-json').onchange = async e => {
     const f = e.target.files[0];
     e.target.value = '';
-    if (!f || !confirmLose()) return;
+    if (!f || !(await confirmLose())) return;
     f.text().then(t => {
       const data = JSON.parse(t);
       if (!data || !Array.isArray(data.walls) || !Array.isArray(data.rooms)) throw new Error();

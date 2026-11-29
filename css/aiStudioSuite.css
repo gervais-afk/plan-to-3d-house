@@ -487,6 +487,57 @@
   resize: vertical;
 }
 
+.ai-repro-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+}
+
+.ai-repro-kpis .ai-card strong {
+  display: block;
+  margin-top: 4px;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-repro-preflight {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ai-repro-preflight li {
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line, rgba(22, 28, 25, 0.12));
+  background: var(--surface, #fff);
+  font-size: 12px;
+}
+
+.ai-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.ai-table th,
+.ai-table td {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--line, rgba(22, 28, 25, 0.1));
+  text-align: left;
+  vertical-align: middle;
+}
+
+.ai-table th {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted, #57605a);
+}
+
 @media (prefers-color-scheme: dark) {
   .ai-studio-dialog {
     background: #161c19;
@@ -500,12 +551,14 @@
     border-color: rgba(255, 255, 255, 0.12);
   }
   .ai-field input[type="text"],
+  .ai-field input[type="number"],
   .ai-field input[type="file"],
   .ai-field select,
   .ai-field textarea,
   .ai-style-btn,
   .ai-bio-kpi,
   .ai-bio-recs li,
+  .ai-repro-preflight li,
   .ai-cctp-out,
   .ai-audio-box,
   .ai-pano-item {

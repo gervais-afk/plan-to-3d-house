@@ -395,8 +395,8 @@ window.startProjectViewer = () => {
     return card;
   }
 
-  /** Prompt IA déduit de l'état réel du projet : pièce de la vue, finitions affichées, soleil, ville (js/aiPrompt.js). */
-  function projectPrompt(item, is2DPlan) {
+  /** Prompt IA déduit de l'état réel du projet : pièce de la vue, finitions affichées, soleil, ville et inventaire frustum (js/aiPrompt.js). */
+  function projectPrompt(item, is2DPlan, extra = {}) {
     const room = item.shot?.room || item.room;
     const roomData = room ? HOUSE_DATA.rooms.find(r => r.id === room) : null;
     const night = Boolean(item.shot?.night || item.night);
@@ -408,7 +408,12 @@ window.startProjectViewer = () => {
       sun: AiPrompt.sunAt(hour, houseScene.solarGeo, SolarStudy),
       night,
       city: HOUSE_DATA.estimate?.city || 'douala',
-      planVersion: AiPrompt.planVersion(HOUSE_DATA)
+      planVersion: AiPrompt.planVersion(HOUSE_DATA),
+      inventory: extra.inventory || null,
+      hasStructuralGuide: Boolean(extra.hasStructuralGuide),
+      hasStyleAnchor: Boolean(extra.hasStyleAnchor),
+      anchorIndex: extra.anchorIndex || null,
+      retryHint: extra.retryHint || ''
     });
   }
 
@@ -525,38 +530,125 @@ window.startProjectViewer = () => {
     });
   }
 
+  /** Cherche un rendu photoréaliste déjà validé « Catalogue » du même type (intérieur/extérieur) comme ancre de cohérence matériaux. */
+  async function findStyleAnchorDataUrl(item, is2DPlan) {
+    if (is2DPlan) return null;
+    try {
+      const media = await loadGalleryMedia();
+      const wantInterior = Boolean(item.shot?.room || item.room || item.shot?.interior);
+      const currentId = `photor-${item.id}`;
+      const candidate = (media.images || []).find(img =>
+        img && img.catalog === true && img.id !== currentId && img.file
+        && !/plan-2d/i.test(img.id || '')
+        && (img.fidelity?.verdict === 'faithful' || img.source === 'architect')
+        && Boolean(img.room) === wantInterior
+      );
+      if (!candidate) return null;
+      return await optimizeImageForAI(await imageDataUrl(candidate.file), 1024);
+    } catch {
+      return null;
+    }
+  }
+
+  async function askRenderConfirmation(title, message, confirmLabel = 'Générer') {
+    if (window.ArchiConfirm && typeof window.ArchiConfirm.ask === 'function') {
+      return window.ArchiConfirm.ask({ title, message, confirmLabel, cancelLabel: 'Annuler' });
+    }
+    return confirm(`${title}\n\n${message}`);
+  }
+
   async function photorealize(item, button, model) {
     const costEstimate = IMAGE_MODELS[model]?.estimate || 'Coût variable selon le modèle.';
-    if (!confirm(`Générer un rendu IA pour « ${item.label} » avec ${model} ?\n\n${costEstimate}\n\nL’appel est facturable ; le coût réel sera affiché après génération. Continuer ?`)) return;
+    const okToRun = await askRenderConfirmation(
+      `Photoréalisation IA — ${item.label}`,
+      `Générer un rendu IA avec ${model} ?\n\n${costEstimate}\n\nL’appel est facturable ; le coût réel sera affiché après génération.`,
+      'Lancer le rendu IA'
+    );
+    if (!okToRun) return;
     button.disabled = true;
-    button.textContent = '⏳ Génération…';
-    status.textContent = `Photoréalisation de « ${item.label} » avec ${model}…`;
+    button.textContent = 'Génération…';
+    status.textContent = `Préparation des passes géométriques et photoréalisation de « ${item.label} »…`;
     try {
       const is2DPlan = item.id === 'plan-2d-presentation';
       const originalPlanUrl = is2DPlan && window.HOUSE_DATA?.config?.planImage?.url;
       const sourceUrl = originalPlanUrl || item.url;
-      const { prompt: promptToUse, tags: promptTags } = projectPrompt(item, is2DPlan);
-      const rawSource = await imageDataUrl(sourceUrl);
+
+      // Multi-passes anti-hallucination (color 16:9 propre sans vignettage + arêtes structurelles pures + inventaire frustum)
+      let passes = null;
+      if (!is2DPlan && item.shot && typeof renderStudio?.captureStructuralPasses === 'function') {
+        const night = Boolean(item.shot?.night || item.night);
+        const solar = { hour: night ? SolarStudy.evening : houseScene.solarTarget, solar: houseScene.solarGeo };
+        try {
+          passes = renderStudio.captureStructuralPasses(item.shot, 1280, 720, { solar, straightenVerticals: true });
+        } catch {
+          passes = null;
+        }
+      }
+
+      const rawSource = passes?.color || await imageDataUrl(sourceUrl);
       const source = await optimizeImageForAI(rawSource, 1376);
-      const response = await fetch('api/ai/images', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model, prompt: promptToUse, aspect_ratio: is2DPlan ? '1:1' : '16:9',
-          input_references: [{ type: 'image_url', image_url: { url: source } }]
-        })
-      });
-      const result = await response.json();
-      if (!response.ok || result.error) throw new Error(result.error?.message || result.error || `HTTP ${response.status}`);
-      const generated = result.data?.[0];
-      const output = generated?.b64_json
-        ? `data:${generated.media_type || 'image/png'};base64,${generated.b64_json}`
-        : generated?.url;
-      if (!output) throw new Error('Le modèle n’a pas renvoyé d’image.');
-      const image = await imageDataUrl(output);
-      const dimensions = await imageDimensions(image);
-      status.textContent = 'Contrôle géométrique du rendu face à la vue source…';
-      const fidelity = await FidelityCheck.compareUrls(rawSource, image).catch(() => null);
+      const inputReferences = [{ type: 'image_url', image_url: { url: source } }];
+      const hasStructuralGuide = Boolean(passes?.edges);
+      if (hasStructuralGuide) {
+        inputReferences.push({ type: 'image_url', image_url: { url: passes.edges } });
+      }
+      const styleAnchorUrl = await findStyleAnchorDataUrl(item, is2DPlan);
+      const hasStyleAnchor = Boolean(styleAnchorUrl && inputReferences.length < 5);
+      const anchorIndex = hasStyleAnchor ? inputReferences.length + 1 : null;
+      if (hasStyleAnchor) {
+        inputReferences.push({ type: 'image_url', image_url: { url: styleAnchorUrl } });
+      }
+
+      const runAttempt = async (retryHint = '') => {
+        const { prompt: promptToUse, tags: promptTags } = projectPrompt(item, is2DPlan, {
+          inventory: passes?.inventory || null,
+          hasStructuralGuide,
+          hasStyleAnchor,
+          anchorIndex,
+          retryHint
+        });
+        const response = await fetch('api/ai/images', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model, prompt: promptToUse, aspect_ratio: is2DPlan ? '1:1' : '16:9',
+            input_references: inputReferences
+          })
+        });
+        const result = await response.json();
+        if (!response.ok || result.error) throw new Error(result.error?.message || result.error || `HTTP ${response.status}`);
+        const generated = result.data?.[0];
+        const output = generated?.b64_json
+          ? `data:${generated.media_type || 'image/png'};base64,${generated.b64_json}`
+          : generated?.url;
+        if (!output) throw new Error('Le modèle n’a pas renvoyé d’image.');
+        const image = await imageDataUrl(output);
+        const dimensions = await imageDimensions(image);
+        status.textContent = 'Contrôle géométrique du rendu face à la maquette…';
+        const fidelity = (hasStructuralGuide && typeof FidelityCheck.compareStructural === 'function')
+          ? await FidelityCheck.compareStructural(passes.edges, image, { projectedZones: passes.projectedZones, fallbackRefUrl: rawSource }).catch(() => null)
+          : await FidelityCheck.compareUrls(rawSource, image).catch(() => null);
+        return { result, image, dimensions, fidelity, promptToUse, promptTags };
+      };
+
+      let best = await runAttempt('');
+      if (best.fidelity && best.fidelity.verdict !== 'faithful' && typeof FidelityCheck.retryGuidance === 'function') {
+        const diag = FidelityCheck.describe(best.fidelity);
+        const retryOk = await askRenderConfirmation(
+          'Écart géométrique détecté — ré-essai ciblé ?',
+          `Le contrôle géométrique a signalé : ${diag}.\n\nSouhaitez-vous lancer un ré-essai ciblé en verrouillant la zone fautive ?\n${costEstimate}`,
+          'Relancer 1 ré-essai ciblé'
+        );
+        if (retryOk) {
+          status.textContent = `Ré-essai ciblé de « ${item.label} » avec correction de la zone signalée…`;
+          const second = await runAttempt(FidelityCheck.retryGuidance(best.fidelity));
+          if (!best.fidelity || (second.fidelity && (second.fidelity.verdict === 'faithful' || second.fidelity.score > best.fidelity.score))) {
+            best = second;
+          }
+        }
+      }
+
+      const { result, image, dimensions, fidelity, promptToUse, promptTags } = best;
       const id = `photor-${item.id}`;
       const matchedRoom = item.shot?.room ? HOUSE_DATA.rooms.find(r => r.id === item.shot.room) : null;
       const warmNotes = (!is2DPlan && (matchedRoom || item.shot?.interior) && typeof AiPrompt !== 'undefined' && typeof AiPrompt.warmRoomCaption === 'function')
@@ -1370,13 +1462,17 @@ window.startProjectViewer = () => {
     try {
       await assetsReady;
       const cabinet = await loadCabinetForPdf();
+      let images = null;
+      if (!variant && typeof AIEnhance !== 'undefined' && typeof AIEnhance.documentImages === 'function') {
+        try { images = await AIEnhance.documentImages(PROJECT_SLUG, { project: HOUSE_DATA }); } catch { images = null; }
+      }
       await ClientBrochure.exportPDF(HOUSE_DATA, studio, variant, () => {
         if (!variant) return;
         const floor = document.getElementById('client-floor').value, facade = document.getElementById('client-facade').value;
         clientTools.finishes.setFloor(variant.floor);
         clientTools.finishes.setFacade(variant.facade);
         return () => { clientTools.finishes.setFloor(floor); clientTools.finishes.setFacade(facade); };
-      }, { cabinet });
+      }, { cabinet, images });
       pdfStatus.textContent = `Brochure PDF téléchargée.${missingCartoucheNote(cabinet)}`;
     } catch (error) {
       console.error(error);
@@ -1873,6 +1969,10 @@ window.startProjectViewer = () => {
     if (gallery?.open) closeGallery(false);
     aiStudioSuite.open(tab);
   };
+  if (!invited) {
+    window.__archicamOpenAiStudio = openAiStudio;
+    window.__archicamRenderStudio = studio;
+  }
   if (aiStudioBtn) {
     aiStudioBtn.hidden = invited;
     aiStudioBtn.addEventListener('click', () => openAiStudio('site'));

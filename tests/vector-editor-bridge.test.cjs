@@ -77,8 +77,8 @@ test('Accueil studio.html & planches : tirages du studio et planches réelles de
     assert.ok(fs.existsSync(path.join(ROOT, rel)), `${rel} existe`);
     assert.ok(studioHtml.includes(rel), `${rel} est intégré dans studio.html`);
   }
-  assert.match(studioHtml, /Coupe B–B · Planche d’origine/);
-  assert.match(studioHtml, /Plan de toiture · Planche d’origine/);
+  assert.match(studioHtml, /Coupe B–B · Résidence Vérandas/);
+  assert.match(studioHtml, /Plan de toiture · Résidence Vérandas/);
 
   // Planches réellement versionnées pour les couvertures des projets de démonstration.
   const projectPlates = [

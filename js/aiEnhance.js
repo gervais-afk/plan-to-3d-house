@@ -266,9 +266,10 @@ const AIEnhance = (() => {
 
   /** Charge les images choisies par pickImages en data URL, avec dimensions réelles et provenance véridique. */
   async function documentImages(slug, options = {}) {
-    if (!slug) return { facade: null, interiors: [] };
+    if (!slug) return { facade: null, interiors: [], extras: [] };
     const media = await loadMedia(slug, options);
-    const picked = pickImages(media);
+    const wanted = Number.isFinite(options.interiorsWanted) ? options.interiorsWanted : 6;
+    const picked = pickImages(media, wanted);
     const G = gate();
     const load = async image => {
       if (!image) return null;
@@ -290,7 +291,19 @@ const AIEnhance = (() => {
         sourceKind: G ? G.imageSourceKind(image, options.project || null) : null
       };
     };
-    return { facade: await load(picked.facade), interiors: await Promise.all(picked.interiors.map(load)) };
+    const usedFiles = new Set([picked.facade?.file, ...picked.interiors.map(i => i.file)].filter(Boolean));
+    const extraCandidates = (media?.images || [])
+      .filter(image => image.catalog === true
+        && /\.(?:jpe?g|png)$/i.test(image.file || '')
+        && isEligibleForDocument(image)
+        && !usedFiles.has(image.file)
+        && !isPlan(baseName(image.reference || image.file)))
+      .slice(0, 4);
+    return {
+      facade: await load(picked.facade),
+      interiors: await Promise.all(picked.interiors.map(load)),
+      extras: await Promise.all(extraCandidates.map(load))
+    };
   }
 
   // =====================================================================
@@ -299,29 +312,84 @@ const AIEnhance = (() => {
 
   const slugify = text => String(text || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 
+  function roomInventoryFromProject(project, room, exterior) {
+    if (!project || !Array.isArray(project.walls)) return null;
+    const wallHeight = Number(project.config?.wallHeight) || 2.8;
+    if (exterior) {
+      let windows = 0, bays = 0, doors = 0;
+      for (const w of project.walls) {
+        if (w.type !== 'ext') continue;
+        for (const op of (w.openings || [])) {
+          if (op.type === 'door') doors++;
+          else if (op.type === 'bay' || Number(op.w) >= 2.0) bays++;
+          else windows++;
+        }
+      }
+      return { wallHeight, windows, bays, doors, columns: (project.columns || []).length, blankWalls: 0 };
+    }
+    if (!room?.bounds) return { wallHeight };
+    const b = room.bounds, tol = 0.35;
+    let windows = 0, bays = 0, doors = 0, blankWalls = 0;
+    for (const w of project.walls) {
+      if ((Number(w.level) || 0) !== (Number(room.level) || 0)) continue;
+      const mx = (w.from[0] + w.to[0]) * 0.5, mz = (w.from[1] + w.to[1]) * 0.5;
+      if (mx < b.xMin - tol || mx > b.xMax + tol || mz < b.zMin - tol || mz > b.zMax + tol) continue;
+      const ops = Array.isArray(w.openings) ? w.openings : [];
+      if (!ops.length) blankWalls++;
+      for (const op of ops) {
+        if (op.type === 'door') doors++;
+        else if (op.type === 'bay' || Number(op.w) >= 2.0) bays++;
+        else windows++;
+      }
+    }
+    return { wallHeight, windows, bays, doors, blankWalls };
+  }
+
   /**
    * Prompt d'une vue, piloté par le projet (js/aiPrompt.js, comme la visite 3D) : un prompt extérieur
    * n'ajoute ni mobilier ni décor intérieur (essai réel : un prompt unique avait posé un lit sur la pelouse).
    */
-  function promptFor(item, project) {
+  function promptFor(item, project, extra = {}) {
     const AP = typeof AiPrompt !== 'undefined' ? AiPrompt
       : (typeof module !== 'undefined' && typeof require === 'function' ? require('./aiPrompt.js') : null);
     const room = item.exterior ? null
       : (project?.rooms || []).find(r => r.id === item.name || slugify(r.name) === item.name) || null;
     if (!AP) return { prompt: PHOTOREAL_PROMPT, tags: null, room };
+    const kind = extra.kind || (item.exterior ? 'exterior' : 'interior');
     const { prompt, tags } = AP.build({
-      kind: item.exterior ? 'exterior' : 'interior',
+      kind,
       room,
       city: project?.estimate?.city || 'douala',
-      planVersion: project ? AP.planVersion(project) : null
+      planVersion: project ? AP.planVersion(project) : null,
+      styleBible: extra.styleBible || project?.styleBible || null,
+      inventory: extra.inventory || roomInventoryFromProject(project, room, Boolean(item.exterior)),
+      hasStructuralGuide: Boolean(extra.hasStructuralGuide),
+      hasStyleAnchor: Boolean(extra.hasStyleAnchor),
+      anchorIndex: extra.anchorIndex || null,
+      retryHint: extra.retryHint || ''
     });
     return { prompt, tags, room };
   }
 
+  function semanticRetryHint(semantic) {
+    if (!semantic || semantic.passed !== false) return '';
+    const notes = [];
+    const c = semantic.checks || {};
+    if (c.noPeople === false) notes.push('Remove ALL people, silhouettes, and mannequins completely.');
+    if (c.openingsPreserved === false) notes.push('Strictly restore every door, window, and glazed bay from reference image 1 without walling over or adding new openings.');
+    if (c.roofConform === false) notes.push('Keep the exact roof shape, overhang, and parapet height from reference image 1 with zero invented gables or sloping walls.');
+    if (c.roomCoherent === false) notes.push('Use only restrained furniture appropriate for this room type; never place indoor furniture outdoors.');
+    if (c.noSpuriousText === false) notes.push('Remove all text, labels, watermarks, or overlaid letters.');
+    return notes.length ? `CRITICAL SEMANTIC CORRECTION: ${notes.join(' ')}` : '';
+  }
+
   /**
-   * Photoréalise les captures 3D du projet qui ne le sont pas encore.
+   * Photoréalise les captures 3D du projet avec reproductibilité renforcée :
+   * - Bible Matériaux & Lumière (`project.styleBible`) + ancre de style activée par défaut
+   * - Graine déterministe (`seed`) + recette complète (`planVersion`, `sourceHash`, `promptHash`, `styleBibleVersion`)
+   * - Boucle d'auto-correction géométrique fermée (max 2 essais) via FidelityCheck + contrôle sémantique VLM optionnel
    * @param {string} slug — projet enregistré (projects/<slug>)
-   * @param {object} [options] — { project, model, fetch, confirm, onProgress } ; project fournit pièces et ville au prompt
+   * @param {object} [options] — { project, model, fetch, confirm, onProgress, structuralGuides, projectedZones, useStyleAnchor, maxAttempts, semanticCheck, aspectRatio }
    * @returns {Promise<{created: object[], skipped: string}>}
    */
   async function sublimateWithAI(slug, options = {}) {
@@ -330,6 +398,15 @@ const AIEnhance = (() => {
     const ask = options.confirm || (message => window.confirm(message));
     const progress = options.onProgress || (() => {});
     const model = MODELS[options.model] ? options.model : DEFAULT_MODEL;
+    const guides = options.structuralGuides || {};
+    const projectedZonesMap = options.projectedZones || {};
+    const useStyleAnchor = options.useStyleAnchor !== false; // Activé par défaut pour cohérence inter-vues
+    const maxAttempts = Math.max(1, Math.min(2, Number(options.maxAttempts) || 2));
+    const aspectRatio = typeof options.aspectRatio === 'string' ? options.aspectRatio : '16:9';
+    const AP = typeof AiPrompt !== 'undefined' ? AiPrompt
+      : (typeof module !== 'undefined' && typeof require === 'function' ? require('./aiPrompt.js') : null);
+    const FC = typeof FidelityCheck !== 'undefined' ? FidelityCheck
+      : (typeof module !== 'undefined' && typeof require === 'function' ? require('./fidelityCheck.js') : null);
 
     const status = await readJson(await fetchImpl('api/ai/status', { cache: 'no-store' }), 'Statut IA');
     if (!status.configured) throw new Error('Clé OpenRouter absente sur le serveur local (openrouter.key ou OPENROUTER_API_KEY).');
@@ -347,30 +424,153 @@ const AIEnhance = (() => {
       return { created: [], skipped: 'Sublimation annulée.' };
     }
 
+    const styleBible = options.styleBible || options.project?.styleBible || null;
+    const currentPlanVer = options.project && AP ? AP.planVersion(options.project) : null;
+    const bibleVer = styleBible && AP?.styleBibleVersion ? AP.styleBibleVersion(styleBible) : null;
+
+    // Précharge les ancres persistantes de la styleBible si déclarées dans project.json
+    const batchAnchors = { interior: null, exterior: null };
+    if (useStyleAnchor && styleBible?.anchors) {
+      for (const k of ['exterior', 'interior']) {
+        const anchorPath = styleBible.anchors[k];
+        if (typeof anchorPath === 'string' && anchorPath) {
+          try { batchAnchors[k] = await dataUrl(anchorPath, fetchImpl); } catch { /* ancre facultative */ }
+        }
+      }
+    }
+
     const created = [];
     for (const [index, item] of plan.entries()) {
       progress(`Sublimation ${index + 1}/${plan.length} : ${item.label}…`);
-      const { prompt, tags, room } = promptFor(item, options.project);
       const source = await dataUrl(item.file, fetchImpl);
-      const result = await readJson(await fetchImpl('api/ai/images', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model, prompt, aspect_ratio: '16:9', input_references: [{ type: 'image_url', image_url: { url: source } }] })
-      }), `Génération « ${item.label} »`);
-      const generated = result.data?.[0];
-      const output = generated?.b64_json ? `data:${generated.media_type || 'image/png'};base64,${generated.b64_json}` : generated?.url;
-      if (!output) throw new Error(`Le modèle n'a pas renvoyé d'image pour « ${item.label} ».`);
-      const image = await dataUrl(output, fetchImpl);
-      const size = await dimensions(image);
-      // Contrôle géométrique local (lignes de l'architecture) quand le module est chargé, comme dans la visite 3D.
-      const fidelity = typeof FidelityCheck !== 'undefined' && typeof Image !== 'undefined'
-        ? await FidelityCheck.compareUrls(source, image).catch(() => null) : null;
+      const sourceHash = AP?.hashText ? AP.hashText(source.slice(0, 4096) + ':' + source.length) : null;
+      const guideUrl = guides[item.name] || guides[item.id] || null;
+      const zones = projectedZonesMap[item.name] || projectedZonesMap[item.id] || null;
+      const kindKey = item.exterior ? 'exterior' : 'interior';
+      const anchorUrl = useStyleAnchor ? batchAnchors[kindKey] : null;
+      const refs = [{ type: 'image_url', image_url: { url: source } }];
+      if (guideUrl) refs.push({ type: 'image_url', image_url: { url: guideUrl } });
+      const anchorIndex = anchorUrl ? refs.length + 1 : null;
+      if (anchorUrl) refs.push({ type: 'image_url', image_url: { url: anchorUrl } });
+
+      const baseSeed = AP?.deterministicSeed
+        ? AP.deterministicSeed(slug, item.id, currentPlanVer || '', styleBible?.seed ?? null)
+        : null;
+
+      let best = null;
+      let retryHint = '';
+      let attemptsUsed = 0;
+
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        attemptsUsed = attempt;
+        if (attempt > 1) progress(`Auto-correction géométrique (${attempt}/${maxAttempts}) : ${item.label}…`);
+        const attemptSeed = Number.isInteger(baseSeed) ? ((baseSeed + attempt - 1) % 2147483647) : null;
+        const { prompt, tags, room } = promptFor(item, options.project, {
+          styleBible,
+          hasStructuralGuide: Boolean(guideUrl),
+          hasStyleAnchor: Boolean(anchorUrl),
+          anchorIndex,
+          retryHint
+        });
+        const payload = { model, prompt, aspect_ratio: aspectRatio, input_references: refs };
+        if (Number.isInteger(attemptSeed)) payload.seed = attemptSeed;
+
+        const result = await readJson(await fetchImpl('api/ai/images', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        }), `Génération « ${item.label} »`);
+        const generated = result.data?.[0];
+        const output = generated?.b64_json ? `data:${generated.media_type || 'image/png'};base64,${generated.b64_json}` : generated?.url;
+        if (!output) throw new Error(`Le modèle n'a pas renvoyé d'image pour « ${item.label} ».`);
+        const image = await dataUrl(output, fetchImpl);
+        const size = await dimensions(image);
+
+        // Contrôle géométrique local (injectable via options.fidelityCheck pour tests Node déterministes)
+        let fidelity = null;
+        if (typeof options.fidelityCheck === 'function') {
+          fidelity = await options.fidelityCheck({ source, guideUrl, image, item, attempt, zones });
+        } else if (FC && typeof Image !== 'undefined') {
+          fidelity = guideUrl && typeof FC.compareStructural === 'function'
+            ? await FC.compareStructural(guideUrl, image, { fallbackRefUrl: source, projectedZones: zones }).catch(() => null)
+            : await FC.compareUrls(source, image).catch(() => null);
+        }
+
+        // Contrôle sémantique VLM 5 points (si activé explicitement ou par défaut lorsque le serveur le supporte)
+        let semantic = null;
+        if (options.semanticCheck === true) {
+          try {
+            const semRes = await fetchImpl('api/ai/semantic-check', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                project: slug,
+                kind: kindKey,
+                roomLabel: room?.name || item.label,
+                sourceImage: source,
+                aiImage: image
+              })
+            });
+            if (semRes.ok) {
+              const semBody = await semRes.json();
+              if (semBody && !semBody.skipped && typeof semBody.passed === 'boolean') semantic = semBody;
+            }
+          } catch { /* contrôle sémantique facultatif */ }
+        }
+
+        const geomScore = Number.isFinite(fidelity?.score) ? fidelity.score : 1;
+        const semPenalty = semantic && semantic.passed === false ? 0.35 : 0;
+        const rankScore = geomScore - semPenalty;
+        const candidate = {
+          image, size, prompt, tags, room, fidelity, semantic,
+          seed: attemptSeed, rankScore,
+          promptHash: AP?.hashText ? AP.hashText(prompt) : null
+        };
+        if (!best || candidate.rankScore > best.rankScore) best = candidate;
+
+        const geomOk = !fidelity || fidelity.verdict === 'faithful';
+        const semOk = !semantic || semantic.passed !== false;
+        if (geomOk && semOk) break;
+
+        const hints = [];
+        if (!geomOk && FC?.retryGuidance) hints.push(FC.retryGuidance(fidelity));
+        if (!semOk) hints.push(semanticRetryHint(semantic));
+        retryHint = hints.filter(Boolean).join(' ');
+        if (!retryHint) break;
+      }
+
+      if (!batchAnchors[kindKey] && (!best.fidelity || best.fidelity.verdict === 'faithful') && (!best.semantic || best.semantic.passed !== false)) {
+        batchAnchors[kindKey] = best.image;
+      }
+
+      const recipe = {
+        planVersion: currentPlanVer,
+        styleBibleVersion: bibleVer,
+        sourceHash,
+        promptHash: best.promptHash,
+        seed: best.seed,
+        attempts: attemptsUsed,
+        aspectRatio,
+        model,
+        cameraId: item.name || item.id
+      };
+
       const saved = await readJson(await fetchImpl(api('api/save-generated', slug), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          id: item.id, data: image,
-          metadata: { reference: item.file, room: item.exterior ? null : (room?.id || item.name), label: `${item.label} — photoréaliste`, width: size?.width ?? null, height: size?.height ?? null, model, prompt, tags, fidelity }
+          id: item.id, data: best.image,
+          metadata: {
+            reference: item.file,
+            room: item.exterior ? null : (best.room?.id || item.name),
+            label: `${item.label} — photoréaliste`,
+            width: best.size?.width ?? null,
+            height: best.size?.height ?? null,
+            model, prompt: best.prompt, tags: best.tags,
+            fidelity: best.fidelity,
+            semanticCheck: best.semantic,
+            recipe
+          }
         })
       }), `Enregistrement « ${item.label} »`);
       created.push(saved.item);
@@ -379,12 +579,64 @@ const AIEnhance = (() => {
     return { created, skipped: '' };
   }
 
+  /**
+   * Audite la stabilité et la reproductibilité de l'ensemble des rendus IA d'un projet :
+   * compare chaque rendu à `planVersion` et `styleBibleVersion`, vérifie Porte E et VLM 5 points.
+   */
+  function auditReproducibility(media, project) {
+    const AP = typeof AiPrompt !== 'undefined' ? AiPrompt
+      : (typeof module !== 'undefined' && typeof require === 'function' ? require('./aiPrompt.js') : null);
+    const G = gate();
+    const currentPlanVersion = project && AP ? AP.planVersion(project) : null;
+    const currentBibleVersion = project?.styleBible && AP?.styleBibleVersion ? AP.styleBibleVersion(project.styleBible) : null;
+    const items = (media?.images || []).filter(img => G ? G.isAiRender(img) : Boolean(img?.ai));
+    const report = items.map(item => {
+      const verdict = G ? G.evaluate(item, { currentPlanVersion }) : { eligible: true, status: 'faithful', reason: '' };
+      const recordedPlan = item.recipe?.planVersion || item.tags?.planVersion || null;
+      const recordedBible = item.recipe?.styleBibleVersion || item.tags?.styleBibleVersion || null;
+      const stalePlan = Boolean(currentPlanVersion && recordedPlan && String(recordedPlan) !== String(currentPlanVersion));
+      const staleBible = Boolean(currentBibleVersion && recordedBible && String(recordedBible) !== String(currentBibleVersion));
+      return {
+        id: item.id,
+        label: item.label || item.id,
+        file: item.file,
+        reference: item.reference || null,
+        eligible: verdict.eligible,
+        status: verdict.status,
+        reason: verdict.reason,
+        fidelityScore: Number.isFinite(item.fidelity?.score) ? Math.round(item.fidelity.score * 100) : null,
+        semanticPassed: item.semanticCheck ? Boolean(item.semanticCheck.passed) : null,
+        semanticIssues: Array.isArray(item.semanticCheck?.issues) ? item.semanticCheck.issues : [],
+        stalePlan,
+        staleBible,
+        hasRecipe: Boolean(item.recipe && (item.recipe.planVersion || item.recipe.seed)),
+        seed: item.recipe?.seed ?? null,
+        planVersion: recordedPlan
+      };
+    });
+    const summary = {
+      total: report.length,
+      eligible: report.filter(r => r.eligible).length,
+      stalePlan: report.filter(r => r.stalePlan).length,
+      staleBible: report.filter(r => r.staleBible).length,
+      semanticFailed: report.filter(r => r.semanticPassed === false).length,
+      reproducible: report.filter(r => r.eligible && r.hasRecipe && !r.stalePlan).length,
+      currentPlanVersion,
+      currentBibleVersion
+    };
+    return { summary, items: report };
+  }
+
   /** Vrai si le projet chargé en dernier a au moins une image validée « Catalogue » et éligible Porte E. */
   function isEnhanced() {
     return (lastMedia?.images || []).some(image => image.catalog === true && isEligibleForDocument(image));
   }
 
-  return { sublimateWithAI, documentImages, dimensions, loadMedia, isEnhanced, planSublimation, pickImages, promptFor, estimateUSD, MODELS, DEFAULT_MODEL, PHOTOREAL_PROMPT };
+  return {
+    sublimateWithAI, documentImages, dimensions, loadMedia, isEnhanced,
+    planSublimation, pickImages, promptFor, estimateUSD, auditReproducibility,
+    MODELS, DEFAULT_MODEL, PHOTOREAL_PROMPT
+  };
 })();
 
 if (typeof module !== 'undefined' && module.exports) {

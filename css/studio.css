@@ -274,7 +274,9 @@
   aspect-ratio: 4 / 3;
   overflow: hidden;
   background: #F7F5F0;
-  box-shadow: 0 0 0 1px rgba(22, 28, 25, 0.11);
+  box-shadow:
+    inset 0 0 0 1px rgba(22, 28, 25, 0.08),
+    0 0 0 1px rgba(22, 28, 25, 0.12);
   cursor: zoom-in;
 }
 .print-img {
@@ -286,13 +288,21 @@
   object-position: center center;
   background: #F7F5F0;
   opacity: 0;
-  transform: scale(1.016);
-  transition: opacity 480ms var(--ease-out), transform 620ms var(--ease-out);
+  transform: scale(1.024);
+  transition: opacity 720ms var(--ease-out), transform 1100ms var(--ease-out);
   will-change: opacity, transform;
 }
 .print-img.is-active {
   opacity: 1;
   transform: scale(1);
+  animation: print-exhibit-breath var(--slide-ms, 6500ms) ease-out forwards;
+}
+.print-stage.is-zooming .print-img.is-active {
+  animation-play-state: paused;
+}
+@keyframes print-exhibit-breath {
+  from { transform: scale(1.018); }
+  to { transform: scale(1); }
 }
 
 /* Barre de progression millimétrique sous le passe-partout */

@@ -104,6 +104,9 @@ Une couleur de la palette qui passerait sous le seuil fait échouer la suite : l
 - **Focus** visible partout : contour `--focus`, ou `--focus-on-night` sur fond sombre.
 - **Cibles** d'au moins 44 px sur écran tactile (`--target`).
 - **Messages d'état** dans des zones `role="status"`. Les erreurs de formulaire sont rattachées au champ concerné et la saisie n'est jamais perdue.
+- **Confirmations éditoriales** : [`js/confirmDialog.js`](js/confirmDialog.js) remplace les fenêtres natives `confirm()` du navigateur par un `<dialog class="editorial-confirm">` (DOM construit sans `innerHTML`, focus clavier sécurisé sur Annuler pour les actions destructives) et des notifications discrètes `.editorial-toast` (`css/polish.css`, section 20).
+- **Apparence manuelle** : [`js/themeToggle.js`](js/themeToggle.js) permet de basculer entre *Auto*, *Clair* et *Sombre* sur les pages publiques (`accueil.html`, `portal.html`) via `:root[data-scheme="dark"]` dans `css/tokens.css`, tout en synchronisant les logos d'en-tête.
+- **Éditeur et estimation** : `#dlg-estimate` s'organise autour d'un bandeau récapitulatif fixe (surface, FCFA, EUR parité fixe) et de trois onglets `role="tablist"` (*Métré & Travaux*, *Phasage & Achats*, *Bilan Promoteur & EUR*) ; la barre d'état basse affiche les surfaces, pièces et murs en temps réel (`css/polish.css`, section 21). La minimap 3D (`js/minimap.js`) lit directement la palette de `css/tokens.css`.
 - **Mise en page** : aucune page ne défile horizontalement à 375 px. Les vignettes affichent un squelette pendant le chargement, jamais une case grise figée.
 - **Performance de l'accueil** : LCP sous 2,5 s, CLS sous 0,1.
 

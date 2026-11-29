@@ -89,7 +89,7 @@
       .replace(/"/g, '&quot;');
   }
 
-  function applyDxfImport(text, filename) {
+  async function applyDxfImport(text, filename) {
     if (typeof DxfImport === 'undefined') {
       showToast('Module DxfImport non chargé');
       return;
@@ -106,11 +106,17 @@
         throw new Error('Aucun mur exploitable n’a été détecté dans ce fichier DXF.');
       }
       if (E.S.p.walls.length > 0) {
-        const ok = confirm(
-          `Ce niveau contient déjà ${E.S.p.walls.length} mur(s).\n` +
-          `Remplacer ce niveau par les ${parsed.stats.wallsCreated} mur(s) du DXF « ${filename} » ?\n` +
-          '(Ctrl+Z reste disponible pour revenir en arrière.)'
-        );
+        const ok = window.ConfirmDialog
+          ? await window.ConfirmDialog.ask({
+            eyebrow: 'IMPORT CAO · DXF',
+            title: 'Remplacer le tracé du niveau courant ?',
+            message: `Ce niveau contient déjà ${E.S.p.walls.length} mur(s). Il sera remplacé par les ${parsed.stats.wallsCreated} mur(s) du fichier « ${filename} ».`,
+            detail: 'Ctrl+Z reste disponible immédiatement après l’import pour revenir en arrière.',
+            confirmLabel: 'Remplacer le niveau',
+            cancelLabel: 'Annuler',
+            tone: 'danger'
+          })
+          : false;
         if (!ok) return;
       }
 
@@ -174,7 +180,7 @@
       if (!file) return;
       try {
         const text = await file.text();
-        applyDxfImport(text, file.name || 'plan.dxf');
+        await applyDxfImport(text, file.name || 'plan.dxf');
       } catch (e) {
         showToast('Lecture du fichier DXF impossible : ' + e.message, 4500);
       }
@@ -262,14 +268,14 @@
         const result = StructuralAnalysis.analyzeStructure(project);
         
         let html = '<div class="ed-advanced-success">';
-        html += '✅ Analyse structurelle terminée<br><br>';
+        html += '<strong>Analyse structurelle terminée</strong><br><br>';
         html += `<strong>Murs porteurs :</strong> ${result.structure.loadBearingWalls.length}<br>`;
         html += `<strong>Chemin de charge :</strong> ${result.analysis.loadPaths?.length || 0} chemins<br>`;
         
         if (result.analysis.adequacy?.isValid) {
-          html += '<br>🟢 <strong>Structure adéquate</strong>';
+          html += '<br><strong>Statut :</strong> Structure adéquate';
         } else {
-          html += '<br>🔴 <strong>Problèmes détectés :</strong><br>';
+          html += '<br><strong>Points de vigilance détectés :</strong><br>';
           (result.analysis.adequacy?.errors || []).forEach(e => {
             html += `• ${e}<br>`;
           });
@@ -278,14 +284,14 @@
         if (result.recommendations && result.recommendations.length > 0) {
           html += '<br><strong>Recommandations :</strong><br>';
           result.recommendations.forEach(r => {
-            html += `💡 ${r}<br>`;
+            html += `• ${r}<br>`;
           });
         }
         
         html += '</div>';
         formatResult('struct-result', { html });
       } catch (e) {
-        formatResult('struct-result', { html: `<div class="ed-advanced-error">❌ Erreur : ${e.message}</div>` });
+        formatResult('struct-result', { html: `<div class="ed-advanced-error">Erreur : ${e.message}</div>` });
       }
     });
   }
@@ -487,7 +493,7 @@
           VariantGenerator.generate(project);
         
         let html = '<div class="ed-advanced-success">';
-        html += `✅ ${variants.length || 0} variante(s) générée(s)<br><br>`;
+        html += `<strong>${variants.length || 0} variante(s) générée(s)</strong><br><br>`;
         
         (variants || []).forEach((v, i) => {
           html += `<strong>Variante ${i + 1} : ${v.name || 'Sans nom'}</strong><br>`;
@@ -499,49 +505,78 @@
         html += '</div>';
         formatResult('variants-result', { html });
       } catch (e) {
-        formatResult('variants-result', { html: `<div class="ed-advanced-error">❌ Erreur : ${e.message}</div>` });
+        formatResult('variants-result', { html: `<div class="ed-advanced-error">Erreur : ${e.message}</div>` });
       }
     });
   }
 
   // =====================================================================
-  // COPILOT IA
+  // COPILOT IA (UNIFIÉ AVEC ARCHICAM AI)
   // =====================================================================
 
   const btnRunCopilot = document.getElementById('btn-run-copilot');
 
   if (btnRunCopilot) {
     btnRunCopilot.addEventListener('click', () => {
-      if (typeof ArchitectCopilot === 'undefined') {
-        showToast('Module ArchitectCopilot non chargé');
-        return;
-      }
-
+      const container = document.getElementById('copilot-result');
       const project = getProject();
       try {
-        const suggestions = ArchitectCopilot.analyze ? 
-          ArchitectCopilot.analyze(project) :
-          ArchitectCopilot.suggest(project);
-        
-        let html = '<div class="ed-advanced-success">';
-        html += '🤖 Suggestions du Copilot IA<br><br>';
-        
-        if (Array.isArray(suggestions)) {
-          suggestions.forEach(s => {
-            html += `💡 <strong>${s.title || s.type || 'Suggestion'}</strong><br>`;
-            html += `${s.description || s.message || ''}<br><br>`;
-          });
-        } else if (suggestions && suggestions.suggestions) {
-          suggestions.suggestions.forEach(s => {
-            html += `💡 <strong>${s.title || s.type || 'Suggestion'}</strong><br>`;
-            html += `${s.description || s.message || ''}<br><br>`;
-          });
+        const suggestions = (typeof ArchitectCopilot !== 'undefined' && typeof ArchitectCopilot.analyze === 'function')
+          ? ArchitectCopilot.analyze(project)
+          : [];
+
+        if (container) {
+          container.replaceChildren();
+          const box = document.createElement('div');
+          box.className = 'ed-advanced-success';
+
+          const heading = document.createElement('strong');
+          heading.textContent = 'Diagnostic rapide — ArchiCam AI';
+          box.appendChild(heading);
+
+          const list = document.createElement('ul');
+          list.style.margin = '8px 0 10px';
+          list.style.paddingLeft = '18px';
+          for (const s of (Array.isArray(suggestions) ? suggestions : [])) {
+            const li = document.createElement('li');
+            li.style.marginBottom = '6px';
+            const t = document.createElement('strong');
+            t.textContent = String(s?.title || s?.type || 'Recommandation');
+            li.appendChild(t);
+            const desc = String(s?.description || s?.message || '').trim();
+            if (desc) {
+              li.appendChild(document.createElement('br'));
+              li.appendChild(document.createTextNode(desc));
+            }
+            list.appendChild(li);
+          }
+          box.appendChild(list);
+
+          if (window.__archicamAssistant?.ask) {
+            const openBtn = document.createElement('button');
+            openBtn.type = 'button';
+            openBtn.className = 'ed-btn';
+            openBtn.textContent = 'Poursuivre dans ArchiCam AI (⌘J)';
+            openBtn.addEventListener('click', () => {
+              window.__archicamAssistant.ask('Fais un diagnostic complet de ce plan (bioclimatique, conformité PMR, budget FCFA et reproductibilité IA) et propose les actions prioritaires.');
+            });
+            box.appendChild(openBtn);
+          }
+
+          container.appendChild(box);
+          container.classList.add('has-content');
+        } else if (window.__archicamAssistant?.open) {
+          window.__archicamAssistant.open();
         }
-        
-        html += '</div>';
-        formatResult('copilot-result', { html });
       } catch (e) {
-        formatResult('copilot-result', { html: `<div class="ed-advanced-error">❌ Erreur : ${e.message}</div>` });
+        if (container) {
+          container.replaceChildren();
+          const errDiv = document.createElement('div');
+          errDiv.className = 'ed-advanced-error';
+          errDiv.textContent = `Erreur : ${e?.message || 'diagnostic indisponible'}`;
+          container.appendChild(errDiv);
+          container.classList.add('has-content');
+        }
       }
     });
   }
@@ -577,7 +612,7 @@
         const impacts = VersionComparison.computeImpacts(comparison);
         
         let html = '<div class="ed-advanced-success">';
-        html += '✅ Comparaison terminée<br><br>';
+        html += '<strong>Comparaison terminée</strong><br><br>';
         
         if (comparison.wallsDiff) {
           const wd = comparison.wallsDiff;
@@ -605,7 +640,7 @@
         html += '</div>';
         formatResult('compare-result', { html });
       } catch (e) {
-        formatResult('compare-result', { html: `<div class="ed-advanced-error">❌ Erreur : ${e.message}</div>` });
+        formatResult('compare-result', { html: `<div class="ed-advanced-error">Erreur : ${e.message}</div>` });
       }
     });
   }

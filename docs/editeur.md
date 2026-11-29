@@ -78,10 +78,17 @@ Photoréalise les **vues enregistrées dans la visite 3D** (`projects/<dossier>/
 1. Le projet doit être enregistré et avoir au moins une vue enregistrée dans la visite 3D (l'éditeur ne calcule pas de vue 3D lui-même).
 2. Seules les vues **manquantes** pour les documents sont traitées : au total une vue extérieure et deux vues intérieures.
 3. Une confirmation affiche les vues et le **coût estimé** (Gemini 3.1 Flash Image : environ 0,068 $ par image) avant tout appel facturé.
-4. Le serveur relaie l'appel (`POST api/ai/images`) avec le prompt piloté par le projet (`js/aiPrompt.js`, comme la visite 3D) : prompt extérieur qui conserve arbres, ombres, ouvertures et couleur de façade, prompt intérieur selon l'usage de la pièce. L'image est enregistrée dans la galerie du projet (`api/save-generated`) avec son contrôle de fidélité.
-5. **Validation obligatoire** : un rendu IA peut inventer ou retirer des éléments (essais réels : lit posé sur la pelouse, arbres supprimés avec leur ombre restée, façade recolorée). Comparez-le à la vue 3D dans la galerie de la visite, puis cochez **Catalogue**. Le catalogue et l'APS n'utilisent **que** les images cochées ; sans image validée, ils gardent le plan.
+4. Le serveur relaie l'appel (`POST api/ai/images`) avec le prompt piloté par le projet (`js/aiPrompt.js`, inventaire des ouvertures/murs pleins inclus) et, lorsqu'elles sont disponibles, la passe d'arêtes structurelles et l'ancre de style du catalogue. L'image est enregistrée dans la galerie du projet (`api/save-generated`) avec son contrôle de fidélité.
+5. **Validation obligatoire** : un rendu IA peut inventer ou retirer des éléments. Comparez-le à la vue 3D dans la galerie de la visite, puis cochez **Catalogue**. Le catalogue et l'APS n'utilisent **que** les images cochées ; sans image validée, ils gardent le plan.
 
-Le contrôle de fidélité (`js/fidelityCheck.js`) compare les lignes de l'architecture : il repère une caméra déplacée ou une baie inventée, mais **pas** un objet ajouté ou retiré. Le contrôle visuel de l'architecte reste indispensable.
+Le contrôle de fidélité (`js/fidelityCheck.js`) compare les arêtes structurelles (horizontales, verticales et perspectives obliques) ainsi que les ouvertures projetées 3D→2D : il repère une caméra déplacée, une baie murée ou une fenêtre inventée sur un mur plein, mais le contrôle visuel de l'architecte reste indispensable pour le décor et le mobilier.
+
+### Import vectoriel PDF → 3D (`js/pdfVectorExtract.js`)
+
+Lorsque le PDF source contient des tracés vectoriels (export AutoCAD, Revit, ArchiCAD), l'extraction hors ligne (0 $) après confirmation d'échelle sur cote témoin :
+- soude automatiquement les tronçons de murs colinéaires et recale les angles en L/T ;
+- détecte les arcs de débattement de porte qu'ils soient en courbes de Bézier ou en polylignes segmentées ;
+- classe les grandes menuiseries (≥ 2,00 m) en baies vitrées (`bay`), extrait les poteaux carrés remplis (`columns`) sans les dupliquer en murs, lit les annotations **HSP**, dimensions **L×H** et **Allège** à proximité des ouvertures, et trace le polygone exact (`polygon` / `poly`) des pièces non rectangulaires (en L ou biaises).
 
 La clé OpenRouter est lue par `serve.js` dans `openrouter.key` (ignoré par Git) ou `OPENROUTER_API_KEY`.
 

@@ -10,13 +10,17 @@ const AiPrompt = (() => {
   const FIDELITY = {
     interior: 'Create a high-end Calm Luxury architectural interior visualization based on the attached Three.js reference. Preserve the original camera viewpoint, crop, perspective, room dimensions, structural geometry, wall and ceiling outlines, doors, windows, glazing, and the position and scale of all architectural elements. Do not invent rooms, openings, structural components, or alter the silhouette. Upgrade materials and light only.',
     exterior: 'Create a high-end Calm Luxury architectural exterior visualization based on the attached Three.js reference. Preserve the original camera viewpoint, crop, perspective, building volumes, roof lines, facade geometry, doors, windows, glazing, terraces, and the position and scale of all architectural elements. Do not invent storeys, wings, openings, structural components, or alter the silhouette. Upgrade materials, landscape and light only.',
-    plan2d: 'Transform this exact 2D architectural floor plan drawing into an elite, magazine-quality colored presentation floor plan (strict top-down view, plan de vente / plan commercial colorisé, Architectural Digest / Detail editorial style). Preserve the strict 2D orthogonal top-down projection and the exact geometry of all walls, partitions, doors, windows, verandas, and room boundaries: do not rotate, shift, slant, tilt into 3D perspective, or invent new rooms or walls.'
+    plan2d: 'Transform this exact 2D architectural floor plan drawing into an elite, magazine-quality colored presentation floor plan (strict top-down view, plan de vente / plan commercial colorisé, Architectural Digest / Detail editorial style). Preserve the strict 2D orthogonal top-down projection and the exact geometry of all walls, partitions, doors, windows, verandas, and room boundaries: do not rotate, shift, slant, tilt into 3D perspective, or invent new rooms or walls.',
+    section2d: 'Transform this exact 2D architectural cross-section drawing into an ultra-crisp Calm Luxury colored architectural presentation section. Strictly preserve the exact orthographic 2D section silhouette, foundation footings, floor slab levels, horizontal terrace parapets/guardrails, symmetrical roof truss pitch and ridge height, and every cut wall and opening from the reference. Do not invent sloping walls, extra roofs, dormers, chimneys, or elements in the empty sky margin.',
+    roof2d: 'Transform this exact 2D architectural roof plan drawing into an ultra-crisp Calm Luxury colored presentation roof plan (strict orthographic top-down view). Strictly preserve the exact ridge lines, hip/valley intersections, roof slopes, overhangs, and structural truss cutaway boundaries from the reference. Do not rotate, tilt into perspective, or alter the roof footprint.'
   };
 
   const CLOSING = {
     interior: 'Keep the existing furniture layout and circulation clear; add only sparse, correctly scaled styling where it cannot conceal or alter the architecture. Avoid people, vehicles, neighboring buildings, text, captions, logos, watermarks, and decorative elements that are not supported by the reference.',
     exterior: 'Keep every existing tree, hedge, fence, path and terrace exactly where the reference shows it, translating simplified 3D trees and hedges into authentic local tropical species (mango trees, palms, bougainvillea, broad-leaf shrubs): do not remove, add or move trees, and every shadow must be cast by an object visible in the image. Keep each opening as it is: an open bay stays open, a door stays a door, a window stays a window; do not turn openings into sliding glass doors. Do not place furniture, beds, rugs, lamps or curtains outdoors. Keep planting low and away from openings so it never hides or alters the architecture. Avoid people, vehicles, neighboring buildings, text, captions, logos, watermarks, and elements not supported by the reference.',
-    plan2d: 'Infill solid walls with deep matte charcoal poché and subtle cast shadows. Add tastefully scaled minimalist top-down furniture and subtle potted plants. Keep all spaces clearly readable, with clean linen-white background, crisp lines, and refined architectural palette. No perspective distortion, no tilt, strictly 2D flat top-down. No text, logos or watermarks added.'
+    plan2d: 'Infill solid walls with deep matte charcoal poché and subtle cast shadows. Add tastefully scaled minimalist top-down furniture and subtle potted plants. Keep all spaces clearly readable, with clean linen-white background, crisp lines, and refined architectural palette. No perspective distortion, no tilt, strictly 2D flat top-down. No text, logos or watermarks added.',
+    section2d: 'Use refined architectural materials (honed travertine, warm oak timber trusses, matte lime plaster, subtle ground hatch below grade) on a clean warm linen-white background. Keep the sky area completely clean above the roof profile. Do not render people, vehicles, logos, watermarks, or invented text annotations.',
+    roof2d: 'Render standing-seam / corrugated matte charcoal-slate roof sheets with subtle directional sun shading, warm timber structure in the cutaway zone, and restrained tropical landscaping strictly outside the building footprint. Strictly 2D flat top-down orthographic view, no text, logos or watermarks added.'
   };
 
   // Identifiants des finitions (sélecteurs client, ClientFinishes) et des sols du modèle (room.floorType).
@@ -96,12 +100,103 @@ const AiPrompt = (() => {
     return rule ? { use: rule[1], phrase: rule[2] } : null;
   }
 
+  /** Empreinte courte FNV-1a (8 caractères hex) déterministe navigateur/Node. */
+  function hashText(text) {
+    const source = String(text ?? '');
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < source.length; i++) {
+      hash ^= source.charCodeAt(i);
+      hash = Math.imul(hash, 0x01000193);
+    }
+    return (hash >>> 0).toString(16).padStart(8, '0');
+  }
+
+  /** Graine numérique déterministe reproductible par projet, vue et version de plan. */
+  function deterministicSeed(slug, itemId, planVer = '', baseSeed = null) {
+    if (Number.isInteger(baseSeed) && baseSeed >= 0 && baseSeed <= 2147483647) {
+      const offset = parseInt(hashText(`${slug || ''}:${itemId || ''}:${planVer || ''}`).slice(0, 4), 16) || 0;
+      return (baseSeed + offset) % 2147483647;
+    }
+    const hex = hashText(`seed:${slug || 'project'}:${itemId || 'view'}:${planVer || 'v1'}`);
+    return (parseInt(hex, 16) % 2147483646) + 1;
+  }
+
+  /** Normalise la Bible Matériaux & Lumière d'un projet (persistée dans project.json). */
+  function normalizeStyleBible(raw) {
+    const b = raw && typeof raw === 'object' ? raw : {};
+    const clean = (v, max = 140) => String(v || '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max);
+    const seedNum = Number(b.seed);
+    return {
+      paletteName: clean(b.paletteName || 'Calm Luxury Tropical', 80),
+      facadeFinish: clean(b.facadeFinish || '', 140),
+      floorFinish: clean(b.floorFinish || '', 140),
+      woodTone: clean(b.woodTone || '', 120),
+      joineryFinish: clean(b.joineryFinish || '', 120),
+      lightingMood: clean(b.lightingMood || '', 160),
+      strictNoPeople: b.strictNoPeople !== false,
+      seed: Number.isInteger(seedNum) && seedNum >= 0 && seedNum <= 2147483647 ? seedNum : null,
+      anchors: {
+        exterior: clean(b.anchors?.exterior || '', 260) || null,
+        interior: clean(b.anchors?.interior || '', 260) || null
+      },
+      cameras: Array.isArray(b.cameras) ? b.cameras.slice(0, 24) : []
+    };
+  }
+
+  function styleBibleVersion(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const norm = normalizeStyleBible(raw);
+    return hashText(JSON.stringify({
+      paletteName: norm.paletteName,
+      facadeFinish: norm.facadeFinish,
+      floorFinish: norm.floorFinish,
+      woodTone: norm.woodTone,
+      joineryFinish: norm.joineryFinish,
+      lightingMood: norm.lightingMood,
+      strictNoPeople: norm.strictNoPeople,
+      seed: norm.seed,
+      anchors: norm.anchors
+    }));
+  }
+
+  function styleBiblePhrase(raw, kind) {
+    if (!raw || typeof raw !== 'object') return '';
+    const norm = normalizeStyleBible(raw);
+    const cues = [];
+    if (norm.paletteName) cues.push(`project palette "${norm.paletteName}"`);
+    if (kind !== 'interior' && norm.facadeFinish) cues.push(`facade: ${norm.facadeFinish}`);
+    if (norm.floorFinish) cues.push(`flooring: ${norm.floorFinish}`);
+    if (norm.woodTone) cues.push(`timber/millwork: ${norm.woodTone}`);
+    if (norm.joineryFinish) cues.push(`joinery & frames: ${norm.joineryFinish}`);
+    if (norm.lightingMood) cues.push(`lighting consistency: ${norm.lightingMood}`);
+    if (!cues.length) return '';
+    return `Locked project style bible (keep strictly identical across every view of this building): ${cues.join('; ')}.`;
+  }
+
   /** Empreinte courte et stable de la géométrie (murs + pièces) : change dès que le plan change. */
   function planVersion(data) {
     const source = JSON.stringify({ walls: data?.walls || [], rooms: (data?.rooms || []).map(r => [r.id, r.bounds, r.level]) });
-    let hash = 0x811c9dc5;
-    for (let i = 0; i < source.length; i++) { hash ^= source.charCodeAt(i); hash = Math.imul(hash, 0x01000193); }
-    return (hash >>> 0).toString(16).padStart(8, '0');
+    return hashText(source);
+  }
+
+  function inventoryPhrase(inv, kind) {
+    if (!inv || typeof inv !== 'object' || kind === 'plan2d' || kind === 'section2d' || kind === 'roof2d') return '';
+    const bits = [];
+    if (Number.isFinite(inv.wallHeight) && inv.wallHeight > 0) bits.push(`ceiling height ${Number(inv.wallHeight).toFixed(2)} m`);
+    const counts = [];
+    if (Number.isInteger(inv.windows)) counts.push(`${inv.windows} window${inv.windows === 1 ? '' : 's'}`);
+    if (Number.isInteger(inv.bays)) counts.push(`${inv.bays} large bay${inv.bays === 1 ? '' : 's'}`);
+    if (Number.isInteger(inv.doors)) counts.push(`${inv.doors} door${inv.doors === 1 ? '' : 's'}`);
+    if (Number.isInteger(inv.columns) && inv.columns > 0) counts.push(`${inv.columns} column${inv.columns === 1 ? '' : 's'}`);
+    if (counts.length) bits.push(`visible openings/structure in frame: exactly ${counts.join(', ')}`);
+    if (Array.isArray(inv.furnitureNames) && inv.furnitureNames.length && kind === 'interior') {
+      bits.push(`visible furniture already placed: ${inv.furnitureNames.slice(0, 6).join(', ')}`);
+    }
+    if (!bits.length) return '';
+    const blankRule = inv.blankWalls > 0
+      ? ' Keep all blank walls completely solid with zero invented windows, doors, niches, or extra partitions.'
+      : ' Do not add, remove, widen, or shift any opening.';
+    return `Strict geometric inventory locked to the camera frustum: ${bits.join('; ')}.${blankRule}`;
   }
 
   /**
@@ -113,6 +208,11 @@ const AiPrompt = (() => {
    * @param {boolean} [o.night]
    * @param {string} [o.city]      clé de ville du métré (douala, yaounde…)
    * @param {string} [o.planVersion]
+   * @param {object} [o.inventory] inventaire géométrique visible dans le frustum ({ windows, doors, bays, columns, wallHeight, furnitureNames, blankWalls })
+   * @param {boolean} [o.hasStructuralGuide] si une 2e référence d'arêtes/profondeur géométriques est jointe
+   * @param {boolean} [o.hasStyleAnchor] si une référence de cohérence matériaux/lumière du projet est jointe
+   * @param {number} [o.anchorIndex] index 1-based de l'image ancre dans input_references
+   * @param {string} [o.retryHint] consigne ciblée en cas de ré-essai après écart FidelityCheck
    */
   function build(o = {}) {
     const kind = FIDELITY[o.kind] ? o.kind : 'interior';
@@ -123,10 +223,23 @@ const AiPrompt = (() => {
     const climate = CLIMATES[o.city] || null;
     const parts = [FIDELITY[kind]];
 
+    const is2dPlate = kind === 'plan2d' || kind === 'section2d' || kind === 'roof2d';
+    if (o.hasStructuralGuide && !is2dPlate) {
+      parts.push('Reference image 1 provides the exact framing, camera perspective, and material zones; reference image 2 is a pure geometric architectural line/depth blueprint locking every wall edge, ceiling line, lintel, sill, column, and opening boundary—align all architecture strictly to reference image 2 with zero drift.');
+    }
+    const invLine = inventoryPhrase(o.inventory, kind);
+    if (invLine) parts.push(invLine);
+
+    const bibleLine = styleBiblePhrase(o.styleBible, kind);
+    const bibleVer = styleBibleVersion(o.styleBible);
+
     if (kind === 'plan2d') {
       parts.push(floorId && FLOORS[finishes.floor]
         ? `Render all habitable floors in ${FLOORS[floorId]}; wet rooms in matching light porcelain tiles; verandas and porches in fine-jointed outdoor stone paving.`
         : 'Render floor finishes according to space: warm natural oak parquet in bedrooms, polished light stone or porcelain tiles in living spaces and kitchen, fine-jointed outdoor stone paving on verandas and porches.');
+      if (bibleLine) parts.push(bibleLine);
+    } else if (kind === 'section2d' || kind === 'roof2d') {
+      if (bibleLine) parts.push(bibleLine);
     } else {
       if (use) parts.push(`The space is ${use.phrase}${o.room?.name ? ` (« ${o.room.name} »)` : ''}.`);
       // Sans finition choisie, la façade garde sa couleur : un essai réel avait viré un enduit blanc au beige.
@@ -134,8 +247,16 @@ const AiPrompt = (() => {
         ? [floorId ? `floor in ${FLOORS[floorId]}` : null, 'walls in light warm mineral lime plaster', 'clean flat matte off-white ceiling', 'matte black aluminium window frames']
         : [facadeId ? `facade in ${FACADES[facadeId]}` : 'facade colour and finish exactly as in the reference', 'matte black aluminium window frames', 'restrained natural stone details'];
       parts.push(`Materials, exactly as specified by the project: ${materials.filter(Boolean).join(', ')}.`);
+      if (bibleLine) parts.push(bibleLine);
       parts.push(lightPhrase(o.sun, o.night, kind));
       if (climate) parts.push(kind === 'exterior' ? `Site context: ${climate}.` : `Views through the glazing show a ${climate.split(':')[0]} with soft green vegetation.`);
+      if (o.hasStyleAnchor) {
+        const idx = Number.isInteger(o.anchorIndex) && o.anchorIndex >= 2 ? o.anchorIndex : (o.hasStructuralGuide ? 3 : 2);
+        parts.push(`Match the exact plaster tone, timber grain, stone finish, and daylight mood of reference image ${idx} so this view belongs seamlessly to the same building, without copying its geometry.`);
+      }
+    }
+    if (typeof o.retryHint === 'string' && o.retryHint.trim()) {
+      parts.push(o.retryHint.trim());
     }
     parts.push(CLOSING[kind]);
 
@@ -148,7 +269,10 @@ const AiPrompt = (() => {
       hour: o.sun && Number.isFinite(o.sun.hour) ? Math.round(o.sun.hour * 100) / 100 : null,
       sun: o.sun && !o.night ? `${compass(o.sun.azimuth)} ${Math.round(o.sun.altitude)}°` : (o.night ? 'night' : null),
       city: climate ? o.city : null,
-      planVersion: o.planVersion || null
+      planVersion: o.planVersion || null,
+      ...(bibleVer ? { styleBibleVersion: bibleVer } : {}),
+      ...(o.hasStructuralGuide ? { multiPass: true } : {}),
+      ...(o.hasStyleAnchor ? { styleAnchor: true } : {})
     };
     return { prompt: parts.join(' '), tags };
   }
@@ -229,7 +353,11 @@ const AiPrompt = (() => {
     return parts.join(' ');
   }
 
-  return { build, buildVideoPrompt, sunAt, planVersion, compass, warmRoomCaption, FLOORS, FACADES };
+  return {
+    build, buildVideoPrompt, sunAt, planVersion, hashText, deterministicSeed,
+    normalizeStyleBible, styleBibleVersion, styleBiblePhrase,
+    compass, warmRoomCaption, FLOORS, FACADES
+  };
 })();
 
 if (typeof module !== 'undefined') module.exports = AiPrompt;

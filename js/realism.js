@@ -231,6 +231,7 @@
     this.sunLight.shadow.camera.updateProjectionMatrix();
     this.scene.add(this.sunLight.target);
     this.roomLights = [];
+    this.windowBounceLights = [];
     this.windGroups = [];
     this.waterMeshes = [];
     this.animatedPeople = [];
@@ -243,6 +244,7 @@
     this.createExterior();
     this.createAmbientSkyLife(bb);
     this.createRoomLights();
+    this.createWindowBounceLights(bb);
     this.createPeople();
     this.createDecor();
     this.createContactShadows();
@@ -637,18 +639,91 @@
     });
   };
 
-  // Environnement : RoomEnvironment (intégré) puis HDRI si fourni
+  // Lumières de rebond naturel à l'intérieur des grandes fenêtres / baies (max 6, sans ombres portées)
+  P.createWindowBounceLights = function (bb) {
+    this.windowBounceLights = [];
+    const box = bb || (window.HouseAuto ? HouseAuto.bbox(HOUSE_DATA) : null);
+    if (!box) return;
+    const candidates = [];
+    (HOUSE_DATA.walls || []).forEach(w => {
+      if (w.type !== 'ext' || !w.length) return;
+      const side = HouseAuto.exteriorSide(HOUSE_DATA, w, box) || 1;
+      const dx = (w.to[0] - w.from[0]) / w.length;
+      const dz = (w.to[1] - w.from[1]) / w.length;
+      // Normale intérieure = opposé de exteriorSide * (-dz, dx)
+      const inX = -side * (-dz), inZ = -side * dx;
+      const levelY = this.levelOffset(w.level);
+      (w.openings || []).forEach(op => {
+        if (op.type !== 'window' && op.type !== 'bay') return;
+        const area = (Number(op.w) || 0) * (Number(op.h) || 0);
+        if (area < 0.85) return;
+        const offsetIn = (Number(w.thick) || 0.2) / 2 + 0.55;
+        candidates.push({
+          area,
+          x: w.from[0] + dx * op.at + inX * offsetIn,
+          y: levelY + (Number(op.sill) || 0) + (Number(op.h) || 1.2) * 0.55,
+          z: w.from[1] + dz * op.at + inZ * offsetIn,
+          base: Math.min(0.75, 0.24 + area * 0.085),
+          dist: Math.min(7.5, 4.2 + Math.sqrt(area) * 1.1)
+        });
+      });
+    });
+    candidates.sort((a, b) => b.area - a.area);
+    candidates.slice(0, 6).forEach(c => {
+      const light = new THREE.PointLight(0xeef5ff, 0, c.dist, 1.8);
+      light.position.set(c.x, c.y, c.z);
+      light.userData = { base: c.base };
+      this.scene.add(light);
+      this.windowBounceLights.push(light);
+    });
+  };
+
+  // Environnement IBL : ciel tropical procédural (zénith bleu, horizon doré, sol chaud) puis HDRI si fourni
   P.setupEnvironment = function () {
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
-    if (THREE.RoomEnvironment) {
-      this.scene.environment = this.pmrem.fromScene(new THREE.RoomEnvironment(), 0.04).texture;
+    try {
+      const envScene = new THREE.Scene();
+      const skyGeo = new THREE.SphereGeometry(24, 32, 16);
+      const skyMat = new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        depthWrite: false,
+        uniforms: {
+          uZenith: { value: new THREE.Color(0x6b9bd1) },
+          uHorizon: { value: new THREE.Color(0xf6ead6) },
+          uGround: { value: new THREE.Color(0xb89f7d) }
+        },
+        vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        fragmentShader: 'uniform vec3 uZenith; uniform vec3 uHorizon; uniform vec3 uGround; varying vec3 vDir; void main(){ float h = vDir.y; vec3 col = h >= 0.0 ? mix(uHorizon, uZenith, pow(h, 0.55)) : mix(uHorizon, uGround, pow(-h, 0.45)); gl_FragColor = vec4(col, 1.0); }'
+      });
+      envScene.add(new THREE.Mesh(skyGeo, skyMat));
+      // Disque solaire chaud (azimut golden hour) + deux panneaux ciel diffus pour spéculaires propres
+      const sunDiskGeo = new THREE.SphereGeometry(1.8, 12, 12);
+      const sunDiskMat = new THREE.MeshBasicMaterial({ color: 0xfff1d6 });
+      const sunDisk = new THREE.Mesh(sunDiskGeo, sunDiskMat);
+      sunDisk.position.set(-14, 14, 8);
+      envScene.add(sunDisk);
+      const bounceGeo = new THREE.PlaneGeometry(18, 10);
+      const bounceMat = new THREE.MeshBasicMaterial({ color: 0xdce9f7, side: THREE.DoubleSide });
+      const bounce = new THREE.Mesh(bounceGeo, bounceMat);
+      bounce.position.set(14, 7, -10);
+      bounce.lookAt(0, 0, 0);
+      envScene.add(bounce);
+
+      this.scene.environment = this.pmrem.fromScene(envScene, 0.04).texture;
+      skyGeo.dispose(); skyMat.dispose();
+      sunDiskGeo.dispose(); sunDiskMat.dispose();
+      bounceGeo.dispose(); bounceMat.dispose();
+    } catch (_) {
+      if (THREE.RoomEnvironment) {
+        this.scene.environment = this.pmrem.fromScene(new THREE.RoomEnvironment(), 0.04).texture;
+      }
     }
     const hdri = HOUSE_DATA.assets && HOUSE_DATA.assets.hdri;
     if (hdri && THREE.RGBELoader) {
       new THREE.RGBELoader().setDataType(THREE.UnsignedByteType).load(hdri, tex => {
         this.scene.environment = this.pmrem.fromEquirectangular(tex).texture;
         tex.dispose();
-      }, undefined, () => console.info('HDRI non disponible, RoomEnvironment conservé'));
+      }, undefined, () => console.info('HDRI non disponible, environnement tropical conservé'));
     }
   };
 
@@ -659,8 +734,9 @@
     });
     this.pbrMaterials = Array.from(set);
     this.pbrMaterials.forEach(m => {
-      // Réflexions d'environnement discrètes (RoomEnvironment est un studio : trop fort sur murs et parquet)
-      if (m.userData.baseEnv === undefined) m.userData.baseEnv = (m === this.glassMaterial) ? 1.0 : (m.metalness > 0.3 ? 0.5 : 0.12);
+      if (m.userData.baseEnv === undefined) {
+        m.userData.baseEnv = (m === this.glassMaterial || m.userData.isGlass) ? 1.15 : (m.metalness > 0.3 ? 0.62 : 0.24);
+      }
     });
   };
 
@@ -753,6 +829,8 @@
     this.ambientLight.intensity = lerp(lerp(lerp(0.6, 0.32, k), 0.14, dayIn), 0.05, nk);
     this.fillLight.intensity = lerp(lerp(lerp(0.45, 0.3, k), 0.42, dayIn), 0.06, nk);
     this.roomLights.forEach(l => { l.intensity = l.userData.base * Math.max(nk, 0.55 * dayIn); });
+    const bounceFactor = dayIn * k * (solar ? Math.max(0.25, solar.light) : 1);
+    (this.windowBounceLights || []).forEach(l => { l.intensity = l.userData.base * bounceFactor; });
     this.fixtureMaterial.emissiveIntensity = 0.15 + 1.9 * nk;
     (this.lampShadeMaterials || []).forEach(m => { m.emissiveIntensity = 0.05 + 1.2 * nk; });
     const envK = lerp(1, 0.12, nk) * k;

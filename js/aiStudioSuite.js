@@ -216,7 +216,8 @@ const AiStudioSuite = (() => {
       { id: 'transition', label: '3 · Vidéo Début → Fin' },
       { id: 'voiceover', label: '4 · Film & Voix Off IA' },
       { id: 'pano360', label: '5 · Panoramas 360°' },
-      { id: 'bioclimatic', label: '6 · Audit Bioclimatique & CCTP' }
+      { id: 'bioclimatic', label: '6 · Audit Bioclimatique & CCTP' },
+      { id: 'repro', label: '7 · Stabilité & Reproductibilité' }
     ];
 
     const tabButtons = new Map();
@@ -436,7 +437,7 @@ const AiStudioSuite = (() => {
                   const r = await fetch('api/ai/images', {
                     method: 'POST', headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
-                      model: 'google/gemini-3.1-flash-image-preview',
+                      model: 'google/gemini-3.1-flash-image',
                       prompt: basePrompt,
                       aspect_ratio: '16:9',
                       input_references: [
@@ -652,7 +653,7 @@ const AiStudioSuite = (() => {
                   const r = await fetch('api/ai/images', {
                     method: 'POST', headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
-                      model: 'google/gemini-3.1-flash-image-preview',
+                      model: 'google/gemini-3.1-flash-image',
                       prompt: promptText,
                       aspect_ratio: '16:9',
                       input_references: refs
@@ -1025,7 +1026,7 @@ const AiStudioSuite = (() => {
           onClick: () => selectPano(item)
         }, [
           el('img', { src: item.file, alt: item.label }),
-          el('span', { textContent: `${item.source === 'ai' ? '✨ ' : ''}${item.label}` })
+          el('span', { textContent: `${item.source === 'ai' ? 'IA · ' : ''}${item.label}` })
         ]);
         panoStrip.appendChild(btn);
       }
@@ -1104,7 +1105,7 @@ const AiStudioSuite = (() => {
                   const r = await fetch('api/ai/images', {
                     method: 'POST', headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
-                      model: 'google/gemini-3.1-flash-image-preview',
+                      model: 'google/gemini-3.1-flash-image',
                       prompt,
                       aspect_ratio: '2:1',
                       input_references: [{ type: 'image_url', image_url: { url: refDataUrl } }]
@@ -1281,14 +1282,248 @@ const AiStudioSuite = (() => {
       ])
     ]);
 
+    // =========================================================================
+    // TAB 7 : STABILITÉ, BIBLE MATÉRIAUX & REPRODUCTIBILITÉ IA (LOTS A / B / C)
+    // =========================================================================
+    const reproMsg = el('p', { className: 'ai-msg', role: 'status' });
+    const biblePaletteInput = el('input', { type: 'text', placeholder: 'Calm Luxury Tropical' });
+    const bibleFacadeInput = el('input', { type: 'text', placeholder: 'Enduit minéral blanc cassé, soubassement travertin' });
+    const bibleFloorInput = el('input', { type: 'text', placeholder: 'Travertin adouci en séjour, parquet chêne clair en chambres' });
+    const bibleWoodInput = el('input', { type: 'text', placeholder: 'Chêne naturel brossé et noyer chaud' });
+    const bibleJoineryInput = el('input', { type: 'text', placeholder: 'Menuiseries aluminium anthracite mat' });
+    const bibleLightInput = el('input', { type: 'text', placeholder: 'Lumière équatoriale douce 10h30, ombres portées maîtrisées' });
+    const bibleSeedInput = el('input', { type: 'number', min: 1, max: 2147483647, placeholder: 'Automatique déterministe' });
+    const bibleAnchorExtSelect = el('select', { 'aria-label': 'Ancre visuelle extérieure' });
+    const bibleAnchorIntSelect = el('select', { 'aria-label': 'Ancre visuelle intérieure' });
+    const reproSummaryHost = el('div', { className: 'ai-repro-kpis' });
+    const reproTableBody = el('tbody');
+    const reproPreflightList = el('ul', { className: 'ai-repro-preflight' });
+
+    function populateBibleForm(bible) {
+      const b = bible || {};
+      biblePaletteInput.value = b.paletteName || 'Calm Luxury Tropical';
+      bibleFacadeInput.value = b.facadeFinish || '';
+      bibleFloorInput.value = b.floorFinish || '';
+      bibleWoodInput.value = b.woodTone || '';
+      bibleJoineryInput.value = b.joineryFinish || '';
+      bibleLightInput.value = b.lightingMood || '';
+      bibleSeedInput.value = Number.isInteger(b.seed) ? String(b.seed) : '';
+      const fillAnchor = (sel, currentVal) => {
+        sel.textContent = '';
+        sel.appendChild(el('option', { value: '', textContent: 'Automatique (1er rendu fidèle du lot)' }));
+        for (const it of galleryImages) {
+          sel.appendChild(el('option', { value: it.file, textContent: it.label || it.id || it.file }));
+        }
+        if (currentVal && Array.from(sel.options).some(o => o.value === currentVal)) sel.value = currentVal;
+      };
+      fillAnchor(bibleAnchorExtSelect, b.anchors?.exterior || '');
+      fillAnchor(bibleAnchorIntSelect, b.anchors?.interior || '');
+    }
+
+    async function refreshReproducibilityDashboard() {
+      reproSummaryHost.textContent = '';
+      reproTableBody.textContent = '';
+      try {
+        const [bibleRes, mediaRes] = await Promise.all([
+          fetch(`api/projects/${encodeURIComponent(projectSlug)}/style-bible`, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)),
+          fetch(`api/gallery/media?project=${encodeURIComponent(projectSlug)}`, { cache: 'no-store' }).then(r => (r.ok ? r.json() : { images: [] }))
+        ]);
+        if (bibleRes?.styleBible) {
+          populateBibleForm(bibleRes.styleBible);
+          if (window.HOUSE_DATA) window.HOUSE_DATA.styleBible = bibleRes.styleBible;
+        }
+        const projectObj = window.HOUSE_DATA || {};
+        const audit = typeof AIEnhance !== 'undefined' && typeof AIEnhance.auditReproducibility === 'function'
+          ? AIEnhance.auditReproducibility(mediaRes, projectObj)
+          : { summary: { total: 0, eligible: 0, stalePlan: 0, semanticFailed: 0, reproducible: 0, currentPlanVersion: bibleRes?.planVersion || '—' }, items: [] };
+        const s = audit.summary;
+        const kpis = [
+          ['Rendus IA', String(s.total)],
+          ['Éligibles Porte E', `${s.eligible}/${s.total}`],
+          ['Reproductibles (recette)', `${s.reproducible}/${s.total}`],
+          ['Obsolètes (plan modifié)', String(s.stalePlan)],
+          ['Empreinte plan', s.currentPlanVersion || '—']
+        ];
+        for (const [k, v] of kpis) {
+          reproSummaryHost.appendChild(el('div', { className: 'ai-card' }, [
+            el('span', { className: 'ai-studio-kicker', textContent: k }),
+            el('strong', { textContent: v })
+          ]));
+        }
+        if (!audit.items.length) {
+          const tr = el('tr', {}, [el('td', { colspan: '5', textContent: 'Aucun rendu IA enregistré pour ce projet.' })]);
+          reproTableBody.appendChild(tr);
+          return;
+        }
+        for (const row of audit.items) {
+          const geomText = row.fidelityScore !== null ? `${row.fidelityScore} %` : '—';
+          const stateText = row.stalePlan ? 'Plan modifié'
+            : row.status === 'semantic_fail' ? 'Alerte VLM'
+            : row.eligible ? 'Fidèle · À jour'
+            : (row.reason || row.status);
+          const vlmText = row.semanticPassed === true ? '5/5 conforme'
+            : row.semanticPassed === false ? `Échec (${row.semanticIssues.length || 1})`
+            : 'Non vérifié';
+          const checkBtn = el('button', {
+            type: 'button', className: 'btn-toggle btn-small', textContent: 'Vérifier VLM',
+            onClick: async () => {
+              if (!row.reference) {
+                setMsg(reproMsg, `Aucune capture source liée pour « ${row.label} ».`, 'error');
+                return;
+              }
+              checkBtn.disabled = true;
+              setMsg(reproMsg, `Contrôle sémantique VLM 5 points sur « ${row.label} »…`);
+              try {
+                const resp = await fetch('api/ai/semantic-check', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    project: projectSlug,
+                    itemId: row.id,
+                    kind: /coupe/i.test(row.id) ? 'section2d' : /toiture/i.test(row.id) ? 'roof2d' : /plan/i.test(row.id) ? 'plan2d' : /facade|aerien|porche|perspective/i.test(row.id) ? 'exterior' : 'interior',
+                    roomLabel: row.label,
+                    sourceImage: row.reference,
+                    aiImage: row.file
+                  })
+                });
+                const out = await resp.json();
+                if (!resp.ok) throw new Error(out.error || `HTTP ${resp.status}`);
+                if (out.skipped) {
+                  setMsg(reproMsg, out.reason || 'Moteur vision non configuré (mode local).');
+                } else {
+                  setMsg(reproMsg, out.passed ? `« ${row.label} » validé 5/5 par le contrôle VLM.` : `Alerte VLM sur « ${row.label} » : ${(out.issues || []).join(' · ')}`, out.passed ? 'ok' : 'error');
+                  await refreshReproducibilityDashboard();
+                }
+              } catch (err) {
+                setMsg(reproMsg, err.message, 'error');
+              } finally {
+                checkBtn.disabled = false;
+              }
+            }
+          });
+          reproTableBody.appendChild(el('tr', {}, [
+            el('td', { textContent: row.label }),
+            el('td', { textContent: geomText }),
+            el('td', { textContent: stateText }),
+            el('td', { textContent: vlmText }),
+            el('td', {}, [checkBtn])
+          ]));
+        }
+      } catch (err) {
+        setMsg(reproMsg, `Audit indisponible : ${err.message}`, 'error');
+      }
+    }
+
+    const reproPanel = el('section', { id: 'ai-panel-repro', className: 'ai-panel', role: 'tabpanel', hidden: '' }, [
+      el('div', { className: 'ai-grid-2' }, [
+        el('div', { className: 'ai-stack' }, [
+          el('div', { className: 'ai-card' }, [
+            el('h3', { textContent: 'Bible Matériaux, Lumière & Ancres (persistante)' }),
+            el('div', { className: 'ai-field' }, [el('label', { textContent: 'Signature / Palette projet' }), biblePaletteInput]),
+            el('div', { className: 'ai-field' }, [el('label', { textContent: 'Façades & enduits' }), bibleFacadeInput]),
+            el('div', { className: 'ai-field' }, [el('label', { textContent: 'Sols (séjour / chambres / terrasses)' }), bibleFloorInput]),
+            el('div', { className: 'ai-field' }, [el('label', { textContent: 'Essences de bois & charpente' }), bibleWoodInput]),
+            el('div', { className: 'ai-field' }, [el('label', { textContent: 'Menuiseries & quincaillerie' }), bibleJoineryInput]),
+            el('div', { className: 'ai-field' }, [el('label', { textContent: 'Ambiance lumineuse verrouillée' }), bibleLightInput]),
+            el('div', { className: 'ai-field' }, [el('label', { textContent: 'Graine déterministe (seed)' }), bibleSeedInput]),
+            el('div', { className: 'ai-field' }, [el('label', { textContent: 'Image ancre extérieure' }), bibleAnchorExtSelect]),
+            el('div', { className: 'ai-field' }, [el('label', { textContent: 'Image ancre intérieure' }), bibleAnchorIntSelect]),
+            el('div', { className: 'ai-actions-row' }, [
+              el('button', {
+                type: 'button', className: 'btn-toggle btn-small ai-btn-primary', textContent: 'Enregistrer la Bible',
+                onClick: async () => {
+                  setMsg(reproMsg, 'Enregistrement de la Bible projet…');
+                  try {
+                    const seedVal = bibleSeedInput.value.trim() ? parseInt(bibleSeedInput.value.trim(), 10) : null;
+                    const body = {
+                      styleBible: {
+                        paletteName: biblePaletteInput.value.trim(),
+                        facadeFinish: bibleFacadeInput.value.trim(),
+                        floorFinish: bibleFloorInput.value.trim(),
+                        woodTone: bibleWoodInput.value.trim(),
+                        joineryFinish: bibleJoineryInput.value.trim(),
+                        lightingMood: bibleLightInput.value.trim(),
+                        seed: Number.isInteger(seedVal) ? seedVal : null,
+                        anchors: {
+                          exterior: bibleAnchorExtSelect.value || null,
+                          interior: bibleAnchorIntSelect.value || null
+                        }
+                      }
+                    };
+                    const r = await fetch(`api/projects/${encodeURIComponent(projectSlug)}/style-bible`, {
+                      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+                    });
+                    const out = await r.json();
+                    if (!r.ok) throw new Error(out.error || `HTTP ${r.status}`);
+                    if (window.HOUSE_DATA) window.HOUSE_DATA.styleBible = out.styleBible;
+                    setMsg(reproMsg, `Bible enregistrée (empreinte ${out.version || 'OK'}) — injectée automatiquement sur tous les prochains rendus.`, 'ok');
+                    await refreshReproducibilityDashboard();
+                  } catch (err) {
+                    setMsg(reproMsg, err.message, 'error');
+                  }
+                }
+              }),
+              el('button', {
+                type: 'button', className: 'btn-toggle btn-small', textContent: 'Pré-contrôle caméras canoniques',
+                onClick: async () => {
+                  if (!studio || typeof studio.captureCanonicalSuite !== 'function') {
+                    setMsg(reproMsg, 'Moteur 3D indisponible pour le pré-contrôle des caméras.', 'error');
+                    return;
+                  }
+                  setMsg(reproMsg, 'Analyse des caméras canoniques Three.js (luminosité, contraste, ratio 16:9)…');
+                  reproPreflightList.textContent = '';
+                  try {
+                    const suite = await studio.captureCanonicalSuite(window.HOUSE_DATA || {}, { width: 1280, height: 720 });
+                    let okCount = 0;
+                    for (const entry of suite) {
+                      if (entry.preflight?.ok) okCount++;
+                      const m = entry.preflight?.metrics;
+                      const summary = entry.preflight?.ok
+                        ? `OK · luma ${m?.meanLuma ?? '—'} · contraste ${m?.contrast ?? '—'}`
+                        : `Alerte · ${(entry.preflight?.issues || []).join(' ; ')}`;
+                      reproPreflightList.appendChild(el('li', { textContent: `${entry.camera.label} (${entry.camera.aspectRatio}) — ${summary}` }));
+                    }
+                    setMsg(reproMsg, `Pré-contrôle terminé : ${okCount}/${suite.length} caméras prêtes pour une photoréalisation sans hallucination.`, okCount === suite.length ? 'ok' : '');
+                  } catch (err) {
+                    setMsg(reproMsg, err.message, 'error');
+                  }
+                }
+              })
+            ]),
+            reproMsg,
+            reproPreflightList
+          ])
+        ]),
+        el('div', { className: 'ai-stack' }, [
+          reproSummaryHost,
+          el('div', { className: 'ai-card' }, [
+            el('h3', { textContent: 'Tableau de bord de reproductibilité & Porte E' }),
+            el('table', { className: 'ai-table' }, [
+              el('thead', {}, [
+                el('tr', {}, [
+                  el('th', { textContent: 'Vue' }),
+                  el('th', { textContent: 'Géométrie' }),
+                  el('th', { textContent: 'Statut plan' }),
+                  el('th', { textContent: 'VLM 5 pts' }),
+                  el('th', { textContent: 'Action' })
+                ])
+              ]),
+              reproTableBody
+            ])
+          ])
+        ])
+      ])
+    ]);
+
     panels.set('site', sitePanel);
     panels.set('inpaint', inpaintPanel);
     panels.set('transition', transitionPanel);
     panels.set('voiceover', voiceoverPanel);
     panels.set('pano360', panoPanel);
     panels.set('bioclimatic', bioPanel);
+    panels.set('repro', reproPanel);
 
-    body.append(sitePanel, inpaintPanel, transitionPanel, voiceoverPanel, panoPanel, bioPanel);
+    body.append(sitePanel, inpaintPanel, transitionPanel, voiceoverPanel, panoPanel, bioPanel, reproPanel);
 
     const shell = el('div', { className: 'ai-studio-shell' }, [
       el('header', { className: 'ai-studio-head' }, [
@@ -1315,6 +1550,7 @@ const AiStudioSuite = (() => {
       if (id === 'bioclimatic') runLocalBioclimatic();
       if (id === 'pano360') { initPanoViewer(); refreshPanoramas(); }
       if (id === 'site') drawSiteComposite();
+      if (id === 'repro') void refreshReproducibilityDashboard();
     }
 
     async function syncOptions() {

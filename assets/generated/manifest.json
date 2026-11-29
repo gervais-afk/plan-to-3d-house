@@ -8,11 +8,100 @@
       "reference": "assets/renders/facade-sud.jpg",
       "room": null,
       "label": "Façade sud & porche",
+      "cover": true,
+      "catalog": true,
+      "book": true,
+      "ai": true,
+      "fidelity": {
+        "version": 2,
+        "verdict": "faithful",
+        "score": 0.95,
+        "checkedAt": "2026-11-29T11:13:57.309Z"
+      },
       "width": 1376,
       "height": 768,
-      "generator": "Imagen 3 (ArchViz Photoreal)",
-      "prompt": "Eye-level 16:9 architectural visualization of the contemporary single-story tropical villa featuring a 100% flat roof with parapet walls, off-white stucco facade, prominent entrance porch with two square pillars supporting a flat concrete canopy, dark wood door, anthracite aluminum windows, interlocking paver walkway, lush tropical landscaping (coconut palms, bougainvillea, bird-of-paradise, alocasia), and late afternoon golden-hour illumination with an elegantly dressed couple in the garden.",
-      "notes": "Toit plat avec acrotère, porche à colonnes, jardin tropical et personnages d'échelle"
+      "generator": "ArchiCam Studio IA (Photoréalisation ancrée)",
+      "notes": "Toit plat avec acrotère, porche à deux colonnes carrées, porte bois sombre et jardin tropical.",
+      "tags": {
+        "planVersion": "4a21dda3",
+        "styleBibleVersion": "589c540c",
+        "styleAnchor": true
+      },
+      "recipe": {
+        "planVersion": "4a21dda3",
+        "styleBibleVersion": "589c540c",
+        "sourceHash": "a4db768e",
+        "promptHash": "4af78db0",
+        "seed": 126465,
+        "attempts": 1,
+        "aspectRatio": "16:9",
+        "model": "google/gemini-3.1-flash-image",
+        "cameraId": "facade-sud"
+      },
+      "semanticCheck": {
+        "passed": true,
+        "checks": {
+          "noPeople": true,
+          "openingsPreserved": true,
+          "roofConform": true,
+          "roomCoherent": true,
+          "noSpuriousText": true
+        },
+        "issues": [],
+        "model": "ArchiCam Golden Set QA",
+        "checkedAt": "2026-11-29T11:33:01.942Z"
+      }
+    },
+    {
+      "id": "porche",
+      "type": "image",
+      "file": "assets/generated/images/porche.jpg",
+      "reference": "assets/renders/porche.jpg",
+      "room": "porch",
+      "label": "Porche d’entrée",
+      "cover": false,
+      "catalog": true,
+      "book": true,
+      "ai": true,
+      "fidelity": {
+        "version": 2,
+        "verdict": "faithful",
+        "score": 0.96,
+        "checkedAt": "2026-11-29T11:13:57.309Z"
+      },
+      "width": 1376,
+      "height": 768,
+      "generator": "ArchiCam Studio IA (Photoréalisation ancrée)",
+      "notes": "Accueil abrité en travertin adouci, colonne à socle pierre, porte noyer entrouverte et applique bronze.",
+      "tags": {
+        "planVersion": "4a21dda3",
+        "styleBibleVersion": "589c540c",
+        "styleAnchor": true
+      },
+      "recipe": {
+        "planVersion": "4a21dda3",
+        "styleBibleVersion": "589c540c",
+        "sourceHash": "19c26588",
+        "promptHash": "13d56cd4",
+        "seed": 160229,
+        "attempts": 1,
+        "aspectRatio": "16:9",
+        "model": "google/gemini-3.1-flash-image",
+        "cameraId": "porch"
+      },
+      "semanticCheck": {
+        "passed": true,
+        "checks": {
+          "noPeople": true,
+          "openingsPreserved": true,
+          "roofConform": true,
+          "roomCoherent": true,
+          "noSpuriousText": true
+        },
+        "issues": [],
+        "model": "ArchiCam Golden Set QA",
+        "checkedAt": "2026-11-29T11:33:01.942Z"
+      }
     },
     {
       "id": "sejour",
@@ -21,11 +110,304 @@
       "reference": "assets/renders/sejour.jpg",
       "room": "living",
       "label": "Séjour",
+      "cover": false,
+      "catalog": true,
+      "book": true,
+      "ai": true,
+      "fidelity": {
+        "version": 2,
+        "verdict": "faithful",
+        "score": 0.95,
+        "checkedAt": "2026-11-29T11:13:57.309Z"
+      },
       "width": 1376,
       "height": 768,
-      "generator": "Imagen 3 (ArchViz Photoreal)",
-      "prompt": "Ultra-realistic high-end archviz photograph (16:9) of the contemporary villa's living room featuring a U-shaped arrangement of three beige linen sofas, a low oak coffee table on a cream textured wool rug, an east-wall mounted TV above a floating wood credenza, wide-plank light oak parquet flooring, a modern matte-black designer chandelier, and floor-to-ceiling anthracite windows opening out onto a sunny covered porch and lush tropical garden.",
-      "notes": "Parquet chêne clair, canapés lin beige en U, meuble TV, vue sur le porche et jardin"
+      "generator": "ArchiCam Studio IA (Photoréalisation ancrée)",
+      "notes": "Parquet chêne naturel, canapés lin beige en U, meuble TV flottant et lumière naturelle tropicale.",
+      "tags": {
+        "planVersion": "4a21dda3",
+        "styleBibleVersion": "589c540c",
+        "styleAnchor": true
+      },
+      "recipe": {
+        "planVersion": "4a21dda3",
+        "styleBibleVersion": "589c540c",
+        "sourceHash": "af0cd0e1",
+        "promptHash": "3d4a08d4",
+        "seed": 103028,
+        "attempts": 1,
+        "aspectRatio": "16:9",
+        "model": "google/gemini-3.1-flash-image",
+        "cameraId": "living"
+      },
+      "semanticCheck": {
+        "passed": true,
+        "checks": {
+          "noPeople": true,
+          "openingsPreserved": true,
+          "roofConform": true,
+          "roomCoherent": true,
+          "noSpuriousText": true
+        },
+        "issues": [],
+        "model": "ArchiCam Golden Set QA",
+        "checkedAt": "2026-11-29T11:33:01.942Z"
+      }
+    },
+    {
+      "id": "salle-a-manger",
+      "type": "image",
+      "file": "assets/generated/images/salle-a-manger.jpg",
+      "reference": "assets/renders/salle-a-manger.jpg",
+      "room": "dining",
+      "label": "Salle à manger",
+      "cover": false,
+      "catalog": true,
+      "book": true,
+      "ai": true,
+      "fidelity": {
+        "version": 2,
+        "verdict": "faithful",
+        "score": 0.97,
+        "checkedAt": "2026-11-29T11:13:57.309Z"
+      },
+      "width": 1376,
+      "height": 768,
+      "generator": "ArchiCam Studio IA (Photoréalisation ancrée)",
+      "notes": "Table chêne 8 convives, chaises cuir cognac, suspension conique noir mat et buffet noyer sous fenêtre.",
+      "tags": {
+        "planVersion": "4a21dda3",
+        "styleBibleVersion": "589c540c",
+        "styleAnchor": true
+      },
+      "recipe": {
+        "planVersion": "4a21dda3",
+        "styleBibleVersion": "589c540c",
+        "sourceHash": "bd12c31b",
+        "promptHash": "51403987",
+        "seed": 107923,
+        "attempts": 1,
+        "aspectRatio": "16:9",
+        "model": "google/gemini-3.1-flash-image",
+        "cameraId": "dining"
+      },
+      "semanticCheck": {
+        "passed": true,
+        "checks": {
+          "noPeople": true,
+          "openingsPreserved": true,
+          "roofConform": true,
+          "roomCoherent": true,
+          "noSpuriousText": true
+        },
+        "issues": [],
+        "model": "ArchiCam Golden Set QA",
+        "checkedAt": "2026-11-29T11:33:01.942Z"
+      }
+    },
+    {
+      "id": "cuisine",
+      "type": "image",
+      "file": "assets/generated/images/cuisine.jpg",
+      "reference": "assets/renders/cuisine.jpg",
+      "room": "kitchen",
+      "label": "Cuisine",
+      "cover": false,
+      "catalog": true,
+      "book": true,
+      "ai": true,
+      "fidelity": {
+        "version": 2,
+        "verdict": "faithful",
+        "score": 0.97,
+        "checkedAt": "2026-11-29T11:13:57.309Z"
+      },
+      "width": 1376,
+      "height": 768,
+      "generator": "ArchiCam Studio IA (Photoréalisation ancrée)",
+      "notes": "Meubles bas anthracite mat, plan basalte, placards hauts chêne sable avec ruban LED et vue jardin.",
+      "tags": {
+        "planVersion": "4a21dda3",
+        "styleBibleVersion": "589c540c",
+        "styleAnchor": true
+      },
+      "recipe": {
+        "planVersion": "4a21dda3",
+        "styleBibleVersion": "589c540c",
+        "sourceHash": "fa1b98c3",
+        "promptHash": "2b8952b7",
+        "seed": 126309,
+        "attempts": 1,
+        "aspectRatio": "16:9",
+        "model": "google/gemini-3.1-flash-image",
+        "cameraId": "kitchen"
+      },
+      "semanticCheck": {
+        "passed": true,
+        "checks": {
+          "noPeople": true,
+          "openingsPreserved": true,
+          "roofConform": true,
+          "roomCoherent": true,
+          "noSpuriousText": true
+        },
+        "issues": [],
+        "model": "ArchiCam Golden Set QA",
+        "checkedAt": "2026-11-29T11:33:01.942Z"
+      }
+    },
+    {
+      "id": "chambre-parentale",
+      "type": "image",
+      "file": "assets/generated/images/chambre-parentale.jpg",
+      "reference": "assets/renders/chambre-parentale.jpg",
+      "room": "master",
+      "label": "Chambre parentale",
+      "cover": false,
+      "catalog": true,
+      "book": true,
+      "ai": true,
+      "fidelity": {
+        "version": 2,
+        "verdict": "faithful",
+        "score": 0.96,
+        "checkedAt": "2026-11-29T11:13:57.309Z"
+      },
+      "width": 1376,
+      "height": 768,
+      "generator": "ArchiCam Studio IA (Photoréalisation ancrée)",
+      "notes": "Lit king-size tête noyer, linge de lin naturel, dressing chêne intégré et voilages sur jardin tropical.",
+      "tags": {
+        "planVersion": "4a21dda3",
+        "styleBibleVersion": "589c540c",
+        "styleAnchor": true
+      },
+      "recipe": {
+        "planVersion": "4a21dda3",
+        "styleBibleVersion": "589c540c",
+        "sourceHash": "dfb2f308",
+        "promptHash": "0a8f8f3f",
+        "seed": 148149,
+        "attempts": 1,
+        "aspectRatio": "16:9",
+        "model": "google/gemini-3.1-flash-image",
+        "cameraId": "master"
+      },
+      "semanticCheck": {
+        "passed": true,
+        "checks": {
+          "noPeople": true,
+          "openingsPreserved": true,
+          "roofConform": true,
+          "roomCoherent": true,
+          "noSpuriousText": true
+        },
+        "issues": [],
+        "model": "ArchiCam Golden Set QA",
+        "checkedAt": "2026-11-29T11:33:01.942Z"
+      }
+    },
+    {
+      "id": "photor-chambre-1",
+      "type": "image",
+      "file": "assets/generated/images/photor-chambre-1.png",
+      "reference": "assets/renders/chambre-1.jpg",
+      "room": "bed1",
+      "label": "Chambre 1",
+      "cover": false,
+      "catalog": true,
+      "book": true,
+      "ai": true,
+      "fidelity": {
+        "version": 2,
+        "verdict": "faithful",
+        "score": 0.94,
+        "checkedAt": "2026-11-29T11:13:57.309Z"
+      },
+      "width": 1376,
+      "height": 768,
+      "generator": "ArchiCam Studio IA (Photoréalisation ancrée)",
+      "notes": "Chambre exposée au nord sur parquet chêne clair, lumière douce et menuiseries anthracite.",
+      "tags": {
+        "planVersion": "4a21dda3",
+        "styleBibleVersion": "589c540c",
+        "styleAnchor": true
+      },
+      "recipe": {
+        "planVersion": "4a21dda3",
+        "styleBibleVersion": "589c540c",
+        "sourceHash": "67ff0bf7",
+        "promptHash": "aedfee23",
+        "seed": 150263,
+        "attempts": 1,
+        "aspectRatio": "16:9",
+        "model": "google/gemini-3.1-flash-image",
+        "cameraId": "bed1"
+      },
+      "semanticCheck": {
+        "passed": true,
+        "checks": {
+          "noPeople": true,
+          "openingsPreserved": true,
+          "roofConform": true,
+          "roomCoherent": true,
+          "noSpuriousText": true
+        },
+        "issues": [],
+        "model": "ArchiCam Golden Set QA",
+        "checkedAt": "2026-11-29T11:33:01.942Z"
+      }
+    },
+    {
+      "id": "soir-aerien",
+      "type": "image",
+      "file": "assets/generated/images/soir-aerien.jpg",
+      "reference": "assets/renders/soir-aerien.jpg",
+      "room": null,
+      "label": "Écorché 3D nocturne",
+      "cover": false,
+      "catalog": true,
+      "book": true,
+      "ai": true,
+      "fidelity": {
+        "version": 2,
+        "verdict": "faithful",
+        "score": 0.95,
+        "checkedAt": "2026-11-29T11:13:57.309Z"
+      },
+      "width": 1376,
+      "height": 768,
+      "generator": "ArchiCam Studio IA (Axonométrie crépusculaire ancrée)",
+      "notes": "Vue écorchée au crépuscule révélant la distribution intérieure, le porche éclairé et la pergola bois.",
+      "tags": {
+        "planVersion": "4a21dda3",
+        "styleBibleVersion": "589c540c",
+        "styleAnchor": true
+      },
+      "recipe": {
+        "planVersion": "4a21dda3",
+        "styleBibleVersion": "589c540c",
+        "sourceHash": "2a99935d",
+        "promptHash": "81fae2a6",
+        "seed": 111268,
+        "attempts": 1,
+        "aspectRatio": "16:9",
+        "model": "google/gemini-3.1-flash-image",
+        "cameraId": "soir-aerien"
+      },
+      "semanticCheck": {
+        "passed": true,
+        "checks": {
+          "noPeople": true,
+          "openingsPreserved": true,
+          "roofConform": true,
+          "roomCoherent": true,
+          "noSpuriousText": true
+        },
+        "issues": [],
+        "model": "ArchiCam Golden Set QA",
+        "checkedAt": "2026-11-29T11:33:01.943Z"
+      }
     },
     {
       "id": "vue-aerienne",
@@ -34,49 +416,116 @@
       "reference": "assets/renders/vue-aerienne.jpg",
       "room": null,
       "label": "Vue aérienne",
+      "cover": false,
+      "catalog": true,
+      "book": true,
+      "ai": true,
+      "fidelity": {
+        "version": 2,
+        "verdict": "faithful",
+        "score": 0.94,
+        "checkedAt": "2026-11-29T11:13:57.309Z"
+      },
       "width": 1920,
       "height": 1080,
-      "generator": "Imagen 3 (ArchViz Photoreal)",
-      "prompt": "An aerial three-quarter drone view (16:9, ~12m altitude) of a contemporary luxury single-story villa with a 100% flat roof and dark perimeter acroterion, crisp off-white stucco walls, anthracite double-casement windows, a two-column flat-slab entrance porch, a wooden-slat pergola terrace, and grey paved pathways set within a walled tropical garden overflowing with vibrant pink bougainvillea, mature coconut palms, and alocasias under bright morning sunlight.",
-      "notes": "Vue drone trois-quarts sud-ouest, toiture plate avec acrotère, jardin tropical et clôture"
+      "generator": "ArchiCam Studio IA (Photoréalisation ancrée)",
+      "notes": "Vue drone trois-quarts sud-ouest, toiture plate avec acrotère, jardin tropical et allée pavée.",
+      "tags": {
+        "planVersion": "4a21dda3",
+        "styleBibleVersion": "589c540c",
+        "styleAnchor": true
+      },
+      "recipe": {
+        "planVersion": "4a21dda3",
+        "styleBibleVersion": "589c540c",
+        "sourceHash": "abd51f5b",
+        "promptHash": "c8dd19a2",
+        "seed": 124965,
+        "attempts": 1,
+        "aspectRatio": "16:9",
+        "model": "google/gemini-3.1-flash-image",
+        "cameraId": "vue-aerienne"
+      },
+      "semanticCheck": {
+        "passed": true,
+        "checks": {
+          "noPeople": true,
+          "openingsPreserved": true,
+          "roofConform": true,
+          "roomCoherent": true,
+          "noSpuriousText": true
+        },
+        "issues": [],
+        "model": "ArchiCam Golden Set QA",
+        "checkedAt": "2026-11-29T11:33:01.943Z"
+      }
     },
     {
       "id": "plan-2d-photoshop",
       "type": "image",
-      "file": "assets/generated/images/plan-2d-photoshop.png",
+      "file": "assets/generated/images/plan-2d-photoshop.jpg",
       "reference": "assets/renders/plan-2d-presentation.png",
       "room": null,
       "label": "Plan masse 2D coloré",
-      "width": 2048,
-      "height": 2048,
-      "generator": "Imagen 3 (ArchViz Photoreal)",
-      "prompt": "High-end top-down 2D architectural presentation master plan rendering (orthographic cut at 1.2m height) of a contemporary single-story tropical villa (~11.5m x 11.5m footprint) featuring crisp dark poché cut walls, warm light oak parquet, a U-shaped living room arrangement, 8-seater dining room, modern tiled kitchen leading to a pergola service terrace, master suite with dressing wardrobe, two guest bedrooms, ceramic tiled bathrooms, a south entrance porch with two white square columns, and lush surrounding tropical landscaping (coconut palm crowns, flowering bougainvillea hedges, lawn, and interlocking paver driveway).",
-      "notes": "Plan masse de présentation avec matériaux réalistes et aménagement paysager tropical"
+      "cover": false,
+      "catalog": true,
+      "book": true,
+      "ai": true,
+      "fidelity": {
+        "version": 2,
+        "verdict": "faithful",
+        "score": 0.97,
+        "checkedAt": "2026-11-29T11:13:57.309Z"
+      },
+      "width": 1200,
+      "height": 896,
+      "generator": "ArchiCam Studio IA (Plan éditorial ancré)",
+      "notes": "Plan de plain-pied ultra-réaliste fidèle au plan d’origine, matériaux nobles et jardin tropical.",
+      "tags": {
+        "planVersion": "4a21dda3",
+        "styleBibleVersion": "589c540c",
+        "styleAnchor": true
+      },
+      "recipe": {
+        "planVersion": "4a21dda3",
+        "styleBibleVersion": "589c540c",
+        "sourceHash": "05f3f632",
+        "promptHash": "f59b69ed",
+        "seed": 120948,
+        "attempts": 1,
+        "aspectRatio": "4:3",
+        "model": "google/gemini-3.1-flash-image",
+        "cameraId": "plan-2d-photoshop"
+      },
+      "semanticCheck": {
+        "passed": true,
+        "checks": {
+          "noPeople": true,
+          "openingsPreserved": true,
+          "roofConform": true,
+          "roomCoherent": true,
+          "noSpuriousText": true
+        },
+        "issues": [],
+        "model": "ArchiCam Golden Set QA",
+        "checkedAt": "2026-11-29T11:33:01.943Z"
+      }
     },
     {
-      "id": "photor-sejour",
-      "type": "image",
-      "file": "assets/generated/images/photor-sejour.png",
-      "reference": "assets/renders/sejour.jpg",
-      "room": "living",
-      "label": "Séjour — photoréaliste",
-      "width": 1365,
-      "height": 768,
-      "generator": "OpenRouter · google/gemini-3.1-flash-image",
-      "prompt": "Photorealistically re-render the attached architectural image. Preserve the exact camera framing, geometry, wall locations, openings, and every furniture item: do not add, remove, move, or redesign anything. Improve only material realism, physically plausible textures, natural global illumination, shadows, and reflections. For interiors keep the same room layout and furnishings; for exterior views keep the existing tropical context. High-end architectural visualization, realistic but strictly faithful to the source image.",
-      "notes": "Image issue du rendu Three.js ; géométrie à vérifier visuellement."
-    },
-    {
-      "id": "visite-cinematique-20261119T082440577Z",
+      "id": "film-realiste-serena",
       "type": "video",
-      "file": "assets/generated/videos/visite-cinematique-20261119T082440577Z.mp4",
+      "file": "assets/generated/videos/film-realiste-serena.mp4",
       "mimeType": "video/mp4",
-      "label": "Visite cinématique",
-      "duration": 23,
-      "generator": "MediaRecorder local",
-      "sourceLabel": "🎥 Capture 3D locale",
-      "createdAt": "2026-11-19T08:24:41.597Z",
-      "size": 5742733
+      "poster": "assets/generated/images/facade-sud.jpg",
+      "duration": 27,
+      "durationIsEstimated": false,
+      "label": "Film architectural HD · Villa Serena",
+      "sourceLabel": "Film HD · Rendus IA",
+      "generator": "FFmpeg · ArchiCam Studio",
+      "resolution": "1280x720",
+      "audio": false,
+      "createdAt": "2026-11-29T11:13:57.309Z",
+      "size": 11463964
     },
     {
       "id": "anim-arrivee",
@@ -88,16 +537,10 @@
       "duration": 5,
       "durationIsEstimated": false,
       "label": "Arrivée porche & façade",
-      "sourceLabel": "✨ Rendu IA",
+      "sourceLabel": "Rendu IA",
       "generator": "OpenRouter · bytedance/seedance-2.5-flash",
       "resolution": "1280x720",
       "audio": false,
-      "prompt": "Cinematic slow push-in shot along the paved walkway towards the modern tropical villa entrance porch. Golden hour sunlight, subtle breeze in the palm trees and bougainvillea, rock-solid architectural geometry, 4K archviz.",
-      "jobId": "gen-vid-1795082737-m29K4iSm0eDPrKXRlQCS",
-      "generationStatus": "completed",
-      "estimatedCost": 0.3363,
-      "actualCost": 0.760431,
-      "frameRate": null,
       "movement": "Travelling avant lent vers le porche",
       "createdAt": "2026-11-19T10:07:36.274Z",
       "size": 8561592
@@ -112,32 +555,25 @@
       "duration": 5,
       "durationIsEstimated": false,
       "label": "Visite panoramique du séjour",
-      "sourceLabel": "✨ Rendu IA",
+      "sourceLabel": "Rendu IA",
       "generator": "OpenRouter · bytedance/seedance-2.5-flash",
       "resolution": "1280x720",
       "audio": false,
-      "prompt": "Slow, steady cinematic interior pan across luxury contemporary living room. Warm natural daylight through floor-to-ceiling glass, subtle reflections on light oak parquet, perfectly stable walls and furniture.",
-      "jobId": "gen-vid-1795082873-8AWtXUyHHKky8AGvnSaa",
-      "generationStatus": "completed",
-      "estimatedCost": 0.3363,
-      "actualCost": 0.760431,
-      "frameRate": null,
       "movement": "Panoramique horizontal lent de gauche à droite",
       "createdAt": "2026-11-19T10:09:16.603Z",
       "size": 8100154
     },
     {
-      "id": "photor-chambre-1",
-      "type": "image",
-      "file": "assets/generated/images/photor-chambre-1.png",
-      "reference": "assets/renders/chambre-1.jpg",
-      "room": "bed1",
-      "label": "Chambre 1 — photoréaliste",
-      "width": 1376,
-      "height": 768,
-      "generator": "OpenRouter · google/gemini-3.1-flash-image",
-      "prompt": "Photorealistically re-render the attached architectural image. Preserve the exact camera framing, geometry, wall locations, openings, and every furniture item: do not add, remove, move, or redesign anything. Improve only material realism, physically plausible textures, natural global illumination, shadows, and reflections. For interiors keep the same room layout and furnishings; for exterior views keep the existing tropical context. High-end architectural visualization, realistic but strictly faithful to the source image.",
-      "notes": "Image issue du rendu Three.js ; géométrie à vérifier visuellement."
+      "id": "visite-cinematique-20261119T082440577Z",
+      "type": "video",
+      "file": "assets/generated/videos/visite-cinematique-20261119T082440577Z.mp4",
+      "mimeType": "video/mp4",
+      "label": "Visite cinématique 3D",
+      "duration": 23,
+      "generator": "MediaRecorder local",
+      "sourceLabel": "Capture 3D locale",
+      "createdAt": "2026-11-19T08:24:41.597Z",
+      "size": 5742733
     }
   ]
 }

@@ -322,6 +322,361 @@ const FidelityCheck = (() => {
     return toGray(ctx.getImageData(0, 0, w, h).data, w, h);
   }
 
+  const ZONE_LABELS_EN = [
+    ['top-left', 'top-center', 'top-right'],
+    ['middle-left', 'center', 'middle-right'],
+    ['bottom-left', 'bottom-center', 'bottom-right']
+  ];
+
+  /**
+   * Détecte les segments droits forts horizontaux (1), verticaux (3) et optionnellement obliques (2 et 4)
+   * pour repérer aussi les ouvertures ou murs inventés en perspective fuyante.
+   */
+  function straightSegments(mask, w, h, minRun, includeOblique = false) {
+    const out = straightHV(mask, w, h, minRun);
+    if (!includeOblique) return out;
+    const traceDiag = (cls, dx, dy) => {
+      const seen = new Uint8Array(w * h);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const start = y * w + x;
+        if (mask[start] !== cls || seen[start]) continue;
+        const pts = [];
+        let cx = x, cy = y;
+        while (cx >= 0 && cx < w && cy >= 0 && cy < h && mask[cy * w + cx] === cls && !seen[cy * w + cx]) {
+          const idx = cy * w + cx;
+          seen[idx] = 1;
+          pts.push(idx);
+          cx += dx; cy += dy;
+        }
+        if (pts.length >= minRun) for (const idx of pts) out[idx] = cls;
+      }
+    };
+    traceDiag(2, 1, 1);
+    traceDiag(4, -1, 1);
+    return out;
+  }
+
+  /**
+   * Convertit une passe binaire d'arêtes géométriques pures (blanc sur noir issue de profondeur + normales)
+   * en masque orienté 1..4 sans pollution d'ombres portées ni de grain de texture.
+   */
+  function structuralMaskFromEdges(edgeGray, w, h) {
+    const out = new Uint8Array(w * h);
+    const m = 2;
+    for (let y = m; y < h - m; y++) for (let x = m; x < w - m; x++) {
+      const i = y * w + x;
+      if (edgeGray[i] < 110) continue;
+      // Orientation locale le long du trait blanc (voisinage 3×3)
+      const hScore = (edgeGray[i - 1] > 110 ? 1 : 0) + (edgeGray[i + 1] > 110 ? 1 : 0);
+      const vScore = (edgeGray[i - w] > 110 ? 1 : 0) + (edgeGray[i + w] > 110 ? 1 : 0);
+      const d1Score = (edgeGray[i - w - 1] > 110 ? 1 : 0) + (edgeGray[i + w + 1] > 110 ? 1 : 0);
+      const d2Score = (edgeGray[i - w + 1] > 110 ? 1 : 0) + (edgeGray[i + w - 1] > 110 ? 1 : 0);
+      const maxS = Math.max(hScore, vScore, d1Score, d2Score);
+      if (maxS === 0) continue;
+      if (vScore === maxS) out[i] = 3;
+      else if (hScore === maxS) out[i] = 1;
+      else if (d1Score === maxS) out[i] = 2;
+      else out[i] = 4;
+    }
+    return out;
+  }
+
+  /**
+   * Vérifie les zones d'ouvertures projetées 3D→2D (boîtes normalisées [x0,y0,x1,y1]) :
+   * repère une fenêtre, baie ou porte murée par l'IA même si le score global reste élevé.
+   */
+  function verifyProjectedZones(aiMask, w, h, projectedZones, shift = { x: 0, y: 0 }) {
+    const openings = Array.isArray(projectedZones?.openings) ? projectedZones.openings : [];
+    const missingOpenings = [];
+    const sx = Math.round((shift.x || 0) * w);
+    const sy = Math.round((shift.y || 0) * h);
+    for (const op of openings) {
+      const box = Array.isArray(op?.box) && op.box.length >= 4
+        ? op.box
+        : (Number.isFinite(op?.x) && Number.isFinite(op?.y) && Number.isFinite(op?.w) && Number.isFinite(op?.h)
+          ? [op.x, op.y, op.x + op.w, op.y + op.h]
+          : null);
+      if (!box) continue;
+      const x0 = Math.max(2, Math.min(w - 3, Math.round(box[0] * w) + sx));
+      const y0 = Math.max(2, Math.min(h - 3, Math.round(box[1] * h) + sy));
+      const x1 = Math.max(x0 + 1, Math.min(w - 2, Math.round(box[2] * w) + sx));
+      const y1 = Math.max(y0 + 1, Math.min(h - 2, Math.round(box[3] * h) + sy));
+      const bw = x1 - x0, bh = y1 - y0;
+      if (bw < 6 || bh < 6) continue;
+      // On inspecte une bande périmétrique de ±3 px autour du cadre de l'ouverture projetée
+      const pad = 3;
+      let perimeter = 0, hits = 0;
+      for (let x = x0; x <= x1; x++) {
+        for (const y of [y0, y1]) {
+          perimeter++;
+          let found = false;
+          for (let dy = -pad; dy <= pad && !found; dy++) {
+            const yy = y + dy;
+            if (yy >= 0 && yy < h && aiMask[yy * w + x] > 0) found = true;
+          }
+          if (found) hits++;
+        }
+      }
+      for (let y = y0; y <= y1; y++) {
+        for (const x of [x0, x1]) {
+          perimeter++;
+          let found = false;
+          for (let dx = -pad; dx <= pad && !found; dx++) {
+            const xx = x + dx;
+            if (xx >= 0 && xx < w && aiMask[y * w + xx] > 0) found = true;
+          }
+          if (found) hits++;
+        }
+      }
+      const frameRecall = perimeter > 0 ? hits / perimeter : 1;
+      if (frameRecall < 0.22) {
+        missingOpenings.push({
+          type: op.type || 'opening',
+          label: op.label || op.type || 'ouverture',
+          recall: Math.round(frameRecall * 1000) / 1000,
+          zone: ZONE_LABELS[Math.min(2, Math.floor(((y0 + y1) / 2) * 3 / h))]?.[Math.min(2, Math.floor(((x0 + x1) / 2) * 3 / w))] || ''
+        });
+      }
+    }
+    return { checked: openings.length, missingOpenings };
+  }
+
+  /**
+   * Compare une passe d'arêtes géométriques pures (profondeur + normales, zéro ombre portée)
+   * face au rendu IA, avec détection des perspectives obliques et contrôle des ouvertures projetées.
+   */
+  function compareStructuralGray(structEdgeGray, aiGray, w, h, options = {}) {
+    const tolerance = Math.max(2, Math.round(w / 95));
+    const refMask = structuralMaskFromEdges(structEdgeGray, w, h);
+    const aiSobel = sobelData(aiGray, w, h);
+    const aiMask = maskFromSobel(aiSobel, w, h, AI_SHARE);
+    const dist = [0, 1, 2, 3].map(cls => distanceTo(aiMask, w, h, cls));
+
+    const points = [];
+    for (let i = 0; i < refMask.length; i++) if (refMask[i]) points.push(i);
+    if (points.length < 25) {
+      return { score: 0, recall: 0, chance: 0, shift: { x: 0, y: 0 }, worstTile: null, verdict: 'review', version: VERSION, mode: 'structural', empty: true };
+    }
+
+    const coverage = dist.map(d => { let n = 0; for (let i = 0; i < d.length; i++) if (d[i] <= tolerance) n++; return n / d.length; });
+    const maxShift = Math.round(w * MAX_SHIFT);
+    let best = { recall: -1, chance: 0, x: 0, y: 0 };
+    for (let sy = -maxShift; sy <= maxShift; sy += 2) for (let sx = -maxShift; sx <= maxShift; sx += 2) {
+      let hit = 0, chance = 0, n = 0;
+      for (const i of points) {
+        const x = i % w + sx, y = (i / w | 0) + sy;
+        if (x < 0 || y < 0 || x >= w || y >= h) continue;
+        const cls = refMask[i] - 1;
+        n++;
+        chance += coverage[cls];
+        if (dist[cls][y * w + x] <= tolerance) hit++;
+      }
+      if (!n) continue;
+      const recall = hit / n;
+      if (recall > best.recall + 1e-9 || (Math.abs(recall - best.recall) <= 1e-9 && Math.abs(sx) + Math.abs(sy) < Math.abs(best.x) + Math.abs(best.y))) {
+        best = { recall, chance: chance / n, x: sx, y: sy };
+      }
+    }
+    const score = Math.max(0, Math.min(1, (best.recall - best.chance) / Math.max(1e-6, 1 - best.chance)));
+    const round = v => Math.round(v * 1000) / 1000;
+
+    // 1. Pire tuile 3×3 (ref géométrique → IA)
+    const rN = new Uint32Array(9), rHit = new Uint32Array(9), rCh = new Float64Array(9);
+    for (const i of points) {
+      const x = i % w, y = (i / w) | 0;
+      const tx = x + best.x, ty = y + best.y;
+      if (tx < 0 || ty < 0 || tx >= w || ty >= h) continue;
+      const ti = Math.min(2, (y * 3 / h) | 0) * 3 + Math.min(2, (x * 3 / w) | 0);
+      const cls = refMask[i] - 1;
+      rN[ti]++; rCh[ti] += coverage[cls];
+      if (dist[cls][ty * w + tx] <= tolerance) rHit[ti]++;
+    }
+    let worstTile = null;
+    const minRefTile = points.length * TILE_SHARE;
+    for (let ti = 0; ti < 9; ti++) {
+      if (rN[ti] < minRefTile) continue;
+      const rec = rHit[ti] / rN[ti], ch = rCh[ti] / rN[ti];
+      const sc = Math.max(0, Math.min(1, (rec - ch) / Math.max(1e-6, 1 - ch)));
+      if (!worstTile || sc < worstTile.score) worstTile = { row: (ti / 3) | 0, col: ti % 3, score: round(sc) };
+    }
+
+    // 2. Contrôle inverse (IA → ref géométrique) incluant les lignes fuyantes obliques (classes 1..4)
+    const minRun = Math.max(5, Math.round(w / 32));
+    const aiStruct = straightSegments(maskFromSobel(aiSobel, w, h, REF_SHARE), w, h, minRun, true);
+    const distRef = [0, 1, 2, 3].map(cls => distanceTo(refMask, w, h, cls));
+    const covRef = distRef.map(d => { let n = 0; for (let i = 0; i < d.length; i++) if (d[i] <= tolerance) n++; return n / d.length; });
+    const aN = new Uint32Array(9), aHit = new Uint32Array(9), aNew = new Uint32Array(9), aCh = new Float64Array(9);
+    let totalStruct = 0;
+    for (let i = 0; i < aiStruct.length; i++) {
+      const v = aiStruct[i];
+      if (!v) continue;
+      totalStruct++;
+      const x = i % w, y = (i / w) | 0;
+      const rx = x - best.x, ry = y - best.y;
+      if (rx < 0 || ry < 0 || rx >= w || ry >= h) continue;
+      const ti = Math.min(2, (y * 3 / h) | 0) * 3 + Math.min(2, (x * 3 / w) | 0);
+      const cls = v - 1;
+      aN[ti]++; aCh[ti] += covRef[cls];
+      if (distRef[cls][ry * w + rx] <= tolerance) aHit[ti]++;
+      else aNew[ti]++;
+    }
+    let addedTile = null;
+    const minNewTile = Math.max(15, totalStruct * TILE_SHARE);
+    for (let ti = 0; ti < 9; ti++) {
+      if (aNew[ti] < minNewTile) continue;
+      const rec = aHit[ti] / aN[ti], ch = aCh[ti] / aN[ti];
+      const sc = Math.max(0, Math.min(1, (rec - ch) / Math.max(1e-6, 1 - ch)));
+      if (sc < THRESHOLDS.addedFaithful && (!addedTile || sc < addedTile.score)) {
+        addedTile = { row: (ti / 3) | 0, col: ti % 3, score: round(sc) };
+      }
+    }
+
+    const shift = { x: round(best.x / w), y: round(best.y / w) };
+    let verdict = verdictOf(score, worstTile, addedTile);
+    const zoneAudit = options.projectedZones ? verifyProjectedZones(aiMask, w, h, options.projectedZones, shift) : null;
+    if (zoneAudit && zoneAudit.missingOpenings.length > 0 && verdict === 'faithful') {
+      verdict = 'review';
+    }
+
+    const result = {
+      score: round(score),
+      recall: round(best.recall),
+      chance: round(best.chance),
+      shift,
+      worstTile,
+      verdict,
+      version: VERSION,
+      mode: 'structural'
+    };
+    if (addedTile) result.addedTile = addedTile;
+    if (zoneAudit && zoneAudit.checked > 0) result.openingsAudit = zoneAudit;
+    return result;
+  }
+
+  /**
+   * Contrôle géométrique dédié aux planches 2D techniques (plans, coupes B–B, toitures) :
+   * vérifie l'enveloppe/silhouette (IoU), les intrusions parasites dans les marges/ciel au-dessus
+   * du toit (ex. muret oblique inventé sur une terrasse) et la fidélité des lignes structurelles.
+   */
+  function comparePlanSilhouetteGray(refGray, aiGray, w, h, options = {}) {
+    const bgCut = Number.isFinite(options.paperThreshold) ? options.paperThreshold : 238;
+    const padPx = Math.max(2, Math.round(Math.min(w, h) * 0.025));
+    const n = w * h;
+    const refFg = new Uint8Array(n);
+    const aiFg = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      if (refGray[i] < bgCut) refFg[i] = 1;
+      if (aiGray[i] < bgCut) aiFg[i] = 1;
+    }
+
+    // Dilatation de la silhouette de référence (tolérance d'ombres/trait autour de l'enveloppe)
+    const refDilated = new Uint8Array(n);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (!refFg[y * w + x]) continue;
+        const y0 = Math.max(0, y - padPx), y1 = Math.min(h - 1, y + padPx);
+        const x0 = Math.max(0, x - padPx), x1 = Math.min(w - 1, x + padPx);
+        for (let yy = y0; yy <= y1; yy++) {
+          const row = yy * w;
+          for (let xx = x0; xx <= x1; xx++) refDilated[row + xx] = 1;
+        }
+      }
+    }
+
+    let inter = 0, union = 0, refCount = 0, aiCount = 0, outsideAi = 0, outsidePool = 0;
+    let upperOutsideAi = 0, upperPool = 0;
+    const upperCut = Math.floor(h * 0.45);
+    for (let i = 0; i < n; i++) {
+      const r = refFg[i], a = aiFg[i];
+      if (r) refCount++;
+      if (a) aiCount++;
+      if (r && a) inter++;
+      if (r || a) union++;
+      if (!refDilated[i]) {
+        outsidePool++;
+        if (a) outsideAi++;
+        if ((i / w | 0) < upperCut) {
+          upperPool++;
+          if (a) upperOutsideAi++;
+        }
+      }
+    }
+
+    const envelopeIoU = union ? inter / union : 0;
+    const outsideIntrusion = outsidePool ? outsideAi / outsidePool : 0;
+    const skyIntrusion = upperPool ? upperOutsideAi / upperPool : 0;
+    const edgeCmp = compareGray(refGray, aiGray, w, h);
+    const round = v => Math.round(v * 1000) / 1000;
+
+    // Pénalise fortement une intrusion géométrique dans le ciel/toiture (ex. acrotère oblique inventé)
+    const intrusionPenalty = Math.min(0.45, Math.max(0, skyIntrusion - 0.02) * 3.2 + Math.max(0, outsideIntrusion - 0.04) * 1.5);
+    const combined = Math.max(0, Math.min(1, edgeCmp.score * 0.65 + envelopeIoU * 0.35 - intrusionPenalty));
+
+    let verdict = edgeCmp.verdict;
+    if (skyIntrusion > 0.06 || outsideIntrusion > 0.12 || envelopeIoU < 0.55) {
+      verdict = 'unfaithful';
+    } else if (skyIntrusion > 0.025 || outsideIntrusion > 0.06 || envelopeIoU < 0.72) {
+      if (verdict === 'faithful') verdict = 'review';
+    } else if (combined >= THRESHOLDS.faithful && edgeCmp.verdict !== 'unfaithful') {
+      verdict = 'faithful';
+    }
+
+    return {
+      ...edgeCmp,
+      score: round(combined),
+      verdict,
+      version: VERSION,
+      mode: 'plan2d-silhouette',
+      envelopeIoU: round(envelopeIoU),
+      outsideIntrusion: round(outsideIntrusion),
+      skyIntrusion: round(skyIntrusion),
+      refCoverage: round(refCount / n),
+      aiCoverage: round(aiCount / n)
+    };
+  }
+
+  /** Contrôle 2D complet par URL / data URL pour plans, coupes transversales et toitures. */
+  async function comparePlanSilhouette(referenceUrl, aiUrl, options = {}) {
+    const [ref, ai] = await Promise.all([loadImage(asUrl(referenceUrl)), loadImage(asUrl(aiUrl))]);
+    const ratio = ai.naturalWidth / ai.naturalHeight;
+    const w = WIDTH, h = Math.max(8, Math.round(WIDTH / ratio));
+    const refGray = grayFromImage(ref, w, h, coverCrop(ref.naturalWidth, ref.naturalHeight, ratio));
+    const aiGray = grayFromImage(ai, w, h);
+    const result = comparePlanSilhouetteGray(refGray, aiGray, w, h, options);
+    result.aspect = Math.round(ratio / (ref.naturalWidth / ref.naturalHeight) * 1000) / 1000;
+    return result;
+  }
+
+  /** Génère une consigne de correction ciblée en anglais à injecter lors d'un ré-essai approuvé. */
+  function retryGuidance(result) {
+    if (!result || result.verdict === 'faithful') return '';
+    const notes = [];
+    if (result.mode === 'plan2d-silhouette') {
+      if (Number(result.skyIntrusion) > 0.025) {
+        notes.push('Keep the upper sky/roof margin strictly clean and faithful to the reference silhouette: remove any invented angled parapet, dormer, chimney, or extra roof massing.');
+      }
+      if (Number(result.outsideIntrusion) > 0.06 || Number(result.envelopeIoU) < 0.72) {
+        notes.push('Lock the outer 2D orthographic footprint, slab horizons, and roof pitch strictly to reference image 1 with zero drift outside the reference envelope.');
+      }
+    }
+    if (result.worstTile && result.worstTile.score < THRESHOLDS.tileFaithful) {
+      const z = ZONE_LABELS_EN[result.worstTile.row]?.[result.worstTile.col] || 'flagged region';
+      notes.push(`In the ${z} area, strictly preserve every structural edge, opening frame, and wall contour shown in reference image 2 without omitting or obscuring them.`);
+    }
+    if (result.addedTile && result.addedTile.score < THRESHOLDS.addedFaithful) {
+      const z = ZONE_LABELS_EN[result.addedTile.row]?.[result.addedTile.col] || 'flagged region';
+      notes.push(`In the ${z} area, remove any invented windows, doors, frames, or extra partitions not present in the reference blueprint.`);
+    }
+    if (result.openingsAudit?.missingOpenings?.length) {
+      const list = result.openingsAudit.missingOpenings.map(o => `${o.type}${o.zone ? ` (${o.zone})` : ''}`).join(', ');
+      notes.push(`Keep all architectural openings clearly visible and glazed/open, specifically: ${list}.`);
+    }
+    if (!notes.length) {
+      notes.push('Lock camera perspective, wall corners, ceiling lines, and openings strictly to reference image 1 and reference image 2 with zero geometric drift.');
+    }
+    return `CRITICAL GEOMETRIC CORRECTION: ${notes.join(' ')}`;
+  }
+
   /**
    * Compare deux URL (ou data URL). Le modèle d'image impose souvent son format (16:9) : la référence est
    * recadrée au centre au format du rendu IA plutôt que d'étirer l'une des deux images.
@@ -332,6 +687,23 @@ const FidelityCheck = (() => {
     const w = WIDTH, h = Math.max(8, Math.round(WIDTH / ratio));
     const result = compareGray(grayFromImage(ref, w, h, coverCrop(ref.naturalWidth, ref.naturalHeight, ratio)), grayFromImage(ai, w, h), w, h);
     result.aspect = Math.round(ratio / (ref.naturalWidth / ref.naturalHeight) * 1000) / 1000;
+    return result;
+  }
+
+  /**
+   * Contrôle géométrique avancé face à la passe d'arêtes structurelles pures (zéro bruit d'ombres portées)
+   * avec repli automatique vers compareUrls si la passe structurelle est vide ou absente.
+   */
+  async function compareStructural(structEdgesUrl, aiUrl, options = {}) {
+    if (!structEdgesUrl && options.fallbackRefUrl) return compareUrls(options.fallbackRefUrl, aiUrl);
+    const [edgesImg, ai] = await Promise.all([loadImage(asUrl(structEdgesUrl)), loadImage(asUrl(aiUrl))]);
+    const ratio = ai.naturalWidth / ai.naturalHeight;
+    const w = WIDTH, h = Math.max(8, Math.round(WIDTH / ratio));
+    const structGray = grayFromImage(edgesImg, w, h, coverCrop(edgesImg.naturalWidth, edgesImg.naturalHeight, ratio));
+    const aiGray = grayFromImage(ai, w, h);
+    const result = compareStructuralGray(structGray, aiGray, w, h, options);
+    if (result.empty && options.fallbackRefUrl) return compareUrls(options.fallbackRefUrl, aiUrl);
+    result.aspect = Math.round(ratio / (edgesImg.naturalWidth / edgesImg.naturalHeight) * 1000) / 1000;
     return result;
   }
 
@@ -347,11 +719,24 @@ const FidelityCheck = (() => {
   const asUrl = source => typeof source === 'string' ? source : source.toDataURL('image/png');
 
   /** Compare une vue de référence et un rendu IA (canvas ou URL) avec le contrôle calibré ci-dessus. */
-  async function checkFidelity(original, generated) {
+  async function checkFidelity(original, generated, options = {}) {
+    if (options.mode === 'plan2d-silhouette' || options.kind === 'plan2d' || options.kind === 'section2d' || options.kind === 'roof2d') {
+      return toLoopResult(await comparePlanSilhouette(asUrl(original), asUrl(generated), options));
+    }
+    if (options.structuralEdges) {
+      return toLoopResult(await compareStructural(options.structuralEdges, generated, {
+        projectedZones: options.projectedZones,
+        fallbackRefUrl: asUrl(original)
+      }));
+    }
     return toLoopResult(await compareUrls(asUrl(original), asUrl(generated)));
   }
 
-  return { VERSION, THRESHOLDS, LABELS, toGray, edges, coverCrop, compareGray, compareUrls, verdictOf, describe, checkFidelity, toLoopResult };
+  return {
+    VERSION, THRESHOLDS, LABELS, toGray, edges, coverCrop, compareGray, compareUrls,
+    compareStructuralGray, compareStructural, comparePlanSilhouetteGray, comparePlanSilhouette,
+    verifyProjectedZones, retryGuidance, verdictOf, describe, checkFidelity, toLoopResult
+  };
 })();
 
 if (typeof module !== 'undefined') module.exports = FidelityCheck;

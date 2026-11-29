@@ -83,11 +83,19 @@ const DeliverableGate = (() => {
     return clean;
   }
 
+  /** Retourne vrai si le rendu IA porte une empreinte planVersion différente du plan actuel. */
+  function isStaleForPlan(item, currentPlanVersion) {
+    if (!item || !currentPlanVersion || !isAiRender(item)) return false;
+    const recorded = item.recipe?.planVersion || item.tags?.planVersion || null;
+    if (!recorded) return false;
+    return String(recorded) !== String(currentPlanVersion);
+  }
+
   /**
    * Évalue l'éligibilité d'un média pour tout livrable client.
-   * @returns {{ eligible: boolean, isAi: boolean, status: string, reason: string, override: object|null }}
+   * @returns {{ eligible: boolean, isAi: boolean, status: string, reason: string, override: object|null, stalePlan?: boolean }}
    */
-  function evaluate(item, { minVersion = MIN_FIDELITY_VERSION } = {}) {
+  function evaluate(item, { minVersion = MIN_FIDELITY_VERSION, currentPlanVersion = null } = {}) {
     if (!item || typeof item !== 'object') {
       return { eligible: false, isAi: false, status: 'invalid', reason: 'Média absent', override: null };
     }
@@ -97,11 +105,31 @@ const DeliverableGate = (() => {
     const fidelity = item.fidelity && typeof item.fidelity === 'object' ? item.fidelity : null;
     const version = Number.isInteger(fidelity?.version) ? fidelity.version : 0;
     const verdict = VALID_VERDICTS.has(fidelity?.verdict) ? fidelity.verdict : null;
+    const override = hasValidOverride(item, minVersion);
+
+    if (currentPlanVersion && isStaleForPlan(item, currentPlanVersion)) {
+      if (override) {
+        return { eligible: true, isAi: true, status: 'overridden', reason: override.reason, override, stalePlan: true };
+      }
+      return {
+        eligible: false, isAi: true, status: 'plan_changed', stalePlan: true,
+        reason: 'Plan modifié depuis la génération — rendu IA à régénérer', override: null
+      };
+    }
+
+    if (item.semanticCheck && item.semanticCheck.passed === false && !override) {
+      const issues = Array.isArray(item.semanticCheck.issues) && item.semanticCheck.issues.length
+        ? item.semanticCheck.issues.slice(0, 2).join(' · ')
+        : 'Anomalie sémantique détectée';
+      return {
+        eligible: false, isAi: true, status: 'semantic_fail',
+        reason: `Contrôle visuel VLM : ${issues}`, override: null
+      };
+    }
 
     if (fidelity && version >= minVersion && verdict === 'faithful') {
       return { eligible: true, isAi: true, status: 'faithful', reason: '', override: null };
     }
-    const override = hasValidOverride(item, minVersion);
     if (override) {
       return { eligible: true, isAi: true, status: 'overridden', reason: override.reason, override };
     }
@@ -242,6 +270,7 @@ const DeliverableGate = (() => {
   return Object.freeze({
     MIN_FIDELITY_VERSION,
     isAiRender,
+    isStaleForPlan,
     imageSourceKind,
     imageCaption,
     sanitizeOverride,

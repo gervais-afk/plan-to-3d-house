@@ -98,9 +98,20 @@ const AiSequence = (() => {
     const saved = { pos: cam.position.clone(), quat: cam.quaternion.clone(), fov: cam.fov, aspect: cam.aspect, ratio: r.getPixelRatio(),
       size: r.getSize(new THREE.Vector2()), bg: scene.background, fog: scene.fog, override: scene.overrideMaterial, elev: hs.elevationProgress,
       ceilings: hs.ceilingsVisible };
+    const hidden = [];
     try {
       hs.setElevation(1);
       hs.setCeilingsVisible(shot.interior);
+      // Exclure vitrages transparents, traits d'encre et halos de contact pour que les baies restent traversantes en profondeur.
+      scene.traverse(obj => {
+        if (!obj.visible) return;
+        const isGlass = obj.isMesh && (obj.material === hs.glassMaterial || obj.material?.userData?.isGlass || (obj.material?.transparent && obj.material?.depthWrite === false));
+        const isLine = obj.isLine || obj.isLineSegments || obj.isSprite;
+        if (isGlass || isLine) {
+          hidden.push(obj);
+          obj.visible = false;
+        }
+      });
       cam.position.fromArray(shot.pos);
       cam.lookAt(new THREE.Vector3().fromArray(shot.look));
       cam.fov = shot.fov; cam.aspect = width / height; cam.updateProjectionMatrix();
@@ -115,6 +126,7 @@ const AiSequence = (() => {
       canvas.getContext('2d').drawImage(r.domElement, 0, 0, width, height);
       return canvas;
     } finally {
+      hidden.forEach(obj => { obj.visible = true; });
       scene.overrideMaterial = saved.override;
       scene.background = saved.bg; scene.fog = saved.fog;
       cam.position.copy(saved.pos); cam.quaternion.copy(saved.quat); cam.fov = saved.fov; cam.aspect = saved.aspect; cam.updateProjectionMatrix();

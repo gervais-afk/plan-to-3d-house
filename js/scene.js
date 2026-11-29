@@ -110,7 +110,7 @@ class HouseScene {
     this._texCache = this._texCache || {};
     if (this._texCache[type]) return this._texCache[type];
 
-    const S = 512;
+    const S = 1024;
     const c = this.makeCanvas(S);
     const g = c.getContext('2d');
     let meters = 2;
@@ -119,7 +119,7 @@ class HouseScene {
     const rnd = (a, b) => { seed = (Math.imul(1664525, seed) + 1013904223) >>> 0; return a + (b - a) * seed / 4294967296; };
 
     if (type === 'parquet') {
-      meters = 2.0; // 512 px = 2 m, lames de 0,20 m
+      meters = 2.0; // 1024 px = 2 m, lames de 0,20 m
       const plankW = S / 10;
       for (let row = 0; row < 10; row++) {
         let x = -rnd(0, S * 0.4);
@@ -128,64 +128,84 @@ class HouseScene {
           const l = rnd(-4, 4);
           g.fillStyle = `hsl(${rnd(34, 39)}, ${rnd(29, 38)}%, ${74 + l}%)`;
           g.fillRect(x, row * plankW, len, plankW);
-          // veinage
+          // veinage fin multi-fibres
           g.strokeStyle = 'rgba(90,60,30,0.10)';
-          g.lineWidth = 1;
-          for (let k = 0; k < 5; k++) {
-            const yy = row * plankW + rnd(3, plankW - 3);
+          g.lineWidth = 1.4;
+          for (let k = 0; k < 8; k++) {
+            const yy = row * plankW + rnd(5, plankW - 5);
             g.beginPath();
             g.moveTo(x, yy);
-            g.bezierCurveTo(x + len * 0.3, yy + rnd(-3, 3), x + len * 0.6, yy + rnd(-3, 3), x + len, yy + rnd(-2, 2));
+            g.bezierCurveTo(x + len * 0.3, yy + rnd(-5, 5), x + len * 0.6, yy + rnd(-5, 5), x + len, yy + rnd(-4, 4));
             g.stroke();
           }
-          g.fillStyle = 'rgba(60,40,20,0.35)';
-          g.fillRect(x + len - 1, row * plankW, 1.5, plankW);
+          // chanfrein vertical fin
+          g.fillStyle = 'rgba(60,40,20,0.38)';
+          g.fillRect(x + len - 2, row * plankW, 2.5, plankW);
           x += len;
         }
-        g.fillStyle = 'rgba(60,40,20,0.35)';
-        g.fillRect(0, row * plankW, S, 1.5);
+        // chanfrein horizontal
+        g.fillStyle = 'rgba(60,40,20,0.38)';
+        g.fillRect(0, row * plankW, S, 2.5);
+        g.fillStyle = 'rgba(255,248,235,0.12)';
+        g.fillRect(0, row * plankW + 2.5, S, 1.5);
       }
     } else if (type === 'tiles') {
-      meters = 1.2; // carreaux 60x60
+      meters = 1.2; // carreaux 60x60 grès cérame
       const n = 2, t = S / n;
       for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
         const l = rnd(-2, 2);
         g.fillStyle = `hsl(40, 6%, ${86 + l}%)`;
         g.fillRect(i * t, j * t, t, t);
-        for (let k = 0; k < 400; k++) {
-          g.fillStyle = `rgba(120,115,105,${rnd(0.02, 0.06)})`;
-          g.fillRect(i * t + rnd(0, t), j * t + rnd(0, t), rnd(1, 3), rnd(1, 3));
+        // micro-mouchetis minéral haute résolution
+        for (let k = 0; k < 1100; k++) {
+          g.fillStyle = `rgba(120,115,105,${rnd(0.018, 0.055)})`;
+          g.fillRect(i * t + rnd(0, t), j * t + rnd(0, t), rnd(1.5, 4.5), rnd(1.5, 4.5));
         }
+        // léger liseré lumineux de bord de dalle
+        g.strokeStyle = 'rgba(255,255,255,0.14)';
+        g.lineWidth = 2;
+        g.strokeRect(i * t + 4, j * t + 4, t - 8, t - 8);
       }
-      g.fillStyle = '#b5b1a8';
+      g.fillStyle = '#b0aca3';
       for (let i = 0; i <= n; i++) {
-        g.fillRect(i * t - 2, 0, 4, S);
-        g.fillRect(0, i * t - 2, S, 4);
+        g.fillRect(i * t - 3, 0, 6, S);
+        g.fillRect(0, i * t - 3, S, 6);
       }
     } else if (type === 'stone') {
       meters = 1.6; // Pierre calcaire, modules de 80 × 40 cm en quinconce.
       const n = 4, t = S / n;
-      g.fillStyle = '#b3aa99'; g.fillRect(0, 0, S, S);
+      g.fillStyle = '#ada493'; g.fillRect(0, 0, S, S);
       for (let j = 0; j < n; j++) for (let i = 0; i < n / 2; i++) {
         const x = (2 * i + j % 2) * t, y = j * t;
         g.fillStyle = `hsl(${rnd(36, 42)}, ${rnd(14, 19)}%, ${rnd(77, 82)}%)`;
-        for (const left of [x, x - S]) g.fillRect(left + 1, y + 1, 2*t - 2, t - 2);
-        for (let k = 0; k < 500; k++) {
-          g.fillStyle = `rgba(96,86,67,${rnd(0.03, 0.09)})`;
-          g.fillRect((x + rnd(2, 2*t - 4)) % S, y + rnd(2, t - 4), rnd(1, 4), rnd(1, 2));
+        for (const left of [x, x - S]) g.fillRect(left + 2, y + 2, 2 * t - 4, t - 4);
+        for (let k = 0; k < 1200; k++) {
+          g.fillStyle = `rgba(96,86,67,${rnd(0.025, 0.08)})`;
+          g.fillRect((x + rnd(3, 2 * t - 6)) % S, y + rnd(3, t - 6), rnd(1.5, 6), rnd(1.5, 3));
         }
       }
     } else {
-      meters = 2.0; // béton lissé
+      meters = 2.0; // béton ciré / lissé minéral
       g.fillStyle = '#d9d6cf';
       g.fillRect(0, 0, S, S);
-      for (let k = 0; k < 3000; k++) {
-        g.fillStyle = `rgba(100,95,85,${rnd(0.02, 0.07)})`;
-        g.fillRect(rnd(0, S), rnd(0, S), rnd(1, 3), rnd(1, 3));
+      for (let k = 0; k < 6500; k++) {
+        g.fillStyle = `rgba(100,95,85,${rnd(0.015, 0.06)})`;
+        g.fillRect(rnd(0, S), rnd(0, S), rnd(1.5, 5), rnd(1.5, 5));
+      }
+      // nuages de talochage subtils
+      for (let k = 0; k < 48; k++) {
+        const cx = rnd(0, S), cy = rnd(0, S), r = rnd(35, 110);
+        const grd = g.createRadialGradient(cx, cy, 4, cx, cy, r);
+        const tone = rnd(0, 1) > 0.5 ? '255,252,246' : '125,118,108';
+        grd.addColorStop(0, `rgba(${tone},0.032)`);
+        grd.addColorStop(1, `rgba(${tone},0)`);
+        g.fillStyle = grd;
+        g.fillRect(cx - r, cy - r, r * 2, r * 2);
       }
     }
 
     const tex = new THREE.CanvasTexture(c);
+    if (THREE.sRGBEncoding !== undefined) tex.encoding = THREE.sRGBEncoding;
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
     tex.anisotropy = this.maxAnisotropy;
     this._texCache[type] = { tex, meters };
@@ -200,7 +220,7 @@ class HouseScene {
     this._pbrMapCache = this._pbrMapCache || {};
     if (this._pbrMapCache[cacheKey]) return this._pbrMapCache[cacheKey];
     const source = texture.image;
-    const size = 128;
+    const size = 512;
     const canvas = document.createElement('canvas'); canvas.width = canvas.height = size;
     const cg = canvas.getContext('2d', { willReadFrequently: true });
     cg.drawImage(source, 0, 0, size, size);
@@ -210,28 +230,75 @@ class HouseScene {
       return (pixels.data[i] * 0.299 + pixels.data[i + 1] * 0.587 + pixels.data[i + 2] * 0.114) / 255;
     };
     for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-      const i = (y * size + x) * 4, dx = (lum(x + 1, y) - lum(x - 1, y)) * 1.8, dy = (lum(x, y + 1) - lum(x, y - 1)) * 1.8;
+      const i = (y * size + x) * 4, dx = (lum(x + 1, y) - lum(x - 1, y)) * 2.1, dy = (lum(x, y + 1) - lum(x, y - 1)) * 2.1;
       const nx = -dx, ny = -dy, nz = 1, n = Math.hypot(nx, ny, nz);
       normal.data[i] = (nx / n * 0.5 + 0.5) * 255; normal.data[i + 1] = (ny / n * 0.5 + 0.5) * 255; normal.data[i + 2] = (nz / n * 0.5 + 0.5) * 255; normal.data[i + 3] = 255;
-      const value = Math.max(135, Math.min(235, 215 - Math.abs(lum(x, y) - 0.5) * 40));
+      const value = Math.max(130, Math.min(240, 214 - Math.abs(lum(x, y) - 0.5) * 44));
       rough.data[i] = rough.data[i + 1] = rough.data[i + 2] = value; rough.data[i + 3] = 255;
     }
     const nc = document.createElement('canvas'); nc.width = nc.height = size; nc.getContext('2d').putImageData(normal, 0, 0);
     const rc = document.createElement('canvas'); rc.width = rc.height = size; rc.getContext('2d').putImageData(rough, 0, 0);
     const normalMap = new THREE.CanvasTexture(nc), roughnessMap = new THREE.CanvasTexture(rc);
-    [normalMap, roughnessMap].forEach(t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = Math.min(4, this.maxAnisotropy); });
+    [normalMap, roughnessMap].forEach(t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = this.maxAnisotropy; });
     this._pbrMapCache[cacheKey] = { normalMap, roughnessMap };
     return this._pbrMapCache[cacheKey];
   }
 
   getWallTexture() {
     if (this._wallTexture) return this._wallTexture;
-    const c = document.createElement('canvas'); c.width = c.height = 256;
-    const g = c.getContext('2d'); g.fillStyle = '#f7f5f1'; g.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 1800; i++) { const v = Math.random() > .5 ? 255 : 90; g.fillStyle = `rgba(${v},${v - (v === 255 ? 0 : 4)},${v - (v === 255 ? 0 : 8)},${Math.random() * .045})`; g.fillRect(Math.random() * 256, Math.random() * 256, 1 + Math.random() * 2, 1 + Math.random() * 2); }
-    const tex = new THREE.CanvasTexture(c); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(3, 2); tex.anisotropy = Math.min(4, this.maxAnisotropy);
+    const S = 512;
+    const c = document.createElement('canvas'); c.width = c.height = S;
+    const g = c.getContext('2d');
+    g.fillStyle = '#f6f4ef';
+    g.fillRect(0, 0, S, S);
+    // Grain minéral d'enduit à la chaux entièrement déterministe (pas de Math.random())
+    let seed = 884123;
+    const rnd = (a, b) => { seed = (Math.imul(1664525, seed) + 1013904223) >>> 0; return a + (b - a) * seed / 4294967296; };
+    for (let k = 0; k < 56; k++) {
+      const cx = rnd(0, S), cy = rnd(0, S), r = rnd(28, 92);
+      const grd = g.createRadialGradient(cx, cy, 2, cx, cy, r);
+      const light = rnd(0, 1) > 0.45;
+      grd.addColorStop(0, light ? 'rgba(255,253,249,0.045)' : 'rgba(135,126,112,0.036)');
+      grd.addColorStop(1, light ? 'rgba(255,253,249,0)' : 'rgba(135,126,112,0)');
+      g.fillStyle = grd;
+      g.fillRect(cx - r, cy - r, r * 2, r * 2);
+    }
+    for (let i = 0; i < 4200; i++) {
+      const v = rnd(0, 1) > 0.5 ? 255 : 96;
+      g.fillStyle = `rgba(${v},${v - (v === 255 ? 0 : 4)},${v - (v === 255 ? 0 : 8)},${rnd(0.01, 0.042)})`;
+      g.fillRect(rnd(0, S), rnd(0, S), rnd(1, 3), rnd(1, 3));
+    }
+    const tex = new THREE.CanvasTexture(c);
+    if (THREE.sRGBEncoding !== undefined) tex.encoding = THREE.sRGBEncoding;
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(3, 2);
+    tex.anisotropy = this.maxAnisotropy;
     this._wallTexture = tex;
     return tex;
+  }
+
+  // Occlusion ambiante architecturale douce en pied de mur (0–18 cm) et jonction plafond (22 cm)
+  applyWallContactAO(material, floorHeight, wallHeight) {
+    if (!material || typeof material !== 'object') return material;
+    const fh = Math.max(2.4, Number(floorHeight) || 3.0);
+    const wh = Math.max(2.0, Number(wallHeight) || 2.8);
+    material.onBeforeCompile = (shader) => {
+      shader.uniforms.uWallFloorH = { value: fh };
+      shader.uniforms.uWallH = { value: wh };
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying float vWallWorldY;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvWallWorldY = (modelMatrix * vec4(transformed, 1.0)).y;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform float uWallFloorH;\nuniform float uWallH;\nvarying float vWallWorldY;')
+        .replace('#include <dithering_fragment>',
+          'float _wy = mod(max(vWallWorldY, 0.0), uWallFloorH);\n' +
+          'float _aoBot = mix(0.89, 1.0, smoothstep(0.0, 0.18, _wy));\n' +
+          'float _aoTop = mix(0.92, 1.0, smoothstep(0.0, 0.22, max(0.0, uWallH - _wy)));\n' +
+          'gl_FragColor.rgb *= (_aoBot * _aoTop);\n' +
+          '#include <dithering_fragment>');
+    };
+    material.customProgramCacheKey = () => `wall-ao-${fh.toFixed(2)}-${wh.toFixed(2)}`;
+    return material;
   }
 
   // ---------------------------------------------------------------------------
@@ -354,18 +421,24 @@ class HouseScene {
   // ---------------------------------------------------------------------------
   createWalls() {
     const H = HOUSE_DATA.config.wallHeight;
+    const floorH = Number(HOUSE_DATA.config.floorHeight) || Math.max(H + 0.18, 3.0);
 
     const wallTexture = this.getWallTexture();
     const wallPbr = this.getPbrMaps(wallTexture, 'plaster');
-    this.wallPBRMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, map: wallTexture, normalMap: wallPbr.normalMap, roughnessMap: wallPbr.roughnessMap, normalScale: new THREE.Vector2(0.08, 0.08), roughness: 0.82, metalness: 0.0 });
-    this.facadeMaterial = this.wallPBRMaterial.clone();
+    this.wallPBRMaterial = this.applyWallContactAO(
+      new THREE.MeshStandardMaterial({ color: 0xffffff, map: wallTexture, normalMap: wallPbr.normalMap, roughnessMap: wallPbr.roughnessMap, normalScale: new THREE.Vector2(0.09, 0.09), roughness: 0.84, metalness: 0.0 }),
+      floorH, H
+    );
+    this.facadeMaterial = this.applyWallContactAO(this.wallPBRMaterial.clone(), floorH, H);
     this.facadeMaterial.userData.keepBatch = true;
     this.inkEdgeMaterial = new THREE.LineBasicMaterial({ color: 0x11161d });
     this.glassMaterial = new THREE.MeshPhysicalMaterial({
-      color: 0xb9cbd0, transparent: true, opacity: 0.32, roughness: 0.075, metalness: 0.035,
-      reflectivity: 0.62, clearcoat: 0.58, clearcoatRoughness: 0.08, depthWrite: false
+      color: 0xb9cbd0, transparent: true, opacity: 0.28, roughness: 0.04, metalness: 0.06,
+      reflectivity: 0.9, clearcoat: 1.0, clearcoatRoughness: 0.03, depthWrite: false
     });
-    this.frameMaterial = new THREE.MeshStandardMaterial({ color: 0x3a3d42, roughness: 0.45, metalness: 0.4 });
+    this.glassMaterial.userData = { isGlass: true, baseEnv: 1.15 };
+    this.frameMaterial = new THREE.MeshStandardMaterial({ color: 0x35393f, roughness: 0.4, metalness: 0.48 });
+    this.sillMaterial = new THREE.MeshStandardMaterial({ color: 0xe6e0d5, roughness: 0.62, metalness: 0.02 });
 
     const bb = HouseAuto.bbox(HOUSE_DATA);
     HOUSE_DATA.walls.forEach(w => {
@@ -389,7 +462,7 @@ class HouseScene {
         if (op.sill > 0.02) this.buildWallSection(p1, dir, s, op.w, angle, t, op.sill, levelY, side);
         if (op.type === 'window' || op.type === 'bay') {
           this.buildGlassSection(p1, dir, s, op.w, angle, op.h, levelY + op.sill);
-          this.buildWindowFrame(p1, dir, s, op.w, angle, op.h, op.sill, t, levelY);
+          this.buildWindowFrame(p1, dir, s, op.w, angle, op.h, op.sill, t, levelY, side);
         }
         cursor = Math.max(cursor, e);
       });
@@ -449,22 +522,62 @@ class HouseScene {
       { edges: false, castShadow: false });
   }
 
-  buildWindowFrame(startP2, dirNorm, s, w, angle, h, sill, thick, levelY = 0) {
-    const f = 0.05, depth = Math.min(0.08, thick);
+  buildWindowFrame(startP2, dirNorm, s, w, angle, h, sill, thick, levelY = 0, exteriorSide = 0) {
+    const f = 0.055, depth = Math.min(0.09, thick);
+    const sash = 0.028, sashDepth = depth * 0.52;
     const mat = this.frameMaterial;
     const opt = { edges: false, collide: false };
     const at = (d) => this.alongWall(startP2, dirNorm, d);
-    // montants gauche / droit
+    // Dormants extérieurs (montants gauche / droit + traverses haute / basse)
     let p = at(s + f / 2);
     this.addElevated(new THREE.BoxGeometry(f, h, depth), mat, p.x, p.z, levelY + sill, h, -angle, opt);
     p = at(s + w - f / 2);
     this.addElevated(new THREE.BoxGeometry(f, h, depth), mat, p.x, p.z, levelY + sill, h, -angle, opt);
-    // traverses haute / basse
     p = at(s + w / 2);
     this.addElevated(new THREE.BoxGeometry(w, f, depth), mat, p.x, p.z, levelY + sill + h - f, f, -angle, opt);
     this.addElevated(new THREE.BoxGeometry(w, f, depth), mat, p.x, p.z, levelY + sill, f, -angle, opt);
-    // meneau central pour les fenêtres à deux vantaux
-    if (w >= 0.9) this.addElevated(new THREE.BoxGeometry(0.04, h, depth * 0.8), mat, p.x, p.z, levelY + sill, h, -angle, opt);
+
+    // Ouvrant intérieur en retrait pour la lecture architecturale des châssis
+    const innerW = Math.max(0.1, w - 2 * f);
+    const innerH = Math.max(0.1, h - 2 * f);
+    if (innerW > 0.16 && innerH > 0.24) {
+      let sp = at(s + f + sash / 2);
+      this.addElevated(new THREE.BoxGeometry(sash, innerH, sashDepth), mat, sp.x, sp.z, levelY + sill + f, innerH, -angle, opt);
+      sp = at(s + w - f - sash / 2);
+      this.addElevated(new THREE.BoxGeometry(sash, innerH, sashDepth), mat, sp.x, sp.z, levelY + sill + f, innerH, -angle, opt);
+      this.addElevated(new THREE.BoxGeometry(innerW, sash, sashDepth), mat, p.x, p.z, levelY + sill + h - f - sash, sash, -angle, opt);
+      this.addElevated(new THREE.BoxGeometry(innerW, sash, sashDepth), mat, p.x, p.z, levelY + sill + f, sash, -angle, opt);
+    }
+
+    // Meneaux verticaux : 2 vantaux (>= 0,90 m) ou 3 vantaux coulissants (>= 2,20 m)
+    if (w >= 2.2) {
+      for (const frac of [1 / 3, 2 / 3]) {
+        const mp = at(s + w * frac);
+        this.addElevated(new THREE.BoxGeometry(0.045, innerH, depth * 0.85), mat, mp.x, mp.z, levelY + sill + f, innerH, -angle, opt);
+      }
+    } else if (w >= 0.9) {
+      this.addElevated(new THREE.BoxGeometry(0.04, innerH, depth * 0.82), mat, p.x, p.z, levelY + sill + f, innerH, -angle, opt);
+    }
+
+    // Appui de fenêtre en pierre claire débordant côté façade pour toutes les fenêtres sur allège
+    if (sill > 0.15 && this.sillMaterial) {
+      const sillH = 0.045;
+      const sillW = w + 0.10;
+      const extProj = exteriorSide ? 0.04 : 0.02;
+      const sillD = thick + extProj + 0.02;
+      const nx = -dirNorm.y, nz = dirNorm.x;
+      const shift = exteriorSide ? exteriorSide * (extProj - 0.02) / 2 : 0;
+      this.addElevated(
+        new THREE.BoxGeometry(sillW, sillH, sillD),
+        this.sillMaterial,
+        p.x + nx * shift,
+        p.z + nz * shift,
+        levelY + Math.max(0.01, sill - sillH * 0.55),
+        sillH,
+        -angle,
+        opt
+      );
+    }
   }
 
   // Halos diffus de contact pour les soubassements et les appuis : AO légère sans post-process.

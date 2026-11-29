@@ -38,8 +38,19 @@ class ClientDecisions {
     this.pvButton = document.getElementById('approval-pv');
     this.card.hidden = false;
     this.cardProject.textContent = HOUSE_DATA.meta?.name || this.variants.project;
-    this.approveButton.addEventListener('click', () => {
-      if (!this.item || !confirm(`Valider « ${this.item.variant.name} » (${this.item.id.slice(0, 8)}) ?\nCette décision datée sera conservée dans le dossier.`)) return;
+    this.approveButton.addEventListener('click', async () => {
+      if (!this.item) return;
+      const accepted = window.ConfirmDialog
+        ? await window.ConfirmDialog.ask({
+          eyebrow: 'VALIDATION CLIENT',
+          title: `Valider « ${this.item.variant.name} » ?`,
+          message: `Référence ${this.item.id.slice(0, 8)} — ${this.describe(this.item.variant)}`,
+          detail: 'Cette décision datée sera conservée de manière immuable dans le dossier du projet.',
+          confirmLabel: 'Valider cette version',
+          cancelLabel: 'Revenir à la visite'
+        })
+        : false;
+      if (!accepted) return;
       void this.post(this.approveButton, { action: 'approve', id: this.target.proposalId }, 'Validation enregistrée. Merci, votre décision a été transmise à l’architecte.');
     });
     this.requestToggle.addEventListener('click', () => {
@@ -85,6 +96,7 @@ class ClientDecisions {
         modelHash: item.modelHash
       });
       if (targetStatus) targetStatus.textContent = `Procès-verbal exporté (${filename}).`;
+      window.ConfirmDialog?.toast(`Procès-verbal PDF exporté (${filename}).`, { tone: 'success' });
     } catch (error) {
       if (targetStatus) targetStatus.textContent = error.message || 'Impossible de générer le PV PDF.';
     } finally {
@@ -181,6 +193,7 @@ class ClientDecisions {
         try {
           await navigator.clipboard.writeText(field.value);
           status.textContent = 'Lien copié. Envoyez-le vous-même au client ; il expire et peut être révoqué dans le portail.';
+          window.ConfirmDialog?.toast('Lien de validation copié.', { tone: 'success' });
         } catch {
           field.focus(); field.select();
           status.textContent = 'Copiez le lien sélectionné. Il expire et peut être révoqué dans le portail.';
@@ -201,6 +214,7 @@ class ClientDecisions {
         try {
           await navigator.clipboard.writeText(msg);
           status.textContent = 'Message prêt pour WhatsApp / e-mail copié dans le presse-papiers.';
+          window.ConfirmDialog?.toast('Message de validation copié (WhatsApp / e-mail).', { tone: 'success' });
         } catch {
           field.focus(); field.select();
           status.textContent = 'Copie automatique indisponible : copiez le lien sélectionné.';
@@ -278,8 +292,18 @@ class ClientDecisions {
           }
         } else if (this.role === 'comment' && !decision) {
           const approve = button('Valider cette version');
-          approve.addEventListener('click', () => {
-            if (confirm(`Valider « ${variant.name} » (${reference}) ?\n${this.describe(variant)}\nLa décision datée sera conservée dans ce dossier.`)) {
+          approve.addEventListener('click', async () => {
+            const accepted = window.ConfirmDialog
+              ? await window.ConfirmDialog.ask({
+                eyebrow: 'VALIDATION CLIENT',
+                title: `Valider « ${variant.name} » ?`,
+                message: `Référence ${reference} — ${this.describe(variant)}`,
+                detail: 'La décision datée sera conservée de manière immuable dans ce dossier.',
+                confirmLabel: 'Valider cette version',
+                cancelLabel: 'Annuler'
+              })
+              : false;
+            if (accepted) {
               void this.post(approve, { action: 'approve', id: item.id }, 'Validation enregistrée.');
             }
           });

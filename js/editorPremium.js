@@ -2,8 +2,8 @@
  * EDITOR PREMIUM — Intégration du catalogue PDF premium dans l'éditeur
  * 
  * Gère :
- * - Bouton "✨ Sublimer avec l'IA"
- * - Bouton "🎨 Catalogue Premium"
+ * - Bouton "Sublimer avec l'IA"
+ * - Bouton "Catalogue Premium"
  * - Sélecteur de style (Moderne/Luxe/Industriel)
  * - Aperçu en temps réel
  * - Export PDF premium
@@ -96,7 +96,7 @@
     updatePreview();
     updateAIStatus();
     
-    console.log('[EditorPremium] ✅ Initialisé');
+    console.log('[EditorPremium] Initialisé');
   }
 
   // =====================================================================
@@ -128,7 +128,7 @@
     const btn = document.getElementById('btn-sublimate');
     const status = document.getElementById('ai-status');
     const label = btn?.textContent;
-    if (btn) { btn.disabled = true; btn.textContent = '⏳ Sublimation…'; }
+    if (btn) { btn.disabled = true; btn.textContent = 'Sublimation…'; }
     try {
       const result = await AIEnhance.sublimateWithAI(slug, {
         project: data, // pièces et ville : prompt intérieur ou extérieur piloté par le projet
@@ -239,8 +239,8 @@
       const missing = missingNotice(data, cabinet);
       await APSGenerator.generateAPS(data, window.studio || window.RENDER_STUDIO || null, null, { coverImage: images.facade, cabinet });
       showToast(missing.message
-        ? `✅ APS généré — ${missing.message} (masqués du cartouche).`
-        : '✅ APS généré avec succès !', 'success');
+        ? `APS généré — ${missing.message} (masqués du cartouche).`
+        : 'APS généré avec succès.', 'success');
       // `true` = PDF réellement composé : la chaîne complète s'appuie sur ce retour pour son rapport d'étape.
       return true;
     } catch (error) {
@@ -269,7 +269,7 @@
     try {
       const cabinet = await loadCabinet();
       const out = await DevisPdfLib.exportPDF(data, null, { cabinet });
-      showToast(`💰 Devis estimatif PDF exporté (${out.pages} page${out.pages > 1 ? 's' : ''}).`, 'success');
+      showToast(`Devis estimatif PDF exporté (${out.pages} page${out.pages > 1 ? 's' : ''}).`, 'success');
       return true;
     } catch (error) {
       console.error('Erreur export devis PDF:', error);
@@ -307,7 +307,7 @@
         return false;
       }
       const out = await ApdDossier.exportPDF({ project: data, cabinet, media, planches: planchesItems, evaluation });
-      showToast(`📑 Dossier APD / Permis exporté (${out.pages} pages, complétude ${evaluation.completeness} %).`, 'success');
+      showToast(`Dossier APD / Permis exporté (${out.pages} pages, complétude ${evaluation.completeness} %).`, 'success');
       return true;
     } catch (error) {
       console.error('Erreur export dossier APD:', error);
@@ -357,8 +357,8 @@
       localStorage.setItem('pdf-style', currentStyle);
 
       showToast(missing.message
-        ? `🎨 Catalogue premium généré — ${missing.message} (masqués du cartouche).`
-        : '🎨 Catalogue premium généré avec succès !', 'success');
+        ? `Catalogue premium généré — ${missing.message} (masqués du cartouche).`
+        : 'Catalogue premium généré avec succès.', 'success');
       // `true` = PDF réellement composé : la chaîne complète s'appuie sur ce retour pour son rapport d'étape.
       return true;
     } catch (error) {

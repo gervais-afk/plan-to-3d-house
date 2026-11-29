@@ -58,7 +58,16 @@
     const planImg = project?.edition?.sheets?.[0]?.preview
       || project?.config?.planImage?.url
       || images.find(i => /plan-2d/i.test(i.id || ''))?.file || '';
-    const galleryShots = [...images.filter(i => i.catalog && i.file), ...renders.filter(r => r.file)].slice(0, 4);
+    const isEligible = item => typeof DeliverableGate === 'undefined' || DeliverableGate.isEligible(item);
+    const seenFiles = new Set();
+    const galleryShots = [
+      ...images.filter(i => i.catalog && i.file && isEligible(i)),
+      ...renders.filter(r => r.file)
+    ].filter(s => {
+      if (seenFiles.has(s.file)) return false;
+      seenFiles.add(s.file);
+      return true;
+    }).slice(0, 8);
     const heroVideo = [...videos].reverse().find(v => /film-realiste/i.test(v.id || '') || /FFmpeg/i.test(v.generator || '')) || videos[videos.length - 1] || null;
     // Enveloppe budgétaire : masquée à l'invité tant que meta.budgetShared n'est pas explicitement activé
     const portalCtx = (typeof window !== 'undefined' && window.PORTAL_CONTEXT) || null;

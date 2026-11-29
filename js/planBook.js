@@ -868,7 +868,16 @@ const PlanBook = (() => {
       ...generatedRoof2d,
       ...(on('axo') && hs ? [{ id: 'axo', title: 'Axonométrie', section: 'Volumétrie' }] : []),
       ...(on('cut') && hs ? [{ id: 'cut', title: 'Écorché — vue en coupe', section: 'Volumétrie' }] : []),
-      ...(on('views') && (views.length || hs) ? [{ id: 'views', title: views.length ? 'Ambiances' : 'Vues de la maquette', section: 'Images' }] : []),
+      ...(on('views') && (views.length || hs)
+        ? (views.length > 4
+          ? Array.from({ length: Math.ceil(views.length / 4) }, (_, pageIdx) => ({
+              id: 'views',
+              viewsPage: pageIdx,
+              title: `Ambiances · ${pageIdx + 1}/${Math.ceil(views.length / 4)}`,
+              section: 'Images'
+            }))
+          : [{ id: 'views', viewsPage: 0, title: views.length ? 'Ambiances' : 'Vues de la maquette', section: 'Images' }])
+        : []),
       ...(on('spec') ? [{ id: 'spec', title: 'Descriptif sommaire', section: 'Notice' }] : []),
       ...(estimate ? [{ id: 'estimate', title: 'Estimation indicative', section: 'Économie' }] : []),
       ...byOrder(100, 900),
@@ -1433,8 +1442,9 @@ const PlanBook = (() => {
     sheetFrame(doc, data, sheet);
     let shots = [];
     if (views.length) {
-      for (const view of views.slice(0, 4)) {
-        try { shots.push({ label: view.label, kind: view.kind, image: await loadImage(view.source) }); } catch { /* vue illisible ignorée */ }
+      const start = Math.max(0, Number(sheet.viewsPage) || 0) * 4;
+      for (const view of views.slice(start, start + 4)) {
+        try { shots.push({ label: view.label, kind: view.kind, notes: view.notes, room: view.room, image: await loadImage(view.source) }); } catch { /* vue illisible ignorée */ }
       }
     }
     if (!shots.length && studio && typeof studio.capture === 'function') {

@@ -26,6 +26,25 @@ class MiniMap {
     }
 
     this.canvas.addEventListener('click', (e) => this.handleClick(e));
+    this.canvas.addEventListener('mousemove', (e) => this.handleHover(e));
+    this.canvas.addEventListener('mouseleave', () => { this.canvas.style.cursor = ''; });
+  }
+
+  readPalette() {
+    const styles = typeof getComputedStyle === 'function' ? getComputedStyle(document.documentElement) : null;
+    const tok = (name, fallback) => (styles ? styles.getPropertyValue(name).trim() : '') || fallback;
+    return {
+      paper: tok('--paper', '#F7F5F0'),
+      roomFill: tok('--paper-2', '#EFECE4'),
+      roomActiveFill: tok('--accent-wash', '#F3ECD8'),
+      roomStroke: tok('--rule', '#DED8CB'),
+      wall: tok('--ink', '#161C19'),
+      window: tok('--accent-ink', '#7B6334'),
+      column: tok('--muted', '#5B625C'),
+      accent: tok('--accent', '#B89B62'),
+      accentInk: tok('--accent-ink', '#7B6334'),
+      ring: tok('--paper', '#F7F5F0')
+    };
   }
 
   worldToMap(x, z) {
@@ -42,21 +61,30 @@ class MiniMap {
     };
   }
 
-  handleClick(e) {
+  findRoomAtEvent(e) {
     const rect = this.canvas.getBoundingClientRect();
-    const mx = e.clientX - rect.left;
-    const mz = e.clientY - rect.top;
+    const scaleX = this.size / Math.max(rect.width, 1);
+    const scaleY = this.size / Math.max(rect.height, 1);
+    const mx = (e.clientX - rect.left) * scaleX;
+    const mz = (e.clientY - rect.top) * scaleY;
     const worldPos = this.mapToWorld(mx, mz);
+    for (const r of HOUSE_DATA.rooms) {
+      if (roomContains(r, worldPos.x, worldPos.z)) return r;
+    }
+    return null;
+  }
 
-    // Trouver la pièce cliquée
-    for (let r of HOUSE_DATA.rooms) {
-      const b = r.bounds;
-      if (roomContains(r, worldPos.x, worldPos.z)) {
-        if (this.onRoomClick) {
-          this.onRoomClick(r);
-        }
-        break;
-      }
+  handleHover(e) {
+    const room = this.findRoomAtEvent(e);
+    this.canvas.style.cursor = room ? 'pointer' : '';
+    if (room) this.canvas.title = `Aller vers : ${room.name}`;
+    else this.canvas.removeAttribute('title');
+  }
+
+  handleClick(e) {
+    const room = this.findRoomAtEvent(e);
+    if (room && this.onRoomClick) {
+      this.onRoomClick(room);
     }
   }
 
@@ -80,10 +108,11 @@ class MiniMap {
 
   update(activeRoomId) {
     const ctx = this.ctx;
+    const palette = this.readPalette();
     ctx.clearRect(0, 0, this.size, this.size);
 
-    // Fond papier de la minimap
-    ctx.fillStyle = '#f7f5ef';
+    // Fond papier de la minimap (aligné sur les jetons éditoriaux)
+    ctx.fillStyle = palette.paper;
     ctx.fillRect(0, 0, this.size, this.size);
 
     // 1. Dessiner les pièces
@@ -101,69 +130,68 @@ class MiniMap {
       if (r.poly) r.poly.forEach((p, i) => { const m = this.worldToMap(p[0], p[1]); i ? ctx.lineTo(m.mx, m.mz) : ctx.moveTo(m.mx, m.mz); });
       else ctx.rect(p1.mx, p1.mz, w, h);
       ctx.closePath();
-      ctx.fillStyle = isActive ? 'rgba(23, 121, 110, 0.22)' : 'rgba(235, 230, 220, 0.6)';
+      ctx.fillStyle = isActive ? palette.roomActiveFill : palette.roomFill;
       ctx.fill();
 
       // Lignes de cloisons
-      ctx.strokeStyle = isActive ? '#17796e' : '#2b353e';
-      ctx.lineWidth = isActive ? 1.8 : 1.2;
+      ctx.strokeStyle = isActive ? palette.accent : palette.roomStroke;
+      ctx.lineWidth = isActive ? 1.8 : 1;
       ctx.stroke();
     });
 
     // 2. Murs (pré-calculés : tronçons pleins entre les ouvertures) + fenêtres + colonnes
     if (!this.wallSegments) this.buildWallSegments();
-    ctx.strokeStyle = '#111827';
+    ctx.strokeStyle = palette.wall;
     this.wallSegments.forEach(seg => {
       ctx.beginPath();
       ctx.moveTo(seg.a.mx, seg.a.mz);
       ctx.lineTo(seg.b.mx, seg.b.mz);
-      ctx.lineWidth = seg.ext ? 2.5 : 1.5;
+      ctx.lineWidth = seg.ext ? 2.4 : 1.4;
       ctx.stroke();
     });
-    ctx.strokeStyle = '#5aa7c7';
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = palette.window;
+    ctx.lineWidth = 1.4;
     this.windowSegments.forEach(seg => {
       ctx.beginPath();
       ctx.moveTo(seg.a.mx, seg.a.mz);
       ctx.lineTo(seg.b.mx, seg.b.mz);
       ctx.stroke();
     });
-    ctx.fillStyle = '#6b7280';
+    ctx.fillStyle = palette.column;
     (HOUSE_DATA.columns || []).forEach(c => {
       const p = this.worldToMap(c.x, c.z);
       const s = Math.max(3, c.base * this.scale);
       ctx.fillRect(p.mx - s / 2, p.mz - s / 2, s, s);
     });
 
-    // 3. Position du joueur & Cône de vision
+    // 3. Position du visiteur & cône de vision (accent or unique)
     const cam = this.houseScene.camera;
     const camPos = cam.position;
     const pPlayer = this.worldToMap(camPos.x, camPos.z);
 
-    // Direction du regard de la caméra
     const dir = new THREE.Vector3();
     cam.getWorldDirection(dir);
     const viewAngle = Math.atan2(dir.z, dir.x);
 
-    // Cône de vision (Frustum)
     const fovAngle = (cam.fov * Math.PI) / 180 * 0.6;
     const coneRadius = 26;
 
     ctx.save();
+    ctx.globalAlpha = 0.28;
     ctx.beginPath();
     ctx.moveTo(pPlayer.mx, pPlayer.mz);
     ctx.arc(pPlayer.mx, pPlayer.mz, coneRadius, viewAngle - fovAngle / 2, viewAngle + fovAngle / 2);
     ctx.closePath();
-    ctx.fillStyle = 'rgba(23, 121, 110, 0.28)';
+    ctx.fillStyle = palette.accent;
     ctx.fill();
     ctx.restore();
 
-    // Point de position joueur
+    // Point de position visiteur
     ctx.beginPath();
     ctx.arc(pPlayer.mx, pPlayer.mz, 3.8, 0, Math.PI * 2);
-    ctx.fillStyle = '#17796e';
+    ctx.fillStyle = palette.accentInk;
     ctx.fill();
-    ctx.strokeStyle = '#ffffff';
+    ctx.strokeStyle = palette.ring;
     ctx.lineWidth = 1.5;
     ctx.stroke();
   }

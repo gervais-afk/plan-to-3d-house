@@ -129,10 +129,13 @@ window.ProjectCoverReady = (() => {
     const published = eligible.filter(view => view.catalog && view.category !== 'plan');
     if (published.length) {
       const automatic = published.slice(0, 3);
-      return ViewOrder.selectSlots(automatic, media?.presentation?.slots, published);
+      const primary = ViewOrder.selectSlots(automatic, media?.presentation?.slots, published);
+      const seen = new Set(primary.map(v => v.source));
+      const extras = published.filter(v => !seen.has(v.source));
+      return [...primary, ...extras];
     }
     const anyEligible = eligible.filter(view => view.category !== 'plan');
-    if (anyEligible.length) return anyEligible.slice(0, 3);
+    if (anyEligible.length) return anyEligible.slice(0, 6);
     // Repli garanti : la couverture ne reste jamais sans photo s'il existe une capture 3D locale.
     return ViewOrder.views({ images: [], renders: media?.renders || [] }, slug)
       .filter(view => view.category !== 'plan')
@@ -200,17 +203,22 @@ window.ProjectCoverReady = (() => {
         return {
           file: originalHiRes || sheet.art || previewPath,
           fallback: previewPath || sheet.art || '',
-          label: `${sheet.title || 'Planche'} — planche d’origine`,
+          label: sheet.title || 'Planche architecturale',
           kind: plateKind(sheet.title),
           fit: 'contain'
         };
       })
       .filter(item => item.file);
 
+    const seenFiles = new Set();
     const candidates = [
       ...existingSheets,
       { file: `projects/${slug}/planches/edition-art/planche-complete.jpg`, label: 'Planche complète — vues, plan et matériaux', kind: 'Planche complète', fit: 'contain' }
-    ];
+    ].filter(item => {
+      if (seenFiles.has(item.file)) return false;
+      seenFiles.add(item.file);
+      return true;
+    });
     const checks = await Promise.all(candidates.map(async item => {
       const pathsToTry = item.fallback && item.fallback !== item.file ? [item.file, item.fallback] : [item.file];
       for (const candidatePath of pathsToTry) {
@@ -460,6 +468,15 @@ window.ProjectCoverReady = (() => {
       const xs = ground.flatMap(w => [w.from[0], w.to[0]]), zs = ground.flatMap(w => [w.from[1], w.to[1]]);
       if (xs.length) footprint = `${number.format(Math.max(...xs) - Math.min(...xs))} × ${number.format(Math.max(...zs) - Math.min(...zs))} m`;
     } catch { /* emprise facultative */ }
+    let bioclimFact = '';
+    try {
+      if (window.BioclimaticAudit?.audit && (data?.walls?.length || data?.rooms?.length)) {
+        const bio = window.BioclimaticAudit.audit(data);
+        if (bio && Number.isFinite(bio.score)) {
+          bioclimFact = `${bio.score}/100${bio.climate?.label ? ` · ${bio.climate.label}` : ''}`;
+        }
+      }
+    } catch { /* indicateur bioclimatique facultatif */ }
     // Deux familles de repères : ce qui identifie le dossier, puis ce qui le mesure.
     const groups = [
       ['Le dossier', [
@@ -476,7 +493,8 @@ window.ProjectCoverReady = (() => {
         ['Salles d’eau et WC', baths ? String(baths) : ''],
         ['Niveaux', levelsLabel],
         ['Emprise du bâti', footprint],
-        ['Hauteur sous plafond', data?.config?.wallHeight ? `${number.format(data.config.wallHeight)} m` : '']
+        ['Hauteur sous plafond', data?.config?.wallHeight ? `${number.format(data.config.wallHeight)} m` : ''],
+        ['Confort tropical', bioclimFact]
       ]]
     ].map(([title, rows]) => [title, rows.filter(([, value]) => value && String(value).trim())])
       .filter(([, rows]) => rows.length);

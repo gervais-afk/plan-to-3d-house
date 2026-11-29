@@ -107,8 +107,19 @@
           const button = document.createElement('button');
           button.type = 'button'; button.className = 'secondary danger'; button.textContent = 'Révoquer';
           button.setAttribute('aria-label', `Révoquer : ${title.textContent}`);
-          button.addEventListener('click', () => {
-            if (!confirm('Révoquer ce lien et fermer les sessions invitées correspondantes ?')) return;
+          button.addEventListener('click', async () => {
+            const accepted = window.ConfirmDialog
+              ? await window.ConfirmDialog.ask({
+                eyebrow: 'ACCÈS PRIVÉ',
+                title: 'Révoquer cette invitation ?',
+                message: `Le lien « ${title.textContent} » sera immédiatement invalidé.`,
+                detail: 'Les sessions invitées correspondantes perdront leur accès au projet dès la révocation.',
+                confirmLabel: 'Révoquer le lien',
+                cancelLabel: 'Conserver',
+                tone: 'danger'
+              })
+              : false;
+            if (!accepted) return;
             void run(button, async () => {
               await api('revoke', { id: item.id });
               if (currentLinkId === item.id) {
@@ -117,6 +128,7 @@
                 currentLinkId = null;
               }
               status.textContent = 'Invitation révoquée. Les sessions liées ne peuvent plus accéder au projet.';
+              window.ConfirmDialog?.toast('Invitation révoquée.', { tone: 'success' });
               await listInvitations();
               el('refresh').focus();
             });
@@ -216,6 +228,7 @@
     try {
       await navigator.clipboard.writeText(link.value);
       status.textContent = 'Lien copié dans le presse-papiers.';
+      window.ConfirmDialog?.toast('Lien d’invitation copié.', { tone: 'success' });
       if (btn) {
         const prev = btn.textContent;
         btn.textContent = 'Lien copié';
@@ -234,6 +247,7 @@
       try {
         await navigator.clipboard.writeText(msg);
         status.textContent = 'Message prêt pour WhatsApp / e-mail copié dans le presse-papiers.';
+        window.ConfirmDialog?.toast('Message d’envoi copié (WhatsApp / e-mail).', { tone: 'success' });
         const prev = copyMsgBtn.textContent;
         copyMsgBtn.textContent = 'Message copié';
         setTimeout(() => { copyMsgBtn.textContent = prev; }, 2200);

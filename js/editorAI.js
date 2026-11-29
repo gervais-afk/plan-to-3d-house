@@ -465,6 +465,9 @@ Rules:
       .map(w => {
         const openings = (Array.isArray(w.openings) ? w.openings : []).map(o => {
           mappedOpenings++;
+          if (o.type === 'bay') {
+            return { type: 'bay', at: r2(o.at || 0), w: r2(o.w || 2.2), h: r2(o.h || 2.15), sill: r2(o.sill ?? 0) };
+          }
           const base = o.type === 'window'
             ? { type: 'window', at: r2(o.at || 0), w: r2(o.w || 1.2), h: r2(o.h || 1.25), sill: r2(o.sill ?? 0.95) }
             : { type: 'door', at: r2(o.at || 0), w: r2(o.w || 0.85), h: r2(o.h || 2.1), sill: 0, hinge: o.hinge || 'start', side: o.side || 1 };
@@ -539,10 +542,23 @@ Rules:
       });
     }
 
+    const columns = (Array.isArray(vectorResult?.columns) ? vectorResult.columns : [])
+      .filter(c => Number.isFinite(c?.x) && Number.isFinite(c?.z))
+      .map(c => ({
+        x: shiftX(c.x),
+        z: shiftZ(c.z),
+        size: r2(c.size || 0.25),
+        base: r2(c.base || ((c.size || 0.25) + 0.06)),
+        capital: r2(c.capital || ((c.size || 0.25) + 0.06)),
+        level,
+        source: 'pdf-vector'
+      }));
+
     const out = {
       walls,
       rooms,
-      columns: [],
+      columns,
+      ...(Number.isFinite(vectorResult?.detectedWallHeight) ? { detectedWallHeight: r2(vectorResult.detectedWallHeight) } : {}),
       furniture: [],
       entrySet: false,
       mappedOpenings,

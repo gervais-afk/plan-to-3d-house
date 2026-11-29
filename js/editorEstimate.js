@@ -64,6 +64,22 @@
     return C.settings(next);
   }
 
+  function renderSummary(e) {
+    const strip = $('est-summary-strip');
+    if (!strip) return;
+    if (!e.reference || e.reference <= 0) {
+      strip.innerHTML = '<div class="ed-est-kpi"><span>Enveloppe indicative</span><strong>Tracez au moins une pièce pour calculer</strong></div>';
+      return;
+    }
+    const eurText = typeof C.formatEUR === 'function'
+      ? `${C.formatEUR(e.total.low)} à ${C.formatEUR(e.total.high)}`
+      : 'Parité fixe 655,957';
+    strip.innerHTML = `
+      <div class="ed-est-kpi"><span>Surface de référence</span><strong>${num.format(e.reference)} m² (${num.format(e.quantities.habitable)} m² hab.)</strong></div>
+      <div class="ed-est-kpi"><span>Travaux estimés (FCFA)</span><strong>${fmt(e.total.low)} à ${fmt(e.total.high)}</strong></div>
+      <div class="ed-est-kpi"><span>Équivalent EUR (fixe)</span><strong>${eurText}</strong></div>`;
+  }
+
   function render() {
     const e = C.estimate(project(), E.S.p.estimate);
     const q = e.quantities;
@@ -72,9 +88,16 @@
     const rows = e.lots.map(lot => `<tr><th scope="row">${escape(lot.label)}</th>${range(lot.low, lot.high)}</tr>`).join('');
     const phaseRows = (e.phases || []).map(p => `<tr><th scope="row">${p.step}. ${escape(p.label)} <small>(${num.format(p.sharePct)} % — ${escape(p.milestone)})</small></th>${range(p.low, p.high)}</tr>`).join('');
     const annexRows = e.annexes.map(a => `<tr><th scope="row">${escape(a.label)}</th>${range(a.low, a.high)}</tr>`).join('');
-    $('est-result').innerHTML = q.habitable + q.annexes <= 0
-      ? '<p class="ed-note warn">Tracez d’abord des pièces : la surface de référence est nulle.</p>'
-      : `<h4>Métré du plan</h4>
+    renderSummary(e);
+
+    if (q.habitable + q.annexes <= 0) {
+      $('est-result').innerHTML = '<p class="ed-note warn">Tracez d’abord des pièces : la surface de référence est nulle.</p>';
+      if ($('est-phases-result')) $('est-phases-result').innerHTML = '<p class="ed-note warn">Tracez d’abord des pièces pour afficher le phasage et le bordereau d’achats.</p>';
+      renderPromoter(e);
+      return;
+    }
+
+    $('est-result').innerHTML = `<h4>Métré du plan</h4>
       <dl class="ed-est-quantities">
         <div><dt>Surface habitable</dt><dd>${m2(q.habitable)}</dd></div>
         <div><dt>Annexes (porche, terrasse…)</dt><dd>${m2(q.annexes)}</dd></div>
@@ -93,11 +116,6 @@
           ${typeof C.formatEUR === 'function' ? `<tr><th scope="row"><small>Équivalent EUR (parité fixe 655,957)</small></th><td><small>${C.formatEUR(e.total.low)}</small></td><td><small>${C.formatEUR(e.total.high)}</small></td></tr>` : ''}
         </tfoot>
       </table>
-      ${phaseRows ? `<h4>Phasage chantier par tranches (hors imprévus et permis)</h4>
-      <table class="ed-est-table">
-        <thead><tr><th scope="col">Étape et jalon</th><th scope="col">Bas</th><th scope="col">Haut</th></tr></thead>
-        <tbody>${phaseRows}</tbody>
-      </table>` : ''}
       ${e.overall ? `<h4>Budget global</h4>
       <table class="ed-est-table">
         <tbody>${annexRows}</tbody>
@@ -106,13 +124,55 @@
           ${typeof C.formatEUR === 'function' ? `<tr><th scope="row"><small>Équivalent EUR (parité fixe 655,957)</small></th><td><small>${C.formatEUR(e.overall.low)}</small></td><td><small>${C.formatEUR(e.overall.high)}</small></td></tr>` : ''}
         </tfoot>
       </table>` : ''}
-      <h4>Bordereau d’achats (chutes comprises)</h4>
-      <ul class="ed-est-materials">${e.materials.map(item => `<li><span>${escape(item.label)} : <strong>${num.format(item.quantity)} ${item.unit === 'u' ? 'u' : escape(item.unit)}</strong> × ${num.format(item.unitPrice)} FCFA <small>(${escape(item.source)})</small></span><strong>${fmt(item.cost)}</strong></li>`).join('')}</ul>
-      <p class="ed-note">${escape(e.excluded)} Le bordereau est un repère d’achat déjà compris dans le gros œuvre : il ne s’ajoute pas au total.</p>
-      <p class="ed-note">Sources : ${C.SOURCES.map(s => s.url ? `<a href="${escape(s.url)}" target="_blank" rel="noopener noreferrer">${escape(s.label)}</a>` : escape(s.label)).join(' · ')}</p>`;
+      <p class="ed-note">${escape(e.excluded)}</p>`;
+
+    const phasesHost = $('est-phases-result');
+    if (phasesHost) {
+      phasesHost.innerHTML = `
+        ${phaseRows ? `<h4>Phasage chantier par tranches (hors imprévus et permis)</h4>
+        <table class="ed-est-table">
+          <thead><tr><th scope="col">Étape et jalon</th><th scope="col">Bas</th><th scope="col">Haut</th></tr></thead>
+          <tbody>${phaseRows}</tbody>
+        </table>` : ''}
+        <h4>Bordereau d’achats (chutes comprises)</h4>
+        <ul class="ed-est-materials">${e.materials.map(item => `<li><span>${escape(item.label)} : <strong>${num.format(item.quantity)} ${item.unit === 'u' ? 'u' : escape(item.unit)}</strong> × ${num.format(item.unitPrice)} FCFA <small>(${escape(item.source)})</small></span><strong>${fmt(item.cost)}</strong></li>`).join('')}</ul>
+        <p class="ed-note">Le bordereau est un repère d’achat déjà compris dans le gros œuvre : il ne s’ajoute pas au total.</p>
+        <p class="ed-note">Sources : ${C.SOURCES.map(s => s.url ? `<a href="${escape(s.url)}" target="_blank" rel="noopener noreferrer">${escape(s.label)}</a>` : escape(s.label)).join(' · ')}</p>`;
+    }
+
     renderPromoter(e);
     window.Motion?.pop($('est-result').querySelectorAll('tfoot td')); // l'enveloppe recalculée apparaît
   }
+
+  const tabButtons = Array.from(dialog.querySelectorAll('[data-est-tab]'));
+  const tabPanels = {
+    works: $('est-panel-works'),
+    phases: $('est-panel-phases'),
+    promoter: $('est-panel-promoter')
+  };
+
+  function setEstTab(name) {
+    const target = tabPanels[name] ? name : 'works';
+    tabButtons.forEach((btn) => {
+      const active = btn.dataset.estTab === target;
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      btn.tabIndex = active ? 0 : -1;
+    });
+    Object.entries(tabPanels).forEach(([key, panel]) => {
+      if (panel) panel.hidden = key !== target;
+    });
+  }
+
+  tabButtons.forEach((btn, idx) => {
+    btn.addEventListener('click', () => setEstTab(btn.dataset.estTab));
+    btn.addEventListener('keydown', (event) => {
+      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+      event.preventDefault();
+      const next = tabButtons[(idx + (event.key === 'ArrowRight' ? 1 : -1) + tabButtons.length) % tabButtons.length];
+      setEstTab(next.dataset.estTab);
+      next.focus();
+    });
+  });
 
   function readPromoterSettings() {
     const val = (id, fallback) => {

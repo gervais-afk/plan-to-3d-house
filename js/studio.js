@@ -399,39 +399,44 @@
       resumeBox.hidden = false;
     }
 
-    // Ajouter la 8e vignette Film HD si le projet phare dispose d'un film réaliste MP4.
-    if (projA?.slug) {
+    // Ajouter les vignettes Film HD pour les projets phares disposant d'un film réaliste MP4.
+    const filmTargets = [
+      { proj: projA, btnLabel: 'Film Vérandas', fallbackPoster: 'assets/studio/planche-villa-a.jpg?v=2' },
+      ...(projB && projB.slug !== projA?.slug ? [{ proj: projB, btnLabel: 'Film Serena', fallbackPoster: 'assets/studio/planche-villa-b.jpg?v=2' }] : [])
+    ];
+    for (const target of filmTargets) {
+      if (!target.proj?.slug) continue;
       try {
-        const res = await fetch(`api/gallery/media?project=${encodeURIComponent(projA.slug)}`, { cache: 'no-store' });
-        if (res.ok) {
-          const media = await res.json();
-          const videos = Array.isArray(media.videos) ? media.videos : [];
-          const heroFilm = [...videos].reverse().find(v => /film-realiste/i.test(v.id || '') || /FFmpeg/i.test(v.generator || '')) || videos[videos.length - 1];
-          if (heroFilm && heroFilm.file) {
-            const idx = images.length;
-            const img = document.createElement('img');
-            img.className = 'print-img';
-            img.src = heroFilm.poster || projA.cover || 'assets/studio/planche-villa-a.jpg';
-            img.alt = heroFilm.label || 'Film réaliste d’architecture';
-            img.loading = 'lazy';
-            img.decoding = 'async';
-            img.dataset.slide = String(idx);
-            img.dataset.ref = `PL. ${pad2(idx + 1)}`;
-            img.dataset.title = `${heroFilm.label || 'Film réaliste HD'} (${heroFilm.duration || 24} s)`;
-            img.dataset.projectSlug = projA.slug;
-            img.dataset.videoSrc = heroFilm.file;
-            stage.insertBefore(img, loupe);
-            images = [...stage.querySelectorAll('.print-img')];
+        const res = await fetch(`api/gallery/media?project=${encodeURIComponent(target.proj.slug)}`, { cache: 'no-store' });
+        if (!res.ok) continue;
+        const media = await res.json();
+        const videos = Array.isArray(media.videos) ? media.videos : [];
+        const heroFilm = [...videos].reverse().find(v => /film-realiste/i.test(v.id || '') || /FFmpeg/i.test(v.generator || '')) || videos[videos.length - 1];
+        if (heroFilm && heroFilm.file) {
+          const idx = images.length;
+          const img = document.createElement('img');
+          img.className = 'print-img';
+          img.referrerPolicy = 'no-referrer';
+          img.src = heroFilm.poster || target.proj.cover || target.fallbackPoster;
+          img.alt = heroFilm.label || 'Film réaliste d’architecture';
+          img.loading = 'lazy';
+          img.decoding = 'async';
+          img.dataset.slide = String(idx);
+          img.dataset.ref = `PL. ${pad2(idx + 1)}`;
+          img.dataset.title = `${heroFilm.label || 'Film réaliste HD'} (${heroFilm.duration || 24} s)`;
+          img.dataset.projectSlug = target.proj.slug;
+          img.dataset.videoSrc = heroFilm.file;
+          stage.insertBefore(img, loupe);
+          images = [...stage.querySelectorAll('.print-img')];
 
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.dataset.slide = String(idx);
-            btn.setAttribute('aria-pressed', 'false');
-            btn.textContent = 'Film HD';
-            bindPlateButton(btn);
-            platesHost.append(btn);
-            plateButtons = [...platesHost.querySelectorAll('button')];
-          }
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.dataset.slide = String(idx);
+          btn.setAttribute('aria-pressed', 'false');
+          btn.textContent = target.btnLabel;
+          bindPlateButton(btn);
+          platesHost.append(btn);
+          plateButtons = [...platesHost.querySelectorAll('button')];
         }
       } catch { /* pas de média vidéo */ }
     }
