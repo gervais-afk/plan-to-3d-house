@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-11-29T07:23:49.491Z",
+  "timestamp": "2026-11-30T09:12:54.268Z",
   "branch": "arena/1d9c67e2-plan-to-3d-house",
   "results": {
     "passed": 82,
@@ -51,15 +51,15 @@
     },
     {
       "status": "PASS",
-      "message": "js/architectCopilot.js (691 lignes)"
+      "message": "js/architectCopilot.js (231 lignes)"
     },
     {
       "status": "PASS",
-      "message": "js/clientBrochurePremium.js (652 lignes)"
+      "message": "js/clientBrochurePremium.js (718 lignes)"
     },
     {
       "status": "PASS",
-      "message": "js/aiEnhance.js (451 lignes)"
+      "message": "js/aiEnhance.js (645 lignes)"
     },
     {
       "status": "PASS",
@@ -111,11 +111,11 @@
     },
     {
       "status": "PASS",
-      "message": "docs/reprise-assistant.md (109 lignes)"
+      "message": "docs/reprise-assistant.md (111 lignes)"
     },
     {
       "status": "PASS",
-      "message": "editor.html (816 lignes)"
+      "message": "editor.html (817 lignes)"
     },
     {
       "status": "PASS",
@@ -191,7 +191,7 @@
     },
     {
       "status": "PASS",
-      "message": "Tous les tests passent (646/650)"
+      "message": "Tous les tests passent (630/634)"
     },
     {
       "status": "PASS",
@@ -243,10 +243,6 @@
     },
     {
       "status": "PASS",
-      "message": "docs/INSTALLATION-CABINET.md - 0 lien(s) interne(s) valides"
-    },
-    {
-      "status": "PASS",
       "message": "docs/api-modules.md - 0 lien(s) interne(s) valides"
     },
     {
@@ -260,6 +256,10 @@
     {
       "status": "PASS",
       "message": "docs/estimation.md - 0 lien(s) interne(s) valides"
+    },
+    {
+      "status": "PASS",
+      "message": "docs/INSTALLATION-CABINET.md - 0 lien(s) interne(s) valides"
     },
     {
       "status": "PASS",

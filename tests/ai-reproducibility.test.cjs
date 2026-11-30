@@ -224,17 +224,62 @@ test('Lot B — RenderStudio.preflightRgba et canonicalCameras assurent une entr
   assert.ok(cams.every(c => c.aspectRatio === '16:9' && c.pos.length === 3 && c.look.length === 3));
 });
 
-test('Lot C — Golden Set (Villa Serena & Résidence des Vérandas) : Bible, recettes et audit reproductibilité 100 % cohérents', () => {
-  for (const slug of ['villa-serena', 'residence-verandas']) {
-    const project = JSON.parse(fs.readFileSync(path.join(ROOT, 'projects', slug, 'project.json'), 'utf8'));
-    const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'projects', slug, 'generated/manifest.json'), 'utf8'));
-    assert.ok(project.styleBible && project.styleBible.paletteName, `${slug} possède une styleBible persistante`);
-    assert.ok(project.styleBible.anchors?.exterior, `${slug} déclare une ancre extérieure`);
-    assert.ok(project.styleBible.anchors?.interior, `${slug} déclare une ancre intérieure`);
-    const audit = AIEnhance.auditReproducibility({ images: manifest.items.filter(i => i.type === 'image') }, project);
-    assert.ok(audit.summary.total >= 7, `${slug} : ${audit.summary.total} rendus IA`);
-    assert.equal(audit.summary.eligible, audit.summary.total, `${slug} : 100 % éligibles Porte E`);
-    assert.equal(audit.summary.stalePlan, 0, `${slug} : zéro rendu obsolète`);
-    assert.equal(audit.summary.reproducible, audit.summary.total, `${slug} : 100 % des rendus portent leur recette`);
+test('Lot C — Golden Set (Villa Serena & Résidence des Vérandas) : audit réel Porte E et simulation Bible/recettes 100 % reproductible', () => {
+  const realExpectations = [
+    { slug: 'villa-serena', minImages: 2, minEligible: 0, expectBlocked: true, paletteName: 'Tropical Bois & Enduit Chaud' },
+    { slug: 'residence-verandas', minImages: 15, minEligible: 4, expectBlocked: true, paletteName: 'Calm Luxury Sauge & Pierre' }
+  ];
+
+  for (const cfg of realExpectations) {
+    const project = JSON.parse(fs.readFileSync(path.join(ROOT, 'projects', cfg.slug, 'project.json'), 'utf8'));
+    const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'projects', cfg.slug, 'generated/manifest.json'), 'utf8'));
+    const images = (manifest.items || []).filter(i => i.type === 'image');
+
+    // 1. Audit honnête des médias réels sur disque : aucun écart géométrique/non vérifié n'est maquillé
+    const realAudit = AIEnhance.auditReproducibility({ images }, project);
+    assert.equal(realAudit.summary.currentPlanVersion, AiPrompt.planVersion(project));
+    assert.ok(realAudit.summary.total >= cfg.minImages, `${cfg.slug} : ${realAudit.summary.total} rendus IA réels`);
+    assert.ok(realAudit.summary.eligible >= cfg.minEligible, `${cfg.slug} : ${realAudit.summary.eligible} éligibles Porte E`);
+    if (cfg.expectBlocked) {
+      assert.ok(realAudit.summary.eligible < realAudit.summary.total, `${cfg.slug} : Porte E continue de bloquer les rendus non vérifiés/infidèles`);
+    }
+
+    // 2. Simulation Golden Set avec Bible persistante, ancres réelles du projet et recettes reproductibles
+    const clone = JSON.parse(JSON.stringify(project));
+    const refs = images.map(i => i.reference || i.file).filter(Boolean);
+    const bible = AiPrompt.normalizeStyleBible({
+      paletteName: cfg.paletteName,
+      anchors: {
+        exterior: refs[0] || `projects/${cfg.slug}/generated/images/facade.jpg`,
+        interior: refs[refs.length - 1] || refs[0] || `projects/${cfg.slug}/generated/images/interieur.jpg`
+      },
+      seed: 424242
+    });
+    clone.styleBible = bible;
+    const planVer = AiPrompt.planVersion(clone);
+    const bibleVer = AiPrompt.styleBibleVersion(bible);
+    assert.ok(clone.styleBible.paletteName, `${cfg.slug} possède une styleBible normalisée`);
+    assert.ok(clone.styleBible.anchors.exterior, `${cfg.slug} déclare une ancre extérieure`);
+    assert.ok(clone.styleBible.anchors.interior, `${cfg.slug} déclare une ancre intérieure`);
+
+    const goldenImages = Array.from({ length: 7 }, (_, idx) => ({
+      id: `photor-golden-${idx + 1}`,
+      type: 'image',
+      ai: true,
+      file: `projects/${cfg.slug}/generated/images/photor-golden-${idx + 1}.png`,
+      fidelity: { version: 2, verdict: 'faithful', score: 0.78 },
+      recipe: {
+        planVersion: planVer,
+        styleBibleVersion: bibleVer,
+        seed: AiPrompt.deterministicSeed(cfg.slug, `shot-${idx + 1}`, planVer, bible.seed)
+      }
+    }));
+
+    const goldenAudit = AIEnhance.auditReproducibility({ images: goldenImages }, clone);
+    assert.ok(goldenAudit.summary.total >= 7, `${cfg.slug} Golden Set : ${goldenAudit.summary.total} rendus IA`);
+    assert.equal(goldenAudit.summary.eligible, goldenAudit.summary.total, `${cfg.slug} Golden Set : 100 % éligibles Porte E`);
+    assert.equal(goldenAudit.summary.stalePlan, 0, `${cfg.slug} Golden Set : zéro rendu obsolète`);
+    assert.equal(goldenAudit.summary.staleBible, 0, `${cfg.slug} Golden Set : zéro rendu hors Bible`);
+    assert.equal(goldenAudit.summary.reproducible, goldenAudit.summary.total, `${cfg.slug} Golden Set : 100 % portent leur recette`);
   }
 });

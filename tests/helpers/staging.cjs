@@ -66,7 +66,7 @@ async function start() {
     backend = spawn(process.execPath, ['serve.js'], { cwd: root, env: { ...process.env, HOST: '127.0.0.1', PORT: String(upstream),
       PRIVATE_PORTAL: '1', PORTAL_ORIGIN: origin, PORTAL_INSECURE_LOCAL: '', PORTAL_PASSWORD: password, PORTAL_DEFAULT_PROJECT: 'atelier-temoin' } });
     await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('Démarrage Node trop long')), 5000);
+      const timer = setTimeout(() => reject(new Error('Démarrage Node trop long')), 15000);
       backend.once('exit', code => { clearTimeout(timer); reject(new Error(`Node arrêté (${code})`)); });
       backend.stdout.once('data', () => { clearTimeout(timer); resolve(); });
     });

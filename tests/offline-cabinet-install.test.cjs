@@ -118,7 +118,18 @@ test('Lot 9 — Autonomie hors ligne : zéro dépendance CDN (cdnjs, jsdelivr, u
 
 test('Lot 9 — Logo cabinet dans .cabinet/logo.png, migration automatique et route /api/cabinet/logo (y compris portail privé)', async t => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'archicam-lot9-'));
-  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  let serverChild = null;
+  t.after(async () => {
+    if (serverChild && serverChild.exitCode === null && serverChild.signalCode === null) {
+      const exited = new Promise(resolve => serverChild.once('exit', resolve));
+      const force = setTimeout(() => { try { serverChild.kill('SIGKILL'); } catch {} }, 1500);
+      force.unref();
+      serverChild.kill();
+      await exited;
+      clearTimeout(force);
+    }
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  });
 
   // 1. Test unitaire de migration automatique depuis l'ancien emplacement assets/cabinet/logo.png
   const legacyDir = path.join(tmp, 'assets', 'cabinet');
@@ -152,7 +163,7 @@ test('Lot 9 — Logo cabinet dans .cabinet/logo.png, migration automatique et ro
     PORTAL_PASSWORD: password,
     PORTAL_INSECURE_LOCAL: '1'
   });
-  t.after(() => child.kill());
+  serverChild = child;
 
   // Non authentifié -> refusé (401)
   const unauthLogo = await fetch(`${base}/api/cabinet/logo`);

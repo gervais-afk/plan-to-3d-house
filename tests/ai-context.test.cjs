@@ -6,7 +6,7 @@ const { test } = require('node:test');
 const { build, extractPrompt, FILES } = require('../tools/ai-context.js');
 
 const ROOT = path.resolve(__dirname, '..');
-const read = file => fs.readFileSync(path.join(ROOT, file), 'utf8');
+const read = file => fs.readFileSync(path.join(ROOT, file), 'utf8').replace(/\r\n/g, '\n');
 
 // ============================================================================
 // Le contexte assemblé pour un assistant IA reproduit le dépôt, sans le réécrire

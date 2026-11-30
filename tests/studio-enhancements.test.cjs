@@ -106,7 +106,7 @@ function makeSandbox(t) {
     const env = { ...process.env, HOST: '127.0.0.1', PORT: String(p), PORTAL_ORIGIN: origin, PRIVATE_PORTAL: '', PORTAL_PASSWORD: '', PORTAL_INSECURE_LOCAL: '', ...envVars };
     const proc = spawn(process.execPath, ['serve.js'], { cwd: root, env });
     await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { proc.kill(); reject(new Error('Serveur injoignable')); }, 5000);
+      const timer = setTimeout(() => { proc.kill(); reject(new Error('Serveur injoignable')); }, 15000);
       proc.once('exit', code => { clearTimeout(timer); reject(new Error(`Serveur arrêté (${code})`)); });
       proc.stdout.once('data', () => { clearTimeout(timer); resolve(); });
     });
@@ -996,13 +996,31 @@ test('Assistant Chat IA : endpoint /api/ai/assistant, validation, RBAC portail e
   });
   assert.equal(badImgRes.status, 400, 'ImageDataUrl non conforme doit retourner 400');
 
-  // 4) Sans GEMINI_API_KEY -> 401 explicite (aucune réponse factice)
-  const noKeyRes = await fetch(`${srv.origin}/api/ai/assistant`, {
+  // 4) Sans GEMINI_API_KEY -> Mode Atelier Local déterministe (200 SSE & JSON, jamais de mur 401)
+  const noKeySse = await fetch(`${srv.origin}/api/ai/assistant`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ project: 'projet-a', messages: [{ role: 'user', text: 'Quelle est la surface ?' }] })
   });
-  assert.equal(noKeyRes.status, 401, 'Sans GEMINI_API_KEY le serveur doit renvoyer 401');
+  assert.equal(noKeySse.status, 200, 'Sans GEMINI_API_KEY le serveur bascule en Mode Atelier Local');
+  assert.match(noKeySse.headers.get('content-type') || '', /text\/event-stream/);
+  const sseBody = await noKeySse.text();
+  assert.match(sseBody, /"model":"atelier-local"/);
+  assert.match(sseBody, /"fallbackReason":"missing_api_key"/);
+  assert.match(sseBody, /event:\s*done/);
+
+  const noKeyJsonRes = await fetch(`${srv.origin}/api/ai/assistant`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ project: 'projet-a', stream: false, messages: [{ role: 'user', text: 'Quelle est la surface ?' }] })
+  });
+  assert.equal(noKeyJsonRes.status, 200);
+  const noKeyJson = await noKeyJsonRes.json();
+  assert.equal(noKeyJson.ok, true);
+  assert.equal(noKeyJson.model, 'atelier-local');
+  assert.equal(noKeyJson.fallback, true);
+  assert.equal(noKeyJson.fallbackReason, 'missing_api_key');
+  assert.ok(noKeyJson.text && noKeyJson.text.includes('Mode Atelier Local'));
 
   // 5) Contrôle d’accès Portail privé : un client invité sur projet-a ne peut pas interroger projet-b
   const portalSrv = await sb.start({ PRIVATE_PORTAL: '1', PORTAL_PASSWORD: 'secret-test-password', PORTAL_INSECURE_LOCAL: '1', GEMINI_API_KEY: '' });

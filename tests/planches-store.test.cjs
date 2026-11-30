@@ -144,7 +144,7 @@ test('Lot 3 — planchesStore : sécurité (PDF uniquement, taille bornée, chem
     // Lien symbolique sortant du projet refusé
     const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'archicam-outside-'));
     try {
-      fs.symlinkSync(outside, path.join(projects, slug, 'planches'));
+      fs.symlinkSync(outside, path.join(projects, slug, 'planches'), process.platform === 'win32' ? 'junction' : 'dir');
       assert.throws(() => planchesStore.list(projects, slug), err => err.status === 403);
     } finally {
       fs.rmSync(outside, { recursive: true, force: true });

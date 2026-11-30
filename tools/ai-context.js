@@ -34,12 +34,12 @@ function readFile(relative) {
   if (!fs.existsSync(absolute)) {
     throw new Error(`Fichier de référence introuvable : ${relative}`);
   }
-  return fs.readFileSync(absolute, 'utf8').trimEnd();
+  return fs.readFileSync(absolute, 'utf8').replace(/\r\n/g, '\n').trimEnd();
 }
 
 /** Extrait le prompt entre les deux lignes de clôture ~~~ de docs/reprise-assistant.md. */
 function extractPrompt(markdown) {
-  const match = /^~~~text\n([\s\S]*?)\n~~~$/m.exec(markdown);
+  const match = /^~~~text\r?\n([\s\S]*?)\r?\n~~~\r?$/m.exec(markdown);
   if (!match) throw new Error('Bloc de prompt introuvable dans docs/reprise-assistant.md');
   return match[1].trim();
 }

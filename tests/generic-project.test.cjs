@@ -28,17 +28,40 @@ function startServer(cwd) {
       stdio: ['ignore', 'pipe', 'pipe']
     });
     let stderr = '';
-    const timer = setTimeout(() => { proc.kill(); reject(new Error(`Timeout démarrage serve.js: ${stderr}`)); }, 6000);
+    let settled = false;
+    // Sous Windows, attendre la fermeture effective avant de supprimer cwd (sinon EPERM).
+    const stop = () => new Promise(done => {
+      if (proc.exitCode !== null || proc.signalCode !== null) return done();
+      const force = setTimeout(() => {
+        try { proc.kill('SIGKILL'); } catch { /* déjà arrêté */ }
+      }, 1500);
+      force.unref();
+      proc.once('exit', () => {
+        clearTimeout(force);
+        done();
+      });
+      try { proc.kill(); } catch { clearTimeout(force); done(); }
+    });
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      proc.kill();
+      reject(new Error(`Timeout démarrage serve.js: ${stderr}`));
+    }, 6000);
     proc.stdout.on('data', chunk => {
-      if (String(chunk).includes(`:${port}`)) {
+      if (!settled && String(chunk).includes(`:${port}`)) {
+        settled = true;
         clearTimeout(timer);
-        resolve({ base: `http://127.0.0.1:${port}`, stop: () => proc.kill() });
+        resolve({ base: `http://127.0.0.1:${port}`, stop });
       }
     });
     proc.stderr.on('data', chunk => { stderr += String(chunk); });
     proc.on('exit', code => {
       clearTimeout(timer);
-      reject(new Error(`serve.js terminé prématurément (${code}): ${stderr}`));
+      if (!settled) {
+        settled = true;
+        reject(new Error(`serve.js terminé prématurément (${code}): ${stderr}`));
+      }
     });
   });
 }
@@ -52,12 +75,21 @@ function minimalProject(slug, name, planImageUrl) {
   };
 }
 
-test('serve.js : aucun projet → liste vide et erreur claire sur route sans ?project=', async t => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'archicam-lot2-empty-'));
-  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+async function withTempServer(t, prefix, prepare) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  let srv = null;
+  t.after(async () => {
+    if (srv) await srv.stop();
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  });
   copyServerWorkspace(tmp);
-  const srv = await startServer(tmp);
-  t.after(() => srv.stop());
+  if (prepare) prepare(tmp);
+  srv = await startServer(tmp);
+  return srv;
+}
+
+test('serve.js : aucun projet → liste vide et erreur claire sur route sans ?project=', async t => {
+  const srv = await withTempServer(t, 'archicam-lot2-empty-');
 
   const listRes = await fetch(`${srv.base}/api/projects`);
   assert.equal(listRes.status, 200);
@@ -70,22 +102,17 @@ test('serve.js : aucun projet → liste vide et erreur claire sur route sans ?pr
 });
 
 test('serve.js : repli sur premier projet générique + projectCover (plan.png et config.planImage.url)', async t => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'archicam-lot2-generic-'));
-  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
-  copyServerWorkspace(tmp);
+  const srv = await withTempServer(t, 'archicam-lot2-generic-', tmp => {
+    const p1Dir = path.join(tmp, 'projects', 'villa-cedre');
+    fs.mkdirSync(p1Dir, { recursive: true });
+    fs.writeFileSync(path.join(p1Dir, 'project.json'), JSON.stringify(minimalProject('villa-cedre', 'Villa Cèdre')));
+    fs.writeFileSync(path.join(p1Dir, 'plan.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
 
-  const p1Dir = path.join(tmp, 'projects', 'villa-cedre');
-  fs.mkdirSync(p1Dir, { recursive: true });
-  fs.writeFileSync(path.join(p1Dir, 'project.json'), JSON.stringify(minimalProject('villa-cedre', 'Villa Cèdre')));
-  fs.writeFileSync(path.join(p1Dir, 'plan.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
-
-  const p2Dir = path.join(tmp, 'projects', 'maison-noyer');
-  fs.mkdirSync(path.join(p2Dir, 'planches'), { recursive: true });
-  fs.writeFileSync(path.join(p2Dir, 'planches', 'rdc.webp'), Buffer.from('RIFF....WEBP'));
-  fs.writeFileSync(path.join(p2Dir, 'project.json'), JSON.stringify(minimalProject('maison-noyer', 'Maison Noyer', 'projects/maison-noyer/planches/rdc.webp')));
-
-  const srv = await startServer(tmp);
-  t.after(() => srv.stop());
+    const p2Dir = path.join(tmp, 'projects', 'maison-noyer');
+    fs.mkdirSync(path.join(p2Dir, 'planches'), { recursive: true });
+    fs.writeFileSync(path.join(p2Dir, 'planches', 'rdc.webp'), Buffer.from('RIFF....WEBP'));
+    fs.writeFileSync(path.join(p2Dir, 'project.json'), JSON.stringify(minimalProject('maison-noyer', 'Maison Noyer', 'projects/maison-noyer/planches/rdc.webp')));
+  });
 
   const list = await (await fetch(`${srv.base}/api/projects`)).json();
   assert.equal(list.length, 2);
