@@ -88,3 +88,16 @@ La clé OpenRouter n'est jamais envoyée au navigateur : `serve.js` la lit dans 
 ## Charte
 
 La charte graphique (couleurs, typographie, composants) est décrite dans [`DESIGN.md`](../DESIGN.md).
+
+Feuilles de style (`css/`), dans l'ordre de chargement — l'ordre fait la cascade, ne pas le changer :
+
+| Feuille | Pages | Rôle |
+|---|---|---|
+| `tokens.css`, `motion.css` | toutes | jetons (couleurs, polices, espacements), animations |
+| `visite.css` | `index.html`, `accueil.html` | visite 3D, outils client, couverture, catalogue, barre de travail |
+| `cockpit.css` | `index.html` | cockpit de visite et studio IA |
+| `welcome.css` | `accueil.html` | accueil du dossier |
+| `editor.css` | `editor.html` | éditeur, outils avancés, éditeur premium |
+| `studio.css`, `portal.css`, `qa.css`, `designSystem.css` | une page chacune | entrée atelier, portail, banc d'essai, charte vivante |
+| `ihm.css`, `aiAssistant.css` | la plupart | composants d'interface, assistant IA |
+| `polish.css` | toutes, en dernier | finitions communes (états, focus, chiffres) |

@@ -85,8 +85,16 @@ test('Design : polish.css sans couleur en dur, avec focus, squelettes et mouveme
 // 4. L'ÉDITEUR EST REVENU DANS LA PALETTE ÉDITORIALE
 // ============================================================================
 test('Design : éditeur premium et outils avancés sans violet ni gris Tailwind', () => {
-  const premium = read('css/editorPremium.css');
-  const advanced = read('css/editorAdvanced.css');
+  // Les deux couches sont désormais des sections de css/editor.css, repérées par leur bandeau.
+  const section = (css, origin) => {
+    const start = css.indexOf(`(ancien css/${origin})`);
+    assert.ok(start >= 0, `section ${origin} introuvable dans css/editor.css`);
+    const next = css.indexOf('(ancien css/', start + 1);
+    return css.slice(start, next < 0 ? undefined : next);
+  };
+  const editorCss = read('css/editor.css');
+  const premium = section(editorCss, 'editorPremium.css');
+  const advanced = section(editorCss, 'editorAdvanced.css');
 
   for (const [file, css] of [['editorPremium.css', premium], ['editorAdvanced.css', advanced]]) {
     assert.doesNotMatch(css, /#667eea|#764ba2|#1a1a2e|#16213e|#2a2a2a|#f0f0f0|#444\b|#ddd\b|#666\b|#555\b/,
@@ -222,7 +230,7 @@ test('Portail : carte de connexion explicite et invitations en quatre colonnes',
 // ============================================================================
 test('Tablette (601–879 px) et petits portables (880–1080 px) : seuils mesurés, sans conflit', () => {
   const polish = read('css/polish.css');
-  const calm = read('css/calmCockpit.css');
+  const calm = read('css/cockpit.css');
   const tablet = /@media \(min-width: 601px\) and \(max-width: 879px\) \{([\s\S]*?)\n\}\n/.exec(polish)?.[1] || '';
   assert.ok(tablet, 'la plage tablette 601–879 px doit exister');
 
@@ -248,7 +256,7 @@ test('Tablette (601–879 px) et petits portables (880–1080 px) : seuils mesur
     'la lecture garde son plancher de 180 px et les raccourcis R+1 restent repliables dès 880 px');
   assert.match(laptop, /grid-template-areas: 'arrows reading action keys';/, 'la rangée unique est posée explicitement dès 880 px');
   assert.match(laptop, /\.tour-dock \.dock-shortcuts kbd[\s\S]{0,80}display: none/, 'touches retirées en 880–1080 px');
-  const baseWidth = Number(/^\.tour-dock\.guided-controls \{[\s\S]{0,400}?width: min\(100%, (\d+)px\)/m.exec(read('css/workspace.css'))?.[1]);
+  const baseWidth = Number(/^\.tour-dock\.guided-controls \{[\s\S]{0,400}?width: min\(100%, (\d+)px\)/m.exec(read('css/visite.css'))?.[1]);
   assert.ok(baseWidth > 0 && 900 > baseWidth, `la bande 880–1080 px doit être plus large que le dock de bureau (${baseWidth} px)`);
   assert.match(polish, /une mesure, pas une impression[\s\S]{0,1400}@media \(min-width: 601px\) and \(max-width: 879px\)/,
     'la mise en page tablette est justifiée par une mesure chiffrée');
@@ -422,7 +430,7 @@ test('Accueil et entrée atelier : plans défilants centrés, en-tête sans déb
   const studioCss = read('css/studio.css');
   const studioJs = read('js/studio.js');
   const welcomeCss = read('css/welcome.css');
-  const accueilCss = read('css/accueil.css');
+  const accueilCss = read('css/visite.css');
   const homeJs = read('js/home.js');
 
   // Entrée atelier (studio.html) : tirage centré, en-tête 2 lignes sous 900 px avec retour à la ligne,

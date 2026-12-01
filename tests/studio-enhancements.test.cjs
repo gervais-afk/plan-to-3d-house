@@ -699,7 +699,7 @@ test('Cinématographie lente, vie extérieure et prompts vidéo IA sont correcte
   for (const token of ['id="guided-autoplay"', 'id="tour-pace"', 'id="toggle-living-scene"']) {
     assert.ok(indexHtml.includes(token), `index.html doit contenir ${token}`);
   }
-  const styleCss = fs.readFileSync(path.join(ROOT, 'css', 'style.css'), 'utf8');
+  const styleCss = fs.readFileSync(path.join(ROOT, 'css', 'visite.css'), 'utf8');
   assert.match(styleCss, /#scroll-container\s*\{[^}]*height:\s*1800vh/);
 });
 
@@ -807,7 +807,7 @@ test('Suite IA Avancée : BioclimaticAudit, Panoramas 360°, endpoints serveur, 
 
   // Vérification interface & branchements
   const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-  for (const token of ['css/aiStudioSuite.css', 'id="btn-ai-studio"', 'id="rg-open-ai-studio"', 'id="dlg-ai-studio"']) {
+  for (const token of ['css/cockpit.css', 'id="btn-ai-studio"', 'id="rg-open-ai-studio"', 'id="dlg-ai-studio"']) {
     assert.ok(indexHtml.includes(token), `index.html doit contenir ${token}`);
   }
   const workspaceJs = fs.readFileSync(path.join(ROOT, 'js', 'workspace.js'), 'utf8');
