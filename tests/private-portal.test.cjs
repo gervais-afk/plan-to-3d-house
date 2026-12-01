@@ -201,6 +201,11 @@ test('Invitations : portée projet, rôles, accès direct, expiration et révoca
   assert.equal((await reader.request('/js/workspace.js')).status, 200, 'le client invité reçoit le contrôleur de navigation');
   assert.equal((await reader.request('/js/devisPdf.js')).status, 200, 'le client invité reçoit le module du devis estimatif (portail)');
   assert.equal((await guest.request('/js/devisPdf.js')).status, 401, 'sans invitation, le module du devis reste fermé');
+  // workspace.js charge ces scripts un par un et s'arrête au premier refus : un seul manquant bloque la visite.
+  const { groups } = require('../js/scriptManifest.js');
+  for (const src of ['js/scriptManifest.js', ...groups.visitCommon, ...groups.cover, ...groups.viewer]) {
+    assert.equal((await reader.request('/' + src)).status, 200, `le client invité reçoit ${src}`);
+  }
   assert.equal((await reader.request('/css/visite.css')).status, 200);
   assert.equal((await reader.request('/?project=plan-b')).status, 403, 'la racine ne contourne pas la portée de l’invitation');
   const projectResponse = await reader.request(a + '/project.json');

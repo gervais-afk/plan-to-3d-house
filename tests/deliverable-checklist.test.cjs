@@ -141,7 +141,7 @@ test('Lot 8 — Présence du bouton Livrables et du dialogue sur Visite 3D, Édi
   const indexHtml = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
   const editorHtml = fs.readFileSync(path.join(root, 'editor.html'), 'utf8');
   const accueilHtml = fs.readFileSync(path.join(root, 'accueil.html'), 'utf8');
-  const workspaceJs = fs.readFileSync(path.join(root, 'js', 'workspace.js'), 'utf8');
+  const workspaceJs = fs.readFileSync(path.join(root, 'js', 'scriptManifest.js'), 'utf8');
 
   assert.ok(indexHtml.includes('id="btn-deliverables"'), 'Bouton Livrables manquant dans index.html');
   assert.ok(indexHtml.includes('id="dlg-deliverables"'), 'Dialogue Livrables manquant dans index.html');
@@ -150,5 +150,5 @@ test('Lot 8 — Présence du bouton Livrables et du dialogue sur Visite 3D, Édi
   assert.ok(editorHtml.includes('js/deliverableChecklist.js'), 'Script deliverableChecklist.js manquant dans editor.html');
   assert.ok(accueilHtml.includes('id="home-deliverables"'), 'Bouton Livrables manquant dans accueil.html');
   assert.ok(accueilHtml.includes('id="dlg-home-deliverables"'), 'Dialogue Livrables manquant dans accueil.html');
-  assert.ok(workspaceJs.includes("'deliverableChecklist'"), 'deliverableChecklist manquant dans js/workspace.js');
+  assert.ok(workspaceJs.includes("'deliverableChecklist'"), 'deliverableChecklist manquant dans js/scriptManifest.js');
 });

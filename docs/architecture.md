@@ -30,6 +30,13 @@ Les murs, pièces et meubles portent `level` (0 = RDC, 1 = étage). `projectLoad
 
 ## Modules JavaScript (`js/`)
 
+Pas d'étape de build : les scripts sont des fichiers classiques, chargés dans l'ordre fixé par **`js/scriptManifest.js`**, source unique :
+
+- `editor.html` : ses balises `<script>` sont générées entre les repères `scripts:editor` par `node tools/sync-scripts.cjs` (ne pas les modifier à la main) ;
+- `index.html` / `accueil.html` : `js/workspace.js` charge à la demande les groupes `visitCommon`, `cover`, `three` et `viewer`.
+
+Ajouter un script : l'inscrire dans le groupe voulu du manifeste (après les scripts dont il utilise les globals au chargement), lancer `node tools/sync-scripts.cjs` si c'est l'éditeur, et l'ajouter à la liste des fichiers autorisés aux invités dans `server/privatePortal.js` si la visite le charge. `tests/script-manifest.test.cjs` vérifie la synchronisation, l'accès des invités et l'ordre : un script qui utilise un global fourni plus tard échoue, sauf usage différé déclaré dans `deferredUses`.
+
 | Domaine | Modules |
 |---|---|
 | **Visite 3D** | `scene.js`, `realism.js`, `scrollTour.js`, `walkController.js`, `stairTransition.js`, `minimap.js`, `renderStudio.js`, `assets.js`, `app.js` (orchestrateur), `home.js`, `workspace.js`, `presentMode.js` |
