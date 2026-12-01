@@ -60,7 +60,7 @@ Tu reprends le développement d'ArchiCam Studio, une application web d'architect
 
 ## Pile technique
 - Aucun framework front : HTML, CSS et JavaScript natifs. `js/` contient un module par fichier, exposé en global. Pas de bundler, pas de build.
-- Serveur : `serve.js` (Node, sans Express) sur le port 3000 ; il sert les pages statiques, les routes `api/*` et les appels IA.
+- Serveur : `serve.js` (Node, sans Express), point d’entrée ; table des routes `api/*` dans `server/router.js`, traitements dans `server/routes/`, fichiers statiques dans `server/static.js`.
 - IA : `@google/genai` et OpenRouter, toujours appelés depuis le serveur, jamais depuis le navigateur. Un appel coûte de l'argent : confirmation et estimation du coût avant envoi, aucune simulation présentée comme un vrai résultat.
 - Données : un dossier par projet dans `projects/<slug>/` (plan, meta, révisions, variantes). `meta.budgetShared` est un booléen strict, `false` par défaut, jamais déduit, que l'architecte active ou désactive.
 - Tests : `node --test tests/*.test.cjs` (Node 22) et un script d'intégration `node verify_all.js` qui doit afficher « PROJET VALIDÉ ». Ne recopie pas de nombre de tests dans la documentation : les chiffres mentent vite.

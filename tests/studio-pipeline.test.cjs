@@ -5,6 +5,7 @@ const path = require('node:path');
 const os = require('node:os');
 const net = require('node:net');
 const { spawn } = require('node:child_process');
+const { copyServerModules } = require('./helpers/copyTree.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 
@@ -54,12 +55,12 @@ function makeSandbox(t) {
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
-  fs.mkdirSync(path.join(root, 'server'), { recursive: true });
+  copyServerModules(ROOT, root);
   for (const f of ['serve.js', 'server/geminiClient.js', 'server/aiDesignEngine.js', 'server/privatePortal.js', 'server/feedbackStore.js',
     'server/decisionStore.js', 'server/presentationStore.js', 'server/cabinetStore.js', 'server/variantsStore.js', 'server/revisionsStore.js', 'server/planchesStore.js']) {
     fs.copyFileSync(path.join(ROOT, f), path.join(root, f));
   }
-  fs.mkdirSync(path.join(root, 'js'));
+  fs.mkdirSync(path.join(root, 'js'), { recursive: true });
   for (const f of ['data.js', 'workspace.js', 'variantState.js', 'coverImage.js', 'xlsxExport.js', 'costEstimate.js', 'habitability.js',
     'technicalDrawings.js', 'variantComparator.js', 'apdDossier.js', 'meetingMode.js', 'bioclimaticAudit.js',
     'deliverableGate.js', 'pdfIdentity.js', 'deliverableChecklist.js', 'codeCompliance.js', 'planBook.js']) {
@@ -404,14 +405,12 @@ test('Devis FCFA de la chaîne : enveloppe chiffrée calculée et classeur .xlsx
 // ============================================================================
 test('Partage du budget : booléen explicite, rédaction serveur et masquage des surfaces invité', () => {
   const read = file => fs.readFileSync(path.join(ROOT, file), 'utf8');
-  const serve = read('serve.js');
-
   // (1) Seul le serveur décide : sans partage explicite, l'enveloppe ne quitte jamais le dossier.
-  assert.match(serve, /budgetShared !== true\) delete project\.estimate/,
+  assert.match(read('server/static.js'), /budgetShared !== true\) delete project\.estimate/,
     'Le routage statique doit supprimer project.estimate tant que le partage n’est pas activé');
-  assert.match(serve, /budgetShared !== undefined && typeof project\.meta\.budgetShared !== 'boolean'/,
+  assert.match(read('server/context.js'), /budgetShared !== undefined && typeof project\.meta\.budgetShared !== 'boolean'/,
     'projectProblem doit refuser un partage non booléen');
-  assert.match(serve, /Partage du budget désactivé \(aucune pièce à chiffrer/,
+  assert.match(read('server/routes/documents.js'), /Partage du budget désactivé \(aucune pièce à chiffrer/,
     'Un partage sans pièce à chiffrer doit être annulé et tracé');
 
   // (2) L'architecte pilote le drapeau depuis l'éditeur et le mini-formulaire du chat.
@@ -441,5 +440,5 @@ test('Partage du budget : booléen explicite, rédaction serveur et masquage des
     'Le second CTA devis du chapitre validation doit suivre le même verrou');
 
   // (4) L'assistant ne divulgue pas l'enveloppe à un invité : consigne explicite côté serveur.
-  assert.match(serve, /Le budget n’est communiqué que si le partage est activé sur le dossier/);
+  assert.match(read('server/routes/assistant.js'), /Le budget n’est communiqué que si le partage est activé sur le dossier/);
 });

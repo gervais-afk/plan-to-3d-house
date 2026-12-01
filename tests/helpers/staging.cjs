@@ -8,6 +8,7 @@ const https = require('node:https');
 const { randomBytes } = require('node:crypto');
 const { spawn, execFileSync } = require('node:child_process');
 const { once } = require('node:events');
+const { copyServerModules } = require('./copyTree.cjs');
 
 const source = path.resolve(__dirname, '../..');
 async function listen(server) {
@@ -37,7 +38,7 @@ async function start() {
     fs.rmSync(root, { recursive: true, force: true });
   };
   try {
-    fs.mkdirSync(path.join(root, 'server'), { recursive: true });
+    copyServerModules(source, root);
     for (const name of ['serve.js', 'server/privatePortal.js', 'server/feedbackStore.js', 'server/decisionStore.js', 'server/presentationStore.js', 'server/cabinetStore.js', 'accueil.html', 'index.html', 'editor.html', 'portal.html', 'js', 'css']) {
       copy(path.join(source, name), path.join(root, name));
     }

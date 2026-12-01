@@ -42,6 +42,7 @@ function transparentPng() {
 }
 
 const net = require('node:net');
+const { copyServerModules } = require('./helpers/copyTree.cjs');
 
 function getFreePort() {
   return new Promise((resolve, reject) => {
@@ -144,7 +145,7 @@ test('Lot 9 — Logo cabinet dans .cabinet/logo.png, migration automatique et ro
   assert.deepEqual(fs.readFileSync(path.join(tmp, '.cabinet', 'logo.png')), samplePng);
 
   // 2. Test HTTP complet en mode portail privé
-  fs.mkdirSync(path.join(tmp, 'server'), { recursive: true });
+  copyServerModules(ROOT, tmp);
   for (const f of ['serve.js', 'server/cabinetStore.js', 'server/privatePortal.js', 'server/decisionStore.js', 'server/feedbackStore.js', 'server/presentationStore.js', 'server/planchesStore.js']) {
     fs.copyFileSync(path.join(ROOT, f), path.join(tmp, f));
   }

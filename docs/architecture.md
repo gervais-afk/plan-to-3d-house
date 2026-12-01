@@ -46,7 +46,23 @@ Limite connue : `realtimeCollaboration.js` gère les sessions en mémoire, sans 
 
 ## Serveur local (`serve.js` + `server/`)
 
-`serve.js` est le point d'entrée (routes HTTP et fichiers statiques). Les modules qu'il charge sont dans `server/` : stockages JSON par projet (`cabinetStore`, `decisionStore`, `feedbackStore`, `presentationStore`, `planchesStore`, `variantsStore`, `revisionsStore`), portail privé (`privatePortal`) et IA (`geminiClient`, `aiDesignEngine`). Ni `serve.js` ni `server/` ne sont servis comme fichiers statiques.
+`serve.js` est le point d'entrée : il valide le chemin demandé, applique le portail privé, puis confie la requête au routeur ou au serveur statique. Ni `serve.js` ni `server/` ne sont servis comme fichiers statiques.
+
+```text
+server/
+├── router.js        # table des routes api/* (ordre = priorité)
+├── static.js        # fichiers statiques, project.json filtré pour les invités, plages d'octets
+├── context.js       # ROOT, projects/, portail, résolution et validation des projets, clé OpenRouter
+├── http.js          # types MIME, lecture bornée des corps JSON, sendJson, écriture atomique
+├── routes/          # un fichier par domaine : projects, gallery, projectVideo, client,
+│                    #   ai, assistant, design, documents, aiVideo
+├── *Store.js        # stockages JSON par projet (cabinet, decision, feedback, presentation,
+│                    #   planches, variants, revisions)
+├── privatePortal.js # portail privé (sessions, invitations, rôles)
+└── geminiClient.js, aiDesignEngine.js
+```
+
+Ajouter une route : écrire le traitement dans le fichier `server/routes/` du domaine, l'exporter, puis l'inscrire dans la table de `server/router.js`.
 
 | Route | Rôle |
 |---|---|

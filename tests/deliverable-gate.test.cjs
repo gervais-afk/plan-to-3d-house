@@ -9,6 +9,7 @@ const { spawn } = require('node:child_process');
 
 const DeliverableGate = require('../js/deliverableGate.js');
 const ViewOrder = require('../js/viewOrder.js');
+const { copyServerModules } = require('./helpers/copyTree.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const PIXEL_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
@@ -51,7 +52,7 @@ function httpJson(port, method, urlPath, body) {
 
 async function startTempServer(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'archicam-gate-'));
-  fs.mkdirSync(path.join(dir, 'server'), { recursive: true });
+  copyServerModules(ROOT, dir);
   for (const file of ['serve.js', 'server/privatePortal.js', 'server/feedbackStore.js', 'server/decisionStore.js', 'server/presentationStore.js', 'server/cabinetStore.js']) {
     fs.copyFileSync(path.join(ROOT, file), path.join(dir, file));
   }

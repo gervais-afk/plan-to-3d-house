@@ -5,11 +5,12 @@ const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const { spawn } = require('node:child_process');
+const { copyServerModules } = require('./helpers/copyTree.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 
 function copyServerWorkspace(tmpDir) {
-  fs.mkdirSync(path.join(tmpDir, 'server'), { recursive: true });
+  copyServerModules(ROOT, tmpDir);
   for (const file of ['serve.js', 'server/privatePortal.js', 'server/feedbackStore.js', 'server/decisionStore.js', 'server/presentationStore.js', 'server/cabinetStore.js']) {
     fs.copyFileSync(path.join(ROOT, file), path.join(tmpDir, file));
   }

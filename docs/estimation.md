@@ -31,7 +31,7 @@ Règles identiques à l'APS et au catalogue : **aucune mention légale n'est inv
 L'enveloppe chiffrée reste une donnée d'agence. Le serveur ne l'envoie au client invité que si `meta.budgetShared === true` — booléen **explicite, `false` par défaut, jamais déduit** d'un rôle ni d'un montant :
 
 - l'architecte l'active dans *Projet* de l'éditeur (`js/editor.js`) ou dans le mini-formulaire du jalon cartouche (`js/aiAssistant.js`) ; `/api/save-project` refuse toute autre valeur que `true`/`false` (`projectProblem`) ;
-- le routage statique (`serve.js`) supprime `project.estimate` du `project.json` servi à quiconque n'est pas architecte sans partage ; l'empreinte `X-Project-Model-Hash` continue de porter sur le fichier complet ;
+- le routage statique (`server/static.js`) supprime `project.estimate` du `project.json` servi à quiconque n'est pas architecte sans partage ; l'empreinte `X-Project-Model-Hash` continue de porter sur le fichier complet ;
 - sans partage, l'invité ne voit ni le panneau *Estimation* du cockpit 3D (`atlas-bqe`, `atlas-bqe-xlsx`, `atlas-bqe-pdf`), ni l'export devis de la fiche projet, ni les CTA du livret de réunion : le message « L'enveloppe budgétaire n'est pas partagée sur ce dossier. » remplace les montants. `CostEstimate` reste capable de recalculer une fourchette à partir de la géométrie (l'architecte peut donc rebasculer le partage à tout moment, d'une réunion à un envoi).
 
 ```js

@@ -15,6 +15,7 @@ const variantsStore = require('../server/variantsStore.js');
 const feedbackStore = require('../server/feedbackStore.js');
 const revisionsStore = require('../server/revisionsStore.js');
 const ApdDossier = require('../js/apdDossier.js');
+const { copyServerModules } = require('./helpers/copyTree.cjs');
 
 const SAMPLE_PROJECT = {
   meta: {
@@ -88,11 +89,11 @@ function makeSandbox(t) {
     for (const s of servers.reverse()) await s.close();
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
-  fs.mkdirSync(path.join(root, 'server'), { recursive: true });
+  copyServerModules(ROOT, root);
   for (const f of ['serve.js', 'server/geminiClient.js', 'server/aiDesignEngine.js', 'server/privatePortal.js', 'server/feedbackStore.js', 'server/decisionStore.js', 'server/presentationStore.js', 'server/cabinetStore.js', 'server/variantsStore.js', 'server/revisionsStore.js', 'server/planchesStore.js', 'portal.html', 'accueil.html', 'studio.html', 'index.html', 'editor.html']) {
     fs.copyFileSync(path.join(ROOT, f), path.join(root, f));
   }
-  fs.mkdirSync(path.join(root, 'js'));
+  fs.mkdirSync(path.join(root, 'js'), { recursive: true });
   for (const f of ['variantState.js', 'data.js', 'coverImage.js', 'workspace.js', 'xlsxExport.js', 'technicalDrawings.js', 'variantComparator.js', 'apdDossier.js', 'meetingMode.js', 'bioclimaticAudit.js', 'deliverableGate.js', 'pdfIdentity.js', 'deliverableChecklist.js', 'codeCompliance.js']) {
     fs.copyFileSync(path.join(ROOT, 'js', f), path.join(root, 'js', f));
   }

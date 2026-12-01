@@ -8,6 +8,7 @@ const { randomBytes, createHash } = require('node:crypto');
 const { spawn } = require('node:child_process');
 
 const { createPortal } = require('../server/privatePortal');
+const { copyServerModules } = require('./helpers/copyTree.cjs');
 
 const source = path.resolve(__dirname, '..');
 const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'portail-test-'));
@@ -50,9 +51,9 @@ async function serve(root, variables = {}) {
 }
 
 function fixture(root) {
-  fs.mkdirSync(path.join(root, 'server'), { recursive: true });
+  copyServerModules(source, root);
   for (const file of ['serve.js', 'server/privatePortal.js', 'server/feedbackStore.js', 'server/decisionStore.js', 'server/presentationStore.js', 'server/cabinetStore.js', 'portal.html', 'accueil.html', 'studio.html', 'index.html', 'editor.html']) fs.copyFileSync(path.join(source, file), path.join(root, file));
-  fs.mkdirSync(path.join(root, 'js'));
+  fs.mkdirSync(path.join(root, 'js'), { recursive: true });
   for (const file of ['variantState.js', 'data.js', 'coverImage.js', 'workspace.js', 'devisPdf.js']) fs.copyFileSync(path.join(source, 'js', file), path.join(root, 'js', file));
   fs.mkdirSync(path.join(root, 'css'));
   fs.copyFileSync(path.join(source, 'css', 'workspace.css'), path.join(root, 'css', 'workspace.css'));
