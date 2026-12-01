@@ -64,6 +64,12 @@ server/
 
 Ajouter une route : écrire le traitement dans le fichier `server/routes/` du domaine, l'exporter, puis l'inscrire dans la table de `server/router.js`.
 
+### Écrire des données sans risque
+
+- Toute écriture passe par `atomicFile` / `writeJsonAtomic` (`server/http.js`) : fichier temporaire voisin puis renommage, jamais de fichier à moitié écrit.
+- Un manifeste de médias se modifie avec `updateManifest(fichier, changement)`, **après** toute attente (IA, FFmpeg) : la lecture, la modification et l'écriture se font d'un seul tenant, sans qu'une autre requête puisse s'intercaler. Ne jamais réécrire un manifeste ou un `project.json` lu avant un `await`.
+- `project.json` porte `schemaVersion` (`server/projectSchema.js`). Changer le format : incrémenter `CURRENT_SCHEMA_VERSION` et ajouter la migration correspondante ; les anciens dossiers sont mis à niveau à la lecture et réécrits au prochain enregistrement.
+
 | Route | Rôle |
 |---|---|
 | `GET /api/projects` · `POST /api/save-project` | Lister et enregistrer les projets |

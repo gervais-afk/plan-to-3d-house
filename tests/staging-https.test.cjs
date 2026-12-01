@@ -136,10 +136,10 @@ test('Enregistrement projet : erreurs JSON utilisables et validation avant écri
   const saved = await architect.request(route, { body: { slug, project } });
   assert.equal(saved.status, 200);
   assert.equal(saved.json().ok, true);
-  assert.deepEqual(JSON.parse(fs.readFileSync(target)), project);
+  assert.deepEqual(JSON.parse(fs.readFileSync(target)), { ...project, schemaVersion: 1 }, "le format est daté à l’enregistrement");
   const invalidImage = await architect.request(route, { body: { slug, project: { ...project, meta: { name: 'Jamais écrit' } }, planImage: 'data:image/png;base64,QUJD' } });
   assert.equal(invalidImage.status, 422);
-  assert.deepEqual(JSON.parse(fs.readFileSync(target)), project);
+  assert.deepEqual(JSON.parse(fs.readFileSync(target)), { ...project, schemaVersion: 1 });
   assert(!fs.readdirSync(path.dirname(target)).some(file => file.endsWith('.tmp')));
   const jpg = fs.readFileSync(path.join(stage.root, 'projects', a, 'generated/renders/facade.jpg'));
   const withImage = await architect.request(route, { body: { slug, project, planImage: `data:image/jpeg;base64,${jpg.toString('base64')}` } });

@@ -5,7 +5,7 @@ const path = require('path');
 const { execFile } = require('node:child_process');
 const AiPrompt = require('../../js/aiPrompt');
 const { projectSlug, ensureProjectMedia, resolveProjectAsset, ROOT, PROJECTS } = require('../context');
-const { readOptionalJsonBody, readBody, sendJson } = require('../http');
+const { readOptionalJsonBody, readBody, sendJson, atomicFile, writeJsonAtomic, updateManifest } = require('../http');
 
 // Transcode un flux WebM capturé par MediaRecorder en MP4 H.264 universel (iPhone/WhatsApp/Safari) si ffmpeg est présent.
 function transcodeWebmToMp4(inputPath, outputPath) {
@@ -247,10 +247,6 @@ function renderProjectVideo(req, res, url) {
       try {
         const size = fs.statSync(target).size;
         const file = `${media.prefix}videos/${id}.mp4`;
-        const manifestPath = media.manifest;
-        let manifest = { version: 1, items: [] };
-        if (fs.existsSync(manifestPath)) manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-        if (!manifest || !Array.isArray(manifest.items)) manifest = { version: 1, items: [] };
         const poster = scenes[0]?.relFile || undefined;
         const label = isTransitionMode
           ? `Transition cinéma : ${scenes[0].label} → ${scenes[1].label}`
@@ -268,8 +264,8 @@ function renderProjectVideo(req, res, url) {
           createdAt: new Date().toISOString(), size,
           catalog: true, book: true
         };
-        manifest.items.push(item);
-        fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+        // Relu ici, après FFmpeg : un manifeste illisible n'est plus remplacé par une liste vide.
+        updateManifest(media.manifest, manifest => { manifest.items.push(item); });
         return sendJson(res, 200, { ok: true, item, framesUsed: scenes.length, scenes: scenes.map(s => s.label), audio: hasAudioTrack });
       } catch (error) {
         return sendJson(res, 500, { error: error.message });
@@ -326,9 +322,8 @@ function saveVideo(req, res, url) {
     if (!size) return reject(400, 'Vidéo vide.');
     try {
       const manifestPath = media.manifest;
-      let manifest = { version: 1, items: [] };
-      if (fs.existsSync(manifestPath)) manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-      if (!manifest || !Array.isArray(manifest.items)) throw new Error('Manifeste invalide.');
+      // Contrôle précoce ; le manifeste est relu et mis à jour après la conversion (qui peut durer).
+      updateManifest(manifestPath, () => {});
       fs.renameSync(temp, target);
 
       let finalExt = ext;
@@ -354,10 +349,11 @@ function saveVideo(req, res, url) {
         generator: transcoded ? 'MediaRecorder + FFmpeg H.264' : 'MediaRecorder local',
         createdAt: new Date().toISOString(), size: finalSize
       };
-      const index = manifest.items.findIndex(existing => existing && existing.id === id);
-      if (index >= 0) manifest.items[index] = item;
-      else manifest.items.push(item);
-      fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+      updateManifest(manifestPath, manifest => {
+        const index = manifest.items.findIndex(existing => existing && existing.id === id);
+        if (index >= 0) manifest.items[index] = item;
+        else manifest.items.push(item);
+      });
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify({ ok: true, item, transcoded }));
     } catch (error) {
@@ -388,7 +384,7 @@ function saveSequenceFrame(req, res, url) {
       const { dir } = sequenceDir(url, sequence);
       const folder = path.join(dir, `seg-${String(segment).padStart(2, '0')}`, pass);
       fs.mkdirSync(folder, { recursive: true });
-      fs.writeFileSync(path.join(folder, `${String(frame).padStart(4, '0')}.${ext}`), Buffer.from(match[1], 'base64'));
+      atomicFile(path.join(folder, `${String(frame).padStart(4, '0')}.${ext}`), Buffer.from(match[1], 'base64'));
       sendJson(res, 200, { ok: true });
     } catch (error) { sendJson(res, 400, { error: error.message }); }
   });
@@ -422,7 +418,7 @@ function saveSequenceManifest(req, res, url) {
         segments: segsWithPrompts,
         notice: 'Rendu d’ambiance illustratif non contractuel : la géométrie reste verrouillée par depth + edges ; l’IA sublime matières, lumière, végétation au vent et vie humaine naturelle.'
       };
-      fs.writeFileSync(path.join(dir, 'sequence.json'), JSON.stringify(clean, null, 2));
+      writeJsonAtomic(path.join(dir, 'sequence.json'), clean);
       const lines = [
         'SÉQUENCE CINÉMATOGRAPHIQUE POUR L’IA — ArchiCam Studio',
         `Projet : ${clean.project} · ${clean.fps} images/s · ${clean.width}×${clean.height} · Rythme : ${pace}`,

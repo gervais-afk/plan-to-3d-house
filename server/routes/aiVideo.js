@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const AiPrompt = require('../../js/aiPrompt');
 const { projectSlug, ensureProjectMedia, resolveProjectAsset, openRouterKey, ROOT } = require('../context');
-const { sendJson } = require('../http');
+const { sendJson, writeJsonAtomic } = require('../http');
 
 const VIDEO_MODEL = 'bytedance/seedance-2.5-flash';
 const VIDEO_COST_PER_SECOND_ESTIMATE = 0.06726;
@@ -70,7 +70,7 @@ function updateVideoManifest(slug, clipId, details) {
   };
   if (index >= 0) manifest.items[index] = item;
   else manifest.items.push(item);
-  fs.writeFileSync(media.manifest, JSON.stringify(manifest, null, 2));
+  writeJsonAtomic(media.manifest, manifest);
   return item;
 }
 
@@ -81,7 +81,7 @@ function persistVideoJob(slug, clipId, job) {
   if (index < 0) throw new Error(`Entrée manifeste absente : ${clipId}`);
   manifest.items[index] = { ...manifest.items[index], jobId: job.id, generationStatus: job.status,
     estimatedCost: job.estimatedCost, actualCost: Number.isFinite(job.actualCost) ? job.actualCost : null };
-  fs.writeFileSync(media.manifest, JSON.stringify(manifest, null, 2));
+  writeJsonAtomic(media.manifest, manifest);
 }
 
 async function submitVideo(req, res, body) {
@@ -130,7 +130,7 @@ async function submitVideo(req, res, body) {
       movement: clip.movement, catalog: true, book: true, generationStatus: 'pending'
     };
     manifest.items.push(metadata);
-    fs.writeFileSync(media.manifest, JSON.stringify(manifest, null, 2));
+    writeJsonAtomic(media.manifest, manifest);
   }
   if (!endImageAbs && metadata.jobId && ['pending', 'in_progress', 'completed'].includes(metadata.generationStatus)
     && !fs.existsSync(path.join(media.videos, `${clipId}.mp4`))) {
