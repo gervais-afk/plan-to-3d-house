@@ -219,6 +219,7 @@ function createEditorSandbox({ realHouseAuto = false } = {}) {
     PdfIdentity,
     EditorGeometry: require('../../js/editorGeometry.js'),
     EditorTour: require('../../js/editorTour.js'),
+    EditorDiagnostic: require('../../js/editorDiagnostic.js'),
     CostEstimate,
     Habitability,
     Image: class { set src(_) {} },

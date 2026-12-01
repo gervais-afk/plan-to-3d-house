@@ -149,6 +149,13 @@ test('Diagnostic : circulation reliée, puis pièces isolées quand les portes d
   const ko = panel(closed);
   assert.match(ko, /Pièces non reliées à l’entrée<\/strong> : [^.]*SÉJOUR/);
   assert.doesNotMatch(ko, /✓ Circulation/);
+
+  // Sans la pièce « Dégagement », ses portes ouvrent sur un couloir non dessiné : signalé, avec l'ajout en un clic.
+  const noCorridor = demoProject('villa-serena');
+  noCorridor.rooms = noCorridor.rooms.filter(room => room.id !== 'vestibule');
+  const corridor = panel(noCorridor);
+  assert.match(corridor, /Couloir non dessiné \(RDC, ≈ 2,32 m²\)/);
+  assert.match(corridor, /data-add-void="0">Ajouter la pièce « Dégagement »/);
 });
 
 test('Caméras du parcours : ajout d’un point de vue au clic, annulable', () => {
