@@ -229,7 +229,8 @@ test('Tablette (601–879 px) et petits portables (880–1080 px) : seuils mesur
   // Lecture pleine largeur au-dessus, transport en dessous.
   assert.match(tablet, /'reading reading reading'/, 'la lecture occupe la première ligne');
   assert.match(tablet, /'arrows action keys'/, 'le transport reste groupé sous la lecture');
-  assert.match(tablet, /grid-template-columns: auto minmax\(0, 1fr\) auto;/, 'trois colonnes pour les commandes');
+  assert.match(tablet, /grid-template-columns: auto minmax\(150px, 1fr\) minmax\(0, auto\);/,
+    'trois colonnes avec plancher 150 px sur le bouton d’action et raccourcis repliables en R+1');
   assert.match(tablet, /width: min\(100%, 660px\)/, 'largeur bornée du dock tablette');
 
   // Sur tablette on touche l'écran : les touches clavier s'effacent.
@@ -243,6 +244,8 @@ test('Tablette (601–879 px) et petits portables (880–1080 px) : seuils mesur
   // Petits portables (880–1080 px) : une ligne restaurée explicitement, plus large que le dock de bureau.
   const laptop = /@media \(min-width: 880px\) and \(max-width: 1080px\) \{([\s\S]*?)\n\}/.exec(polish)?.[1] || '';
   assert.match(laptop, /width: min\(100%, 900px\)/, 'le dock reste sur une ligne en 880–1080 px');
+  assert.match(laptop, /grid-template-columns: auto minmax\(180px, 1fr\) auto minmax\(0, auto\);/,
+    'la lecture garde son plancher de 180 px et les raccourcis R+1 restent repliables dès 880 px');
   assert.match(laptop, /grid-template-areas: 'arrows reading action keys';/, 'la rangée unique est posée explicitement dès 880 px');
   assert.match(laptop, /\.tour-dock \.dock-shortcuts kbd[\s\S]{0,80}display: none/, 'touches retirées en 880–1080 px');
   const baseWidth = Number(/^\.tour-dock\.guided-controls \{[\s\S]{0,400}?width: min\(100%, (\d+)px\)/m.exec(read('css/workspace.css'))?.[1]);
@@ -250,8 +253,10 @@ test('Tablette (601–879 px) et petits portables (880–1080 px) : seuils mesur
   assert.match(polish, /une mesure, pas une impression[\s\S]{0,1400}@media \(min-width: 601px\) and \(max-width: 879px\)/,
     'la mise en page tablette est justifiée par une mesure chiffrée');
 
-  // calmCockpit.css est aligné sur 879 px (aucune zone morte 880–920 px).
+  // calmCockpit.css est aligné sur 879 px (aucune zone morte 880–920 px) et n'écrase pas .dock-free.
   assert.match(calm, /@media \(max-width: 879px\)/, 'calmCockpit.css bascule exactement au même seuil 879 px');
+  assert.match(calm, /@media \(max-width: 879px\) \{\s*\.tour-dock\.guided-controls:not\(\.dock-free\),/,
+    'calmCockpit.css préserve la disposition du dock libre sous 879 px');
   assert.doesNotMatch(calm, /@media \(max-width: 920px\)/, 'plus de palier 920 px en conflit avec la rangée unique');
 
   // La variante « dock libre » n'est pas écrasée par la mise en page tablette.

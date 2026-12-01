@@ -120,8 +120,8 @@ body.is-presenting #visit-workspace .brand-tag, body.is-presenting #visit-worksp
   margin-top: 4px;
 }
 @media (max-width: 879px) {
-  .tour-dock.guided-controls,
-  body.is-presenting .tour-dock.guided-controls {
+  .tour-dock.guided-controls:not(.dock-free),
+  body.is-presenting .tour-dock.guided-controls:not(.dock-free) {
     grid-template-columns: auto auto 1fr;
     grid-template-areas:
       'reading reading reading'

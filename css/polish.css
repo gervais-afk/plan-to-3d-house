@@ -801,7 +801,7 @@ dialog::backdrop {
   .tour-dock.guided-controls:not(.dock-free) {
     width: min(100%, 660px);
     max-width: 660px;
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(150px, 1fr) minmax(0, auto);
     grid-template-areas:
       'reading reading reading'
       'arrows action keys';
@@ -879,7 +879,7 @@ dialog::backdrop {
   .tour-dock.guided-controls:not(.dock-free) {
     width: min(100%, 900px);
     max-width: 900px;
-    grid-template-columns: auto minmax(180px, 1fr) auto auto;
+    grid-template-columns: auto minmax(180px, 1fr) auto minmax(0, auto);
     grid-template-areas: 'arrows reading action keys';
   }
 
