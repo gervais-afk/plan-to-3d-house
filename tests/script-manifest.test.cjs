@@ -16,7 +16,9 @@ const visitPrefix = deferredScripts(read('index.html'));
 const sequences = {
   editor: [...groups.editor, ...groups.editorDeferred],
   cover: [...visitPrefix, ...groups.visitCommon, ...groups.cover],
-  viewer: [...visitPrefix, ...groups.visitCommon, ...groups.three, ...groups.viewer]
+  viewer: [...visitPrefix, ...groups.visitCommon, ...groups.three, ...groups.viewer],
+  accueil: deferredScripts(read('accueil.html')),
+  studio: deferredScripts(read('studio.html'))
 };
 
 test('Manifeste : chaque script existe et n’apparaît qu’une fois par séquence', () => {
