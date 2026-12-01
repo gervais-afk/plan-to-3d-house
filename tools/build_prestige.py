@@ -403,7 +403,7 @@ process.stdout.write(JSON.stringify({ quantities: estimate.quantities, materials
 
 def build():
     print('[cahier] Lecture des sources…', flush=True)
-    originals = {p.stem[-6:]:p for p in (ROOT/'plan de costruction').rglob('*.pdf')}
+    originals = {p.stem[-6:]:p for p in (ROOT/'documents-locaux'/'plan de costruction').rglob('*.pdf')}
     with tempfile.TemporaryDirectory(dir=SHEETS) as tmp:
         print('[cahier] Préparation des planches…', flush=True)
         stage = Path(tmp)

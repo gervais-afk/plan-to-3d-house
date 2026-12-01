@@ -53,3 +53,6 @@ repomix-output.xml
 /fichiers_pour_ai_studio/
 /PROJET_POUR_AI_STUDIO.md
 /prepare_ai_studio.cjs
+
+# Documents de travail locaux (dossiers clients exportés, plans reçus, exemples PDF) : jamais publiés
+/documents-locaux/
