@@ -16,6 +16,8 @@ const feedbackStore = require('../server/feedbackStore.js');
 const revisionsStore = require('../server/revisionsStore.js');
 const ApdDossier = require('../js/apdDossier.js');
 const { copyServerModules } = require('./helpers/copyTree.cjs');
+// Catalogue des actions de l’assistant (sorti de js/aiAssistant.js).
+const catalogJs = fs.readFileSync(path.join(__dirname, '..', 'js', 'assistantCatalog.js'), 'utf8');
 
 const SAMPLE_PROJECT = {
   meta: {
@@ -1262,7 +1264,7 @@ test('Document safety endpoint : résout uniquement ce que le dispositif autoris
     'set_floor', 'select_tool', 'editor_undo', 'editor_redo', 'load_template',
     'open_ai_read', 'open_vector_pdf', 'open_plan_cleanup'
   ]) {
-    assert.ok(aiJs.includes(`${act}:`), `AGENT_ACTIONS doit contenir ${act}`);
+    assert.ok(catalogJs.includes(`${act}:`), `AGENT_ACTIONS doit contenir ${act}`);
   }
 });
 
@@ -1447,7 +1449,7 @@ test('Conception générative IA : Brief -> Plan 2D/3D, Patch naturel, Auto-fix 
     'autofix_compliance', 'confirm_apply_compliance_fix', 'inject_editorial_brief',
     'confirm_inject_editorial_brief', 'create_ab_variants'
   ]) {
-    assert.ok(aiJs.includes(`${act}:`), `AGENT_ACTIONS doit contenir ${act}`);
+    assert.ok(catalogJs.includes(`${act}:`), `AGENT_ACTIONS doit contenir ${act}`);
   }
 });
 

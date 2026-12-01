@@ -178,81 +178,20 @@
   // ---------------------------------------------------------------------------
   // HISTORIQUE & BROUILLON AUTOMATIQUE
   // ---------------------------------------------------------------------------
-  let autoDraftTimer = null;
-  function scheduleAutoDraft() {
-    clearTimeout(autoDraftTimer);
-    autoDraftTimer = setTimeout(() => { void persistAutoDraft(); }, 4000);
-  }
-  async function persistAutoDraft() {
-    if (!S.p || !S.dirty || !allLevelItems('walls').length) return;
-    const slug = slugify(S.p.meta?.slug || S.p.meta?.name || 'nouveau-projet');
-    const proj = toProjectJson();
-    try {
-      localStorage.setItem(`archicam_draft_${slug}`, JSON.stringify({ savedAt: new Date().toISOString(), project: proj }));
-    } catch { /* quota local facultatif */ }
-    if (typeof fetch !== 'function') return;
-    try {
-      await fetch(`api/projects/${encodeURIComponent(slug)}/draft`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project: proj })
-      });
-    } catch { /* brouillon serveur facultatif */ }
-  }
-  async function clearServerDraft(slug) {
-    const clean = slugify(slug || '');
-    if (!clean) return;
-    try { localStorage.removeItem(`archicam_draft_${clean}`); } catch { /* ignore */ }
-    const banner = $('ed-draft-banner');
-    if (banner) banner.hidden = true;
-    S.pendingDraft = null;
-    if (typeof fetch !== 'function') return;
-    try {
-      await fetch(`api/projects/${encodeURIComponent(clean)}/draft`, { method: 'DELETE' });
-    } catch { /* ignore */ }
-  }
-  async function checkServerDraft(slug, savedUpdated) {
-    const banner = $('ed-draft-banner');
-    if (!banner || typeof fetch !== 'function') return;
-    banner.hidden = true;
-    S.pendingDraft = null;
-    try {
-      const res = await fetch(`api/projects/${encodeURIComponent(slug)}/draft`, { cache: 'no-store' });
-      if (!res.ok) return;
-      const body = await res.json().catch(() => null);
-      const draft = body?.draft;
-      if (!draft || !draft.project || !Array.isArray(draft.project.walls) || !draft.project.walls.length) return;
-      const draftTime = Date.parse(draft.savedAt || '');
-      const savedTime = Date.parse(savedUpdated || '');
-      if (Number.isFinite(savedTime) && Number.isFinite(draftTime) && draftTime <= savedTime + 1500) return;
-      S.pendingDraft = draft;
-      const txt = $('ed-draft-text');
-      const when = Number.isFinite(draftTime) ? new Date(draftTime).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '';
-      if (txt) txt.textContent = `Brouillon auto non enregistré${when ? ` (${when})` : ''} : ${draft.wallCount || draft.project.walls.length} murs, ${draft.furnitureCount || 0} meubles.`;
-      banner.hidden = false;
-    } catch { /* ignore */ }
-  }
-
-  function snapshot() { return JSON.stringify(S.p); }
-  function commit() {
-    setSaveState('Modifications non enregistrées');
-    S.undo.push(snapshot());
-    if (S.undo.length > 120) S.undo.shift();
-    S.redo = [];
-    S.dirty = true;
-    scheduleAutoDraft();
-  }
-  function restore(json) {
-    S.p = JSON.parse(json);
-    LEVEL_ARRAYS.forEach(key => { S.levelData[S.activeLevel][key] = S.p[key] || []; });
-    S.sel = null;
-    S.draft = null;
-    refreshPanel();
-    draw();
-  }
-  function undo() { if (!S.undo.length) return; S.redo.push(snapshot()); restore(S.undo.pop()); toast('Annulé'); }
-  function redo() { if (!S.redo.length) return; S.undo.push(snapshot()); restore(S.redo.pop()); toast('Rétabli'); }
-
+  // Historique (annuler / rétablir) et brouillon automatique : js/editorHistory.js. Fonctions relais
+  // déclarées, car appelées dans tout ce fichier (commit : plus de 40 appels).
+  const editHistory = EditorHistory.create({
+    S, $, allLevelItems, slugify, toProjectJson, setSaveState, refreshPanel, draw, toast, LEVEL_ARRAYS
+  });
+  function scheduleAutoDraft() { return editHistory.scheduleAutoDraft(); }
+  function persistAutoDraft() { return editHistory.persistAutoDraft(); }
+  function clearServerDraft(slug) { return editHistory.clearServerDraft(slug); }
+  function checkServerDraft(slug, savedUpdated) { return editHistory.checkServerDraft(slug, savedUpdated); }
+  function snapshot() { return editHistory.snapshot(); }
+  function commit() { return editHistory.commit(); }
+  function restore(json) { return editHistory.restore(json); }
+  function undo() { return editHistory.undo(); }
+  function redo() { return editHistory.redo(); }
   // ---------------------------------------------------------------------------
   // CHARGEMENT
   // ---------------------------------------------------------------------------
@@ -1558,102 +1497,12 @@
   // ---------------------------------------------------------------------------
   // CAMÉRAS DU PARCOURS (tourWaypoints)
   // ---------------------------------------------------------------------------
-  const isEye = wp => wp.pos[1] < 3;
-  function generateCameras() {
-    const clone = JSON.parse(JSON.stringify(toProjectJson()));
-    delete clone.tourWaypoints;
-    delete clone.renderShots;
-    clone.config = Object.assign({ doorHeight: 2.1, windowHeight: 1.25, windowSill: 0.95 }, clone.config);
-    normalizeHouseData(clone);
-    HouseAuto.complete(clone);
-    return clone.tourWaypoints;
-  }
-  /** Empreinte actuelle du plan (tous niveaux), à comparer à celle mémorisée avec le parcours. */
-  const planVersionNow = () => HouseAuto.geometryVersion(toProjectJson());
-  /** 'fresh' : parcours fait sur ce plan ; 'stale' : le plan a changé depuis ; 'unknown' : parcours ancien, jamais daté. */
-  function tourState() {
-    if (!S.p.tourWaypoints || !S.p.tourWaypoints.length) return 'none';
-    if (!S.p.tourPlanVersion) return 'unknown';
-    return S.p.tourPlanVersion === planVersionNow() ? 'fresh' : 'stale';
-  }
-  function setGeneratedTour() {
-    S.p.tourWaypoints = generateCameras();
-    S.p.tourPlanVersion = planVersionNow();
-  }
-  function ensureCameras() {
-    if (S.p.tourWaypoints && S.p.tourWaypoints.length) return;
-    if (!S.p.walls.length) return;
-    setGeneratedTour();
-  }
-  function cameraHandles(wp) {
-    const dx = wp.look[0] - wp.pos[0], dz = wp.look[2] - wp.pos[2], l = Math.hypot(dx, dz) || 1;
-    const r = Math.min(1.6, Math.max(0.9, l));
-    return { pos: { x: wp.pos[0], z: wp.pos[2] }, look: { x: wp.pos[0] + (dx / l) * r, z: wp.pos[2] + (dz / l) * r }, dir: { x: dx / l, z: dz / l } };
-  }
-  function drawCameras() {
-    const list = S.p.tourWaypoints;
-    if (!list) return;
-    const k = S.view.scale;
-    // trajet (étapes à hauteur d'homme)
-    ctx.strokeStyle = 'rgba(37,99,235,0.55)';
-    ctx.lineWidth = 2;
-    ctx.setLineDash([6, 4]);
-    ctx.beginPath();
-    let started = false;
-    list.forEach(wp => { if (!isEye(wp)) return; const s = toScreen(wp.pos[0], wp.pos[2]); started ? ctx.lineTo(s.x, s.y) : ctx.moveTo(s.x, s.y); started = true; });
-    ctx.stroke();
-    ctx.setLineDash([]);
-    list.forEach((wp, i) => {
-      const hnd = cameraHandles(wp);
-      const s = toScreen(hnd.pos.x, hnd.pos.z);
-      const sel = isSel('camera', wp);
-      if (isEye(wp)) {
-        // cône de vision
-        const half = ((wp.fov || 60) * Math.PI) / 360 * 1.3;
-        const ang = Math.atan2(hnd.dir.z, hnd.dir.x);
-        ctx.fillStyle = sel ? 'rgba(217,119,6,0.22)' : 'rgba(37,99,235,0.14)';
-        ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.arc(s.x, s.y, 1.3 * k, ang - half, ang + half); ctx.closePath(); ctx.fill();
-        const l = toScreen(hnd.look.x, hnd.look.z);
-        ctx.strokeStyle = sel ? '#d97706' : '#2563eb'; ctx.lineWidth = 1.5;
-        ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.lineTo(l.x, l.y); ctx.stroke();
-        ctx.fillStyle = sel ? '#d97706' : '#2563eb';
-        ctx.beginPath(); ctx.moveTo(l.x, l.y - 6); ctx.lineTo(l.x + 6, l.y); ctx.lineTo(l.x, l.y + 6); ctx.lineTo(l.x - 6, l.y); ctx.closePath(); ctx.fill();
-        ctx.beginPath(); ctx.arc(s.x, s.y, 9, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = '#fff'; ctx.font = '700 10px Inter, Arial'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText(String(i + 1), s.x, s.y + 0.5);
-      } else {
-        ctx.fillStyle = sel ? '#d97706' : 'rgba(75,85,99,0.75)';
-        ctx.beginPath(); ctx.arc(s.x, s.y, 6, 0, Math.PI * 2); ctx.fill();
-        label(`${i + 1} ↑ ${wp.label || ''}`, s.x, s.y - 14, 9, '#4b5563', 600);
-      }
-    });
-  }
-  function cameraHit(pt) {
-    const list = S.p.tourWaypoints || [];
-    const tol = 11 / S.view.scale;
-    for (let i = list.length - 1; i >= 0; i--) {
-      const hnd = cameraHandles(list[i]);
-      if (isEye(list[i]) && Math.hypot(pt.x - hnd.look.x, pt.z - hnd.look.z) < tol) return { wp: list[i], part: 'look' };
-      if (Math.hypot(pt.x - hnd.pos.x, pt.z - hnd.pos.z) < tol) return { wp: list[i], part: 'pos' };
-    }
-    return null;
-  }
-  function addCamera(pt) {
-    ensureCameras();
-    const list = S.p.tourWaypoints;
-    if (!list) return;
-    commit();
-    let idx = S.sel && S.sel.kind === 'camera' ? list.indexOf(S.sel.obj) + 1 : list.findIndex(w => /ENVOL/i.test(w.label || ''));
-    if (idx < 0) idx = list.length;
-    const prev = list[idx - 1] || list[0];
-    const dx = pt.x - prev.pos[0], dz = pt.z - prev.pos[2], l = Math.hypot(dx, dz) || 1;
-    const room = roomAt(pt.x, pt.z);
-    const r = room && S.p.rooms.find(x => x.id === room);
-    const wp = { pos: [r2(pt.x), 1.65, r2(pt.z)], look: [r2(pt.x + (dx / l) * 3), 1.3, r2(pt.z + (dz / l) * 3)], fov: 62, label: r ? r.name : 'ÉTAPE' };
-    if (room) wp.room = room;
-    list.splice(idx, 0, wp);
-    select({ kind: 'camera', obj: wp });
-  }
+  // Caméras du parcours : js/editorTour.js (testé sous Node).
+  const { isEye, generateCameras, planVersionNow, tourState, setGeneratedTour, ensureCameras, cameraHandles, drawCameras, cameraHit, addCamera } = EditorTour.create({
+    S, ctx, toScreen, isSel, label, toProjectJson, commit, select, roomAt, r2,
+    HouseAuto: typeof HouseAuto !== 'undefined' ? HouseAuto : undefined,
+    normalizeHouseData: typeof normalizeHouseData !== 'undefined' ? normalizeHouseData : undefined
+  });
 
   function roomAt(x, z) {
     const r = S.p.rooms.find(r => roomContains(r, x, z));
@@ -2911,52 +2760,11 @@
   // DIAGNOSTIC DU PROJET : circulation (pièces isolées, couloirs non dessinés) et toiture.
   // Calcul mis en cache par empreinte du plan : le panneau se rafraîchit à chaque modification.
   // ---------------------------------------------------------------------------
-  let diagCache = null;
-  function projectDiagnostic() {
-    if (!allLevelItems('walls').length) return null;
-    const project = toProjectJson();
-    const key = HouseAuto.geometryVersion(project) + '|' + (project.config.roofStyle || 'auto') + '|'
-      + JSON.stringify(project.canopies.map(c => [c.type, c.xMin, c.xMax, c.zMin, c.zMax, c.level]));
-    if (!diagCache || diagCache.key !== key) {
-      try { diagCache = { key, result: HouseAuto.diagnose(project) }; } catch (error) { diagCache = { key, result: null }; }
-    }
-    return diagCache.result;
-  }
-  const levelName = level => (level ? 'Étage ' + level : 'RDC');
-  function diagnosticHtml(idPrefix = '') {
-    const d = projectDiagnostic();
-    if (!d) return '';
-    const items = [];
-    if (d.unreachable.length) {
-      items.push(`<p class="ed-note warn"><strong>Pièces non reliées à l’entrée</strong> : ${d.unreachable.map(r => `${escapeHtml(r.name)} (${levelName(r.level)})`).join(', ')}. Ajoutez une porte ou un passage : sinon la visite y saute sans franchir de seuil.</p>`);
-    } else {
-      items.push(`<p class="ed-note">✓ Circulation : toutes les pièces habitables sont reliées à l’entrée${d.entryRoom ? ` (${escapeHtml(d.entryRoom)})` : ''}.</p>`);
-    }
-    d.voids.forEach((v, i) => items.push(`<p class="ed-note warn">Couloir non dessiné (${levelName(v.level)}, ≈ ${String(v.area).replace('.', ',')} m²) : des portes y ouvrent sans pièce. La visite le traverse déjà, mais il manque au tableau des surfaces. <button type="button" data-add-void="${i}">Ajouter la pièce « Dégagement »</button></p>`));
-    const roofStyle = S.p.config.roofStyle || 'auto';
-    const roofNote = d.roof.length
-      ? `Aucune toiture tracée : la 3D pose une ${d.roof[0].type === 'hip' ? 'toiture 4 pans (pente 27°, débord 60 cm)' : 'toiture-terrasse (dalle sur l’emprise exacte)'} automatique.${d.roof[0].type === 'hip' && d.footprintFill < 0.85 ? ' Attention : l’emprise est découpée, le 4 pans couvrira aussi ses creux.' : ''}`
-      : roofStyle === 'none' ? 'Toiture automatique désactivée.' : '✓ Toiture tracée à la main : elle est utilisée telle quelle.';
-    const options = { auto: 'Automatique (toit-terrasse)', hip: '4 pans', flat: 'Toit-terrasse', none: 'Aucune' };
-    items.push(`<div class="ed-field"><label for="${idPrefix}sel-roof">Toiture automatique</label><select id="${idPrefix}sel-roof" data-proj="sel-roof">${Object.entries(options).map(([k, l]) => `<option value="${k}"${k === roofStyle ? ' selected' : ''}>${l}</option>`).join('')}</select></div><p class="ed-note">${roofNote}</p>`);
-    return `<fieldset class="ed-sheet-fields ed-diagnostic"><legend>Diagnostic du projet</legend>${items.join('')}</fieldset>`;
-  }
-  function wireDiagnostic(container = $('ed-props')) {
-    const scope = container || document;
-    const roof = scope.querySelector('[data-proj="sel-roof"]') || $('sel-roof');
-    if (roof) roof.onchange = e => { commit(); if (e.target.value === 'auto') delete S.p.config.roofStyle; else S.p.config.roofStyle = e.target.value; refreshPanel(); };
-    scope.querySelectorAll('[data-add-void]').forEach(button => button.addEventListener('click', () => {
-      const v = projectDiagnostic()?.voids[+button.dataset.addVoid];
-      const rooms = v && S.levelData[v.level] ? S.levelData[v.level].rooms : null;
-      if (!rooms) return;
-      commit();
-      let id = 'degagement', n = 2;
-      while (allLevelItems('rooms').some(r => r.id === id)) id = 'degagement-' + n++;
-      rooms.push({ id, name: 'DÉGAGEMENT', level: v.level, bounds: { ...v.bounds }, floorType: 'tiles', habitable: true, desc: 'Circulation intérieure' });
-      S.dirty = true; refreshPanel(); draw();
-      toast(`Pièce « Dégagement » ajoutée (${levelName(v.level)}) — vérifiez ses limites sur le plan.`);
-    }));
-  }
+  // Diagnostic du projet (circulation, couloirs non dessinés, toiture automatique) : js/editorDiagnostic.js.
+  const { projectDiagnostic, levelName, diagnosticHtml, wireDiagnostic } = EditorDiagnostic.create({
+    S, $, allLevelItems, toProjectJson, escapeHtml, commit, refreshPanel, draw, toast,
+    HouseAuto: typeof HouseAuto !== 'undefined' ? HouseAuto : undefined
+  });
 
   function buildLibrary() {
     const lib = $('ed-library');
@@ -3103,194 +2911,25 @@
   // ---------------------------------------------------------------------------
   // EXPORT & ENREGISTREMENT
   // ---------------------------------------------------------------------------
-  function toProjectJson(updated = new Date().toISOString()) {
-    const p = JSON.parse(JSON.stringify(S.p));
-    const walls = JSON.parse(JSON.stringify(allLevelItems('walls')));
-    const rooms = JSON.parse(JSON.stringify(allLevelItems('rooms')));
-    const columns = JSON.parse(JSON.stringify(allLevelItems('columns')));
-    const canopies = JSON.parse(JSON.stringify(allLevelItems('canopies')));
-    const furniture = JSON.parse(JSON.stringify(allLevelItems('furniture')));
-    const stairwells = JSON.parse(JSON.stringify(allLevelItems('stairwells')));
-    const out = {
-      meta: { name: p.meta.name, slug: p.meta.slug, subtitle: p.meta.subtitle || '', client: p.meta.client || '', clientVisible: p.meta.clientVisible === true, updated,
-        ...Object.fromEntries(['architect', 'location', 'phase', 'revision', 'reference', 'issueDate', 'status', 'concept', 'contact', 'description'].filter(key => p.meta[key]).map(key => [key, String(p.meta[key])])),
-        ...(Array.isArray(p.meta.sheets) ? { sheets: p.meta.sheets.map(sheet => Object.fromEntries(['title', 'number', 'level', 'revision', 'date', 'status', 'scale'].filter(key => sheet?.[key]).map(key => [key, String(sheet[key])]))) } : {}) },
-      config: { wallHeight: p.config.wallHeight, floorHeight: p.config.floorHeight || 3 },
-      levels: [levelMeta(0), levelMeta(1)],
-      walls: walls.map(w => ({ from: w.from, to: w.to, thick: w.thick, type: w.type, level: Number(w.level) || 0,
-        openings: w.openings.slice().sort((a, b) => a.at - b.at).map(o => {
-          const c = { type: o.type, level: Number(o.level === undefined ? w.level : o.level) || 0, at: r2(o.at), w: o.w, h: o.h, sill: o.sill || 0 };
-          if (o.type === 'door') { c.hinge = o.hinge || 'start'; c.side = o.side || 1; if (o.entry) c.entry = true; }
-          return c;
-        }) })),
-      rooms: rooms.map(r => {
-        const room = { id: r.id, name: r.name, level: Number(r.level) || 0, bounds: r.poly ? polyBounds(r.poly) : r.bounds, floorType: r.floorType, habitable: !!r.habitable, desc: r.desc || '' };
-        if (r.poly) room.poly = r.poly;
-        return room;
-      }),
-      columns,
-      canopies,
-      stairwells,
-      furniture: furniture.map(f => {
-        const c = Object.assign({}, f, { y: r2((f.elev || 0) + f.h / 2) });
-        delete c.elev;
-        return c;
-      })
-    };
-    if (p.config.elevationEnd) out.config.elevationEnd = p.config.elevationEnd;
-    if (['hip', 'flat', 'none'].includes(p.config.roofStyle)) out.config.roofStyle = p.config.roofStyle;
-    if (Array.isArray(p.tourWaypoints) && p.tourWaypoints.length >= 2) {
-      out.tourWaypoints = p.tourWaypoints;
-      if (p.tourPlanVersion) out.tourPlanVersion = p.tourPlanVersion;
-    }
-    if (p.estimate && typeof CostEstimate !== 'undefined') out.estimate = CostEstimate.settings(p.estimate);
-    const pi = p.config.planImage;
-    if (pi && pi.url) out.config.planImage = { url: pi.url.startsWith('data:') ? '' : pi.url, pxPerMeter: pi.pxPerMeter, originPx: pi.originPx, calibrated: !!pi.calibrated };
-    if (p.config.planImages && typeof p.config.planImages === 'object') {
-      const cleaned = {};
-      for (const [lvl, entry] of Object.entries(p.config.planImages)) {
-        if (!entry || !entry.url) continue;
-        cleaned[lvl] = {
-          url: entry.url.startsWith('data:') ? '' : entry.url,
-          pxPerMeter: entry.pxPerMeter,
-          originPx: entry.originPx,
-          calibrated: !!entry.calibrated,
-          ...(entry.sourcePage ? { sourcePage: entry.sourcePage } : {}),
-          ...(entry.sourceName ? { sourceName: entry.sourceName } : {})
-        };
-      }
-      if (Object.keys(cleaned).length) out.config.planImages = cleaned;
-    }
-    if (S.extras && S.keepExtras) Object.assign(out, JSON.parse(JSON.stringify(S.extras)));
-    else if (S.extras && S.extras.assets) out.assets = S.extras.assets;
-    return out;
-  }
+  // Export du project.json : js/editorExport.js ; enregistrement, export du fichier et dialogue
+  // « Ouvrir » : js/editorSave.js. Les fonctions relais ci-dessous sont déclarées (donc utilisables
+  // partout dans ce fichier) et délèguent aux modules, créés à cet endroit.
+  const projectExport = EditorExport.create({
+    S, allLevelItems, levelMeta, polyBounds, r2,
+    CostEstimate: typeof CostEstimate !== 'undefined' ? CostEstimate : undefined
+  });
+  function toProjectJson(updated) { return projectExport.toProjectJson(updated); }
 
-  let saving = false;
-  function setSaveState(message, error = false) {
-    const state = $('ed-save-state');
-    state.classList.toggle('is-error', error);
-    state.dataset.state = error
-      ? 'error'
-      : !message
-        ? 'clean'
-        : /non enregistr|brouillon|attente/i.test(message)
-          ? 'dirty'
-          : /enregistr/i.test(message)
-            ? 'saved'
-            : 'info';
-    // Retour animé : coche à l'enregistrement, secousse en cas de refus (css/motion.css).
-    if (!message || !window.Motion) { state.textContent = message; return; }
-    if (error) Motion.error(state, message, $('btn-save'));
-    else if (/enregistr/i.test(message) && !/non enregistr/i.test(message)) Motion.success(state, message);
-    else Motion.swap(state, message);
-  }
-
-  function downloadProject() {
-    const blob = new Blob([JSON.stringify(toProjectJson(), null, 2)], { type: 'application/json' });
-    const link = document.createElement('a');
-    const url = URL.createObjectURL(blob);
-    link.href = url;
-    link.download = 'project.json';
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    toast('project.json exporté. Le fichier image du plan n’est pas inclus.');
-  }
-
-  async function save() {
-    if (saving) return null;
-    if (!allLevelItems('walls').length) { setSaveState('Tracez au moins un mur avant d’enregistrer.', true); return null; }
-    const slug = slugify(S.p.meta.slug || S.p.meta.name);
-    S.p.meta.slug = slug;
-    const tourBefore = tourState();
-    const shift = centerProject();
-    if (shift.dx || shift.dz) {
-      S.keepExtras = false; draw();
-      // Le recentrage déplace plan et caméras ensemble : un parcours à jour le reste.
-      if (tourBefore === 'fresh') S.p.tourPlanVersion = planVersionNow();
-    }
-    if (tourBefore === 'stale') toast('Attention : le parcours caméra ne correspond plus au plan (outil Caméras).', true);
-    const project = toProjectJson();
-    const submitted = JSON.stringify(project);
-    const planImage = S.planDataUrl;
-    saving = true;
-    const locks = ['btn-save', 'btn-preview', 'btn-new', 'btn-open', 'btn-import-villa'];
-    locks.forEach(id => { $(id).disabled = true; });
-    setSaveState('Enregistrement…');
-    try {
-      const res = await fetch('api/save-project', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ slug, project, planImage })
-      });
-      const result = await res.json().catch(() => null);
-      if (!res.ok || !result?.ok) {
-        if (res.status === 401 || res.status === 403) throw new Error('Session non autorisée. Reconnectez-vous dans l’espace privé.');
-        if ([404, 405, 501].includes(res.status)) throw new Error('Enregistrement serveur indisponible. Utilisez « Exporter le JSON ».');
-        throw new Error(result?.error || `Impossible d’enregistrer le projet (${res.status}).`);
-      }
-      const newerEdits = submitted !== JSON.stringify(toProjectJson(project.meta.updated)) || planImage !== S.planDataUrl;
-      if (result.planImage?.url && planImage && planImage === S.planDataUrl && S.p.config.planImage) {
-        S.p.config.planImage.url = result.planImage.url;
-        S.planDataUrl = null;
-      }
-      try { localStorage.setItem('lastProject', slug); } catch { /* stockage facultatif */ }
-      void clearServerDraft(slug);
-      S.dirty = newerEdits;
-      setSaveState(newerEdits ? 'Version enregistrée · nouvelles modifications en attente' : 'Projet enregistré');
-      return slug;
-    } catch (error) {
-      setSaveState(error instanceof TypeError ? 'Connexion au serveur perdue. Réessayez ou exportez le JSON.' : error.message, true);
-      S.dirty = true;
-      return null;
-    } finally {
-      saving = false;
-      locks.forEach(id => { $(id).disabled = false; });
-      $('ed-project-name').textContent = S.p.meta.name + (S.dirty ? ' •' : '');
-    }
-  }
-
-  async function openDialog() {
-    if (saving) return;
-    const dlg = $('dlg-open');
-    const list = $('dlg-open-list');
-    const status = $('dlg-open-status');
-    list.replaceChildren();
-    status.textContent = 'Chargement des projets…';
-    dlg.showModal();
-    try {
-      const response = await fetch('api/projects', { cache: 'no-store' });
-      if (!response.ok) throw new Error();
-      const items = await response.json();
-      status.textContent = items.length ? '' : 'Aucun projet enregistré pour l’instant.';
-      items.forEach(it => {
-        const button = document.createElement('button');
-        const title = document.createElement('span');
-        title.textContent = it.name;
-        const details = document.createElement('small');
-        details.textContent = `${it.slug} · ${new Date(it.updated).toLocaleDateString('fr-FR')}`;
-        button.append(title, details);
-        button.onclick = async () => {
-          if (list.getAttribute('aria-busy') === 'true' || !(await confirmLose())) return;
-          list.setAttribute('aria-busy', 'true');
-          status.textContent = 'Ouverture du projet…';
-          try {
-            const reply = await fetch(`projects/${encodeURIComponent(it.slug)}/project.json`, { cache: 'no-store' });
-            if (!reply.ok) throw new Error();
-            const data = await reply.json();
-            if (!dlg.open || !list.contains(button)) return;
-            data.meta = { ...data.meta, slug: it.slug, slugLocked: true };
-            loadProject(data, { keepExtras: true });
-            try { localStorage.setItem('lastProject', it.slug); } catch { /* stockage facultatif */ }
-            dlg.close();
-            toast('Projet ouvert : ' + it.name);
-          } catch { status.textContent = 'Impossible d’ouvrir ce projet. Réessayez ou importez un fichier.'; }
-          finally { list.removeAttribute('aria-busy'); }
-        };
-        list.appendChild(button);
-      });
-    } catch {
-      status.textContent = 'Liste indisponible. Réessayez ou importez un fichier project.json.';
-    }
-  }
+  const projectSaving = EditorSave.create({
+    S, $, allLevelItems, slugify, tourState, planVersionNow, centerProject, draw, toast, toProjectJson,
+    clearServerDraft, loadProject,
+    // confirmLose est déclarée plus bas : lue au moment de l'appel.
+    confirmLose: () => confirmLose()
+  });
+  function setSaveState(message, error = false) { return projectSaving.setSaveState(message, error); }
+  function downloadProject() { return projectSaving.downloadProject(); }
+  function save() { return projectSaving.save(); }
+  function openDialog() { return projectSaving.openDialog(); }
 
   let toastTimer = null;
   function toast(msg, warn) {

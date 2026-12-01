@@ -6,6 +6,12 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const ROOT = path.resolve(__dirname, '..', '..');
+
+/** Modules js/editor*.js chargés avant editor.js selon le manifeste (sauf editorLive3d, vue 3D). */
+function editorModules() {
+  const { editor } = require('../../js/scriptManifest.js').groups;
+  return editor.slice(0, editor.indexOf('js/editor.js')).filter(src => /^js\/editor(?!Live3d)[A-Z]\w*\.js$/.test(src));
+}
 const PdfIdentity = require('../../js/pdfIdentity.js');
 const CostEstimate = require('../../js/costEstimate.js');
 const Habitability = require('../../js/habitability.js');
@@ -217,7 +223,6 @@ function createEditorSandbox({ realHouseAuto = false } = {}) {
     window: windowObj,
     document,
     PdfIdentity,
-    EditorGeometry: require('../../js/editorGeometry.js'),
     CostEstimate,
     Habitability,
     Image: class { set src(_) {} },
@@ -240,6 +245,9 @@ function createEditorSandbox({ realHouseAuto = false } = {}) {
     stairFits: () => true
   };
   const code = fs.readFileSync(path.join(ROOT, 'js', 'editor.js'), 'utf8');
+  // Modules de l'éditeur (js/editorGeometry.js, editorTour.js…) exécutés DANS le bac à sable, comme
+  // dans le navigateur : ils y trouvent window, document et le fetch simulé.
+  for (const src of editorModules()) vm.runInNewContext(fs.readFileSync(path.join(ROOT, src), 'utf8'), sandbox, { filename: src });
   vm.runInNewContext(code, sandbox, { filename: 'js/editor.js' });
   return { api: windowObj.EditorAPI, document, byId, canvas, sandbox, windowListeners };
 }
@@ -273,4 +281,4 @@ function openEditor(project, options = {}) {
   return { ...harness, at, pointer, click, key, walls };
 }
 
-module.exports = { ROOT, createEditorSandbox, demoProject, openEditor };
+module.exports = { ROOT, editorModules, createEditorSandbox, demoProject, openEditor };

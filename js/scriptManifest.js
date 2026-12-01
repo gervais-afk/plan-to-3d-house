@@ -31,13 +31,13 @@ const ScriptManifest = (() => {
         'apsGenerator', 'apdDossier', 'variantComparator']),
       // Vue 3D temps réel et mobilier
       'assets/vendor/three/three.min.js',
-      ...js(['furniture2d', 'autoFurnish', 'editorLive3d', 'confirmDialog', 'editorGeometry']),
+      ...js(['furniture2d', 'autoFurnish', 'editorLive3d', 'confirmDialog', 'editorGeometry', 'editorTour', 'editorDiagnostic', 'editorExport', 'editorSave', 'editorHistory']),
       // Éditeur puis ses extensions (elles s'appuient sur window.EditorAPI)
       ...js(['editor', 'planCleanup', 'aiTopology', 'planProposalReview', 'editorAI', 'editorEstimate', 'editorStudioTools',
         'editorAdvanced', 'editorPremium'])
     ],
     // Chargés en `defer` après l'analyse de la page.
-    editorDeferred: js(['commandPalette', 'assistantActions', 'aiAssistant']),
+    editorDeferred: js(['commandPalette', 'assistantActions', 'assistantCatalog', 'aiAssistant']),
 
     visitCommon: js(['motion', 'houseDataCore', 'viewOrder', 'deliverableGate', 'plateOverlay', 'costEstimate', 'xlsxExport', 'devisPdf',
       'technicalDrawings', 'variantComparator', 'pdfIdentity', 'deliverableChecklist', 'apdDossier', 'meetingMode', 'bioclimaticAudit',
