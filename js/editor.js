@@ -2972,194 +2972,25 @@
   // ---------------------------------------------------------------------------
   // EXPORT & ENREGISTREMENT
   // ---------------------------------------------------------------------------
-  function toProjectJson(updated = new Date().toISOString()) {
-    const p = JSON.parse(JSON.stringify(S.p));
-    const walls = JSON.parse(JSON.stringify(allLevelItems('walls')));
-    const rooms = JSON.parse(JSON.stringify(allLevelItems('rooms')));
-    const columns = JSON.parse(JSON.stringify(allLevelItems('columns')));
-    const canopies = JSON.parse(JSON.stringify(allLevelItems('canopies')));
-    const furniture = JSON.parse(JSON.stringify(allLevelItems('furniture')));
-    const stairwells = JSON.parse(JSON.stringify(allLevelItems('stairwells')));
-    const out = {
-      meta: { name: p.meta.name, slug: p.meta.slug, subtitle: p.meta.subtitle || '', client: p.meta.client || '', clientVisible: p.meta.clientVisible === true, updated,
-        ...Object.fromEntries(['architect', 'location', 'phase', 'revision', 'reference', 'issueDate', 'status', 'concept', 'contact', 'description'].filter(key => p.meta[key]).map(key => [key, String(p.meta[key])])),
-        ...(Array.isArray(p.meta.sheets) ? { sheets: p.meta.sheets.map(sheet => Object.fromEntries(['title', 'number', 'level', 'revision', 'date', 'status', 'scale'].filter(key => sheet?.[key]).map(key => [key, String(sheet[key])]))) } : {}) },
-      config: { wallHeight: p.config.wallHeight, floorHeight: p.config.floorHeight || 3 },
-      levels: [levelMeta(0), levelMeta(1)],
-      walls: walls.map(w => ({ from: w.from, to: w.to, thick: w.thick, type: w.type, level: Number(w.level) || 0,
-        openings: w.openings.slice().sort((a, b) => a.at - b.at).map(o => {
-          const c = { type: o.type, level: Number(o.level === undefined ? w.level : o.level) || 0, at: r2(o.at), w: o.w, h: o.h, sill: o.sill || 0 };
-          if (o.type === 'door') { c.hinge = o.hinge || 'start'; c.side = o.side || 1; if (o.entry) c.entry = true; }
-          return c;
-        }) })),
-      rooms: rooms.map(r => {
-        const room = { id: r.id, name: r.name, level: Number(r.level) || 0, bounds: r.poly ? polyBounds(r.poly) : r.bounds, floorType: r.floorType, habitable: !!r.habitable, desc: r.desc || '' };
-        if (r.poly) room.poly = r.poly;
-        return room;
-      }),
-      columns,
-      canopies,
-      stairwells,
-      furniture: furniture.map(f => {
-        const c = Object.assign({}, f, { y: r2((f.elev || 0) + f.h / 2) });
-        delete c.elev;
-        return c;
-      })
-    };
-    if (p.config.elevationEnd) out.config.elevationEnd = p.config.elevationEnd;
-    if (['hip', 'flat', 'none'].includes(p.config.roofStyle)) out.config.roofStyle = p.config.roofStyle;
-    if (Array.isArray(p.tourWaypoints) && p.tourWaypoints.length >= 2) {
-      out.tourWaypoints = p.tourWaypoints;
-      if (p.tourPlanVersion) out.tourPlanVersion = p.tourPlanVersion;
-    }
-    if (p.estimate && typeof CostEstimate !== 'undefined') out.estimate = CostEstimate.settings(p.estimate);
-    const pi = p.config.planImage;
-    if (pi && pi.url) out.config.planImage = { url: pi.url.startsWith('data:') ? '' : pi.url, pxPerMeter: pi.pxPerMeter, originPx: pi.originPx, calibrated: !!pi.calibrated };
-    if (p.config.planImages && typeof p.config.planImages === 'object') {
-      const cleaned = {};
-      for (const [lvl, entry] of Object.entries(p.config.planImages)) {
-        if (!entry || !entry.url) continue;
-        cleaned[lvl] = {
-          url: entry.url.startsWith('data:') ? '' : entry.url,
-          pxPerMeter: entry.pxPerMeter,
-          originPx: entry.originPx,
-          calibrated: !!entry.calibrated,
-          ...(entry.sourcePage ? { sourcePage: entry.sourcePage } : {}),
-          ...(entry.sourceName ? { sourceName: entry.sourceName } : {})
-        };
-      }
-      if (Object.keys(cleaned).length) out.config.planImages = cleaned;
-    }
-    if (S.extras && S.keepExtras) Object.assign(out, JSON.parse(JSON.stringify(S.extras)));
-    else if (S.extras && S.extras.assets) out.assets = S.extras.assets;
-    return out;
-  }
+  // Export du project.json : js/editorExport.js ; enregistrement, export du fichier et dialogue
+  // « Ouvrir » : js/editorSave.js. Les fonctions relais ci-dessous sont déclarées (donc utilisables
+  // partout dans ce fichier) et délèguent aux modules, créés à cet endroit.
+  const projectExport = EditorExport.create({
+    S, allLevelItems, levelMeta, polyBounds, r2,
+    CostEstimate: typeof CostEstimate !== 'undefined' ? CostEstimate : undefined
+  });
+  function toProjectJson(updated) { return projectExport.toProjectJson(updated); }
 
-  let saving = false;
-  function setSaveState(message, error = false) {
-    const state = $('ed-save-state');
-    state.classList.toggle('is-error', error);
-    state.dataset.state = error
-      ? 'error'
-      : !message
-        ? 'clean'
-        : /non enregistr|brouillon|attente/i.test(message)
-          ? 'dirty'
-          : /enregistr/i.test(message)
-            ? 'saved'
-            : 'info';
-    // Retour animé : coche à l'enregistrement, secousse en cas de refus (css/motion.css).
-    if (!message || !window.Motion) { state.textContent = message; return; }
-    if (error) Motion.error(state, message, $('btn-save'));
-    else if (/enregistr/i.test(message) && !/non enregistr/i.test(message)) Motion.success(state, message);
-    else Motion.swap(state, message);
-  }
-
-  function downloadProject() {
-    const blob = new Blob([JSON.stringify(toProjectJson(), null, 2)], { type: 'application/json' });
-    const link = document.createElement('a');
-    const url = URL.createObjectURL(blob);
-    link.href = url;
-    link.download = 'project.json';
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    toast('project.json exporté. Le fichier image du plan n’est pas inclus.');
-  }
-
-  async function save() {
-    if (saving) return null;
-    if (!allLevelItems('walls').length) { setSaveState('Tracez au moins un mur avant d’enregistrer.', true); return null; }
-    const slug = slugify(S.p.meta.slug || S.p.meta.name);
-    S.p.meta.slug = slug;
-    const tourBefore = tourState();
-    const shift = centerProject();
-    if (shift.dx || shift.dz) {
-      S.keepExtras = false; draw();
-      // Le recentrage déplace plan et caméras ensemble : un parcours à jour le reste.
-      if (tourBefore === 'fresh') S.p.tourPlanVersion = planVersionNow();
-    }
-    if (tourBefore === 'stale') toast('Attention : le parcours caméra ne correspond plus au plan (outil Caméras).', true);
-    const project = toProjectJson();
-    const submitted = JSON.stringify(project);
-    const planImage = S.planDataUrl;
-    saving = true;
-    const locks = ['btn-save', 'btn-preview', 'btn-new', 'btn-open', 'btn-import-villa'];
-    locks.forEach(id => { $(id).disabled = true; });
-    setSaveState('Enregistrement…');
-    try {
-      const res = await fetch('api/save-project', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ slug, project, planImage })
-      });
-      const result = await res.json().catch(() => null);
-      if (!res.ok || !result?.ok) {
-        if (res.status === 401 || res.status === 403) throw new Error('Session non autorisée. Reconnectez-vous dans l’espace privé.');
-        if ([404, 405, 501].includes(res.status)) throw new Error('Enregistrement serveur indisponible. Utilisez « Exporter le JSON ».');
-        throw new Error(result?.error || `Impossible d’enregistrer le projet (${res.status}).`);
-      }
-      const newerEdits = submitted !== JSON.stringify(toProjectJson(project.meta.updated)) || planImage !== S.planDataUrl;
-      if (result.planImage?.url && planImage && planImage === S.planDataUrl && S.p.config.planImage) {
-        S.p.config.planImage.url = result.planImage.url;
-        S.planDataUrl = null;
-      }
-      try { localStorage.setItem('lastProject', slug); } catch { /* stockage facultatif */ }
-      void clearServerDraft(slug);
-      S.dirty = newerEdits;
-      setSaveState(newerEdits ? 'Version enregistrée · nouvelles modifications en attente' : 'Projet enregistré');
-      return slug;
-    } catch (error) {
-      setSaveState(error instanceof TypeError ? 'Connexion au serveur perdue. Réessayez ou exportez le JSON.' : error.message, true);
-      S.dirty = true;
-      return null;
-    } finally {
-      saving = false;
-      locks.forEach(id => { $(id).disabled = false; });
-      $('ed-project-name').textContent = S.p.meta.name + (S.dirty ? ' •' : '');
-    }
-  }
-
-  async function openDialog() {
-    if (saving) return;
-    const dlg = $('dlg-open');
-    const list = $('dlg-open-list');
-    const status = $('dlg-open-status');
-    list.replaceChildren();
-    status.textContent = 'Chargement des projets…';
-    dlg.showModal();
-    try {
-      const response = await fetch('api/projects', { cache: 'no-store' });
-      if (!response.ok) throw new Error();
-      const items = await response.json();
-      status.textContent = items.length ? '' : 'Aucun projet enregistré pour l’instant.';
-      items.forEach(it => {
-        const button = document.createElement('button');
-        const title = document.createElement('span');
-        title.textContent = it.name;
-        const details = document.createElement('small');
-        details.textContent = `${it.slug} · ${new Date(it.updated).toLocaleDateString('fr-FR')}`;
-        button.append(title, details);
-        button.onclick = async () => {
-          if (list.getAttribute('aria-busy') === 'true' || !(await confirmLose())) return;
-          list.setAttribute('aria-busy', 'true');
-          status.textContent = 'Ouverture du projet…';
-          try {
-            const reply = await fetch(`projects/${encodeURIComponent(it.slug)}/project.json`, { cache: 'no-store' });
-            if (!reply.ok) throw new Error();
-            const data = await reply.json();
-            if (!dlg.open || !list.contains(button)) return;
-            data.meta = { ...data.meta, slug: it.slug, slugLocked: true };
-            loadProject(data, { keepExtras: true });
-            try { localStorage.setItem('lastProject', it.slug); } catch { /* stockage facultatif */ }
-            dlg.close();
-            toast('Projet ouvert : ' + it.name);
-          } catch { status.textContent = 'Impossible d’ouvrir ce projet. Réessayez ou importez un fichier.'; }
-          finally { list.removeAttribute('aria-busy'); }
-        };
-        list.appendChild(button);
-      });
-    } catch {
-      status.textContent = 'Liste indisponible. Réessayez ou importez un fichier project.json.';
-    }
-  }
+  const projectSaving = EditorSave.create({
+    S, $, allLevelItems, slugify, tourState, planVersionNow, centerProject, draw, toast, toProjectJson,
+    clearServerDraft, loadProject,
+    // confirmLose est déclarée plus bas : lue au moment de l'appel.
+    confirmLose: () => confirmLose()
+  });
+  function setSaveState(message, error = false) { return projectSaving.setSaveState(message, error); }
+  function downloadProject() { return projectSaving.downloadProject(); }
+  function save() { return projectSaving.save(); }
+  function openDialog() { return projectSaving.openDialog(); }
 
   let toastTimer = null;
   function toast(msg, warn) {

@@ -169,3 +169,35 @@ test('Caméras du parcours : ajout d’un point de vue au clic, annulable', () =
   ed.key('KeyZ', { ctrlKey: true });
   assert.equal(ed.api.S.p.tourWaypoints.length, count);
 });
+
+test('Enregistrement (Ctrl+S) : envoi au serveur, état « enregistré », puis refus de session signalé', async () => {
+  const ed = openEditor(demoProject('villa-serena'), { realHouseAuto: true });
+  const requests = [];
+  let reply = { status: 200, body: { ok: true, slug: 'villa-serena' } };
+  ed.sandbox.fetch = async (url, options = {}) => {
+    requests.push({ url, options });
+    return { ok: reply.status < 400, status: reply.status, json: async () => reply.body };
+  };
+  const state = ed.byId.get('ed-save-state');
+  const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+
+  ed.api.setTool('wall-ext');
+  ed.click(30, 30); ed.click(34, 30); ed.key('Escape');
+  ed.key('KeyS', { ctrlKey: true });
+  await settle(); await settle();
+  const saveCall = requests.find(r => r.url === 'api/save-project');
+  assert.ok(saveCall, 'POST api/save-project');
+  const sent = JSON.parse(saveCall.options.body);
+  assert.equal(sent.slug, 'villa-serena');
+  assert.equal(sent.project.walls.length, demoProject('villa-serena').walls.length + 1, 'le mur ajouté est envoyé');
+  assert.equal(state.dataset.state, 'saved');
+  assert.equal(ed.api.S.dirty, false);
+
+  reply = { status: 403, body: { error: 'refusé' } };
+  ed.click(30, 32); // sélection vide : rien ne change, on force simplement un nouvel envoi
+  ed.key('KeyS', { ctrlKey: true });
+  await settle(); await settle();
+  assert.equal(state.dataset.state, 'error');
+  assert.match(state.textContent, /Session non autorisée/);
+  assert.equal(ed.api.S.dirty, true, 'un échec garde le projet marqué modifié');
+});

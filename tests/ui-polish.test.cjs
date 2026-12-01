@@ -78,7 +78,7 @@ test('Fenêtre Estimation structurée en 3 onglets accessibles + bandeau récapi
 
   const editorJs = read('js/editor.js');
   assert.match(editorJs, /function updateStatusMetrics/);
-  assert.match(editorJs, /state\.dataset\.state\s*=/);
+  assert.match(read('js/editorSave.js'), /state\.dataset\.state\s*=/, 'l’état d’enregistrement est exposé (js/editorSave.js)');
 });
 
 test('Sélecteur d’apparence (Auto / Clair / Sombre) et contrastes AA préservés dans tokens.css', () => {
