@@ -299,7 +299,10 @@
         const w = c.w; c.w = c.d; c.d = w;
       }
       c.dims = 'local';
-      c.elev = Math.max(0, r2((f.y !== undefined ? f.y : f.h / 2) - f.h / 2));
+      // Élévation gardée au millimètre : arrondie au centimètre, elle s'ajoutait à l'arrondi de
+      // l'export (y = elev + h/2) et un meuble de hauteur impaire (h = 0,85) montait d'1 cm à chaque
+      // enregistrement. Au millimètre, y est restitué exactement.
+      c.elev = Math.max(0, Math.round(((f.y !== undefined ? f.y : f.h / 2) - f.h / 2) * 1000) / 1000);
       delete c.y;
       return c;
     });
