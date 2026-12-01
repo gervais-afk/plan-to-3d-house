@@ -150,7 +150,7 @@ test('ValidationPvPdf gère aussi les demandes de modification et les propositio
 });
 
 test('Câblage portail privé et cockpit : validationPvPdf autorisé côté client et déclenché dans clientDecisions', () => {
-  assert.match(read('js/workspace.js'), /'validationPvPdf'/);
+  assert.match(read('js/scriptManifest.js'), /'validationPvPdf'/);
   assert.match(read('server/privatePortal.js'), /'js\/validationPvPdf\.js'/);
   assert.match(read('index.html'), /id="approval-pv"/);
   assert.match(read('js/clientDecisions.js'), /ValidationPvPdf\.exportPDF/);

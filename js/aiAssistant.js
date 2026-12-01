@@ -157,18 +157,11 @@
     syncHistoryToServer(slug, msgs);
   }
 
-  // --- Listes blanches strictes des paramètres autorisés ---
-  const ALLOWED_AMBIANCES = new Set(['origin', 'pierre-chaux', 'beton-bois', 'villa-tropicale']);
-  const ALLOWED_FLOOR_FINISHES = new Set(['', 'oak', 'tile', 'concrete']);
-  const ALLOWED_FACADE_FINISHES = new Set(['', 'plaster', 'timber', 'stone']);
-  const ALLOWED_TOOLS = new Set([
-    'select', 'calibrate', 'wall-ext', 'wall-int', 'door', 'window', 'open',
-    'room-auto', 'room', 'room-poly', 'column', 'slab', 'stairwell', 'pergola',
-    'furniture', 'camera', 'annotate', 'measure'
-  ]);
-  const ALLOWED_TEMPLATES = new Set(['villa-f4', 'studio', 'villa-serena']);
-  const ALLOWED_PHASES = new Set(['ESQ', 'APS', 'APD', 'PC', 'DCE', 'EXE']);
-  const ALLOWED_STUDIO_TABS = new Set(['site', 'inpaint', 'transition', 'voiceover', 'pano360', 'bioclimatic', 'repro']);
+  // Listes blanches et lecture des balises d'action : js/assistantActions.js (testé sous Node).
+  const {
+    ALLOWED_AMBIANCES, ALLOWED_FLOOR_FINISHES, ALLOWED_FACADE_FINISHES, ALLOWED_TOOLS, ALLOWED_TEMPLATES,
+    ALLOWED_STUDIO_TABS, parseCartoucheParam
+  } = AssistantActions;
 
   function buildCrossPageUrl(pageFile, slug, actionId, param) {
     const targetSlug = slug || detectProjectSlug();
@@ -326,30 +319,6 @@
       pushSystemAssistantMessage(`Impossible d’exécuter le contrôle sécurité serveur : ${err.message || 'erreur réseau'}.`, true);
       return false;
     }
-  }
-
-  function parseCartoucheParam(paramStr) {
-    const out = {};
-    const pairs = String(paramStr || '').split(',').map(s => s.trim()).filter(Boolean);
-    for (const pair of pairs) {
-      const idx = pair.indexOf('=');
-      if (idx <= 0) continue;
-      const k = pair.slice(0, idx).trim();
-      const v = pair.slice(idx + 1).trim();
-      if (k === 'phase' && ALLOWED_PHASES.has(v.toUpperCase())) {
-        out.phase = v.toUpperCase();
-      } else if (k === 'revision' && /^[A-Z0-9._-]{1,16}$/i.test(v)) {
-        out.revision = v;
-      } else if (k === 'issueDate') {
-        if (v.toLowerCase() === 'today') out.issueDate = new Date().toISOString().slice(0, 10);
-        else if (/^\d{4}-\d{2}-\d{2}$/.test(v)) out.issueDate = v;
-      } else if (k === 'clientVisible' && (v === 'true' || v === 'false')) {
-        out.clientVisible = v === 'true';
-      } else if (k === 'budgetShared' && (v === 'true' || v === 'false')) {
-        out.budgetShared = v === 'true';
-      }
-    }
-    return out;
   }
 
   async function saveRevisionSnapshot(rawSlug, customLabel) {
@@ -2186,18 +2155,11 @@
   };
 
   function parseMessageActions(rawText) {
-    const actions = [];
-    const allowActions = !isClientPortalMode();
-    const cleaned = String(rawText || '').replace(/\[\[ACTION:([a-z0-9_]+)(?::([^|\]]{1,80}))?\|([^\]]{1,80})\]\]/gi, (_, idRaw, paramRaw, labelRaw) => {
-      const id = String(idRaw || '').toLowerCase();
-      const param = String(paramRaw || '').trim();
-      const dedupeKey = `${id}:${param}`;
-      if (allowActions && AGENT_ACTIONS[id] && !actions.some(a => `${a.id}:${a.param}` === dedupeKey)) {
-        actions.push({ id, param, label: String(labelRaw || AGENT_ACTIONS[id].defaultLabel).trim() });
-      }
-      return '';
-    }).trim();
-    return { cleaned, actions };
+    return AssistantActions.parseActionTags(rawText, {
+      allowActions: !isClientPortalMode(),
+      isKnown: id => Boolean(AGENT_ACTIONS[id]),
+      defaultLabel: id => AGENT_ACTIONS[id].defaultLabel
+    });
   }
 
   // --- Capture visuelle de la vue active & compression d'images importées ---

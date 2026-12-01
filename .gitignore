@@ -56,3 +56,6 @@ repomix-output.xml
 
 # Documents de travail locaux (dossiers clients exportés, plans reçus, exemples PDF) : jamais publiés
 /documents-locaux/
+
+# Brouillons automatiques de l'éditeur (purgés à l'enregistrement officiel)
+projects/**/.draft.json

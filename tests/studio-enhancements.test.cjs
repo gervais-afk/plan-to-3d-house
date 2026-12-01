@@ -416,7 +416,7 @@ test('editor.html, index.html, planBook.js et workspace.js exposent les 4 nouvea
   assert.ok(indexHtml.includes('id="atlas-bqe-xlsx"'));
   const planBook = fs.readFileSync(path.join(ROOT, 'js', 'planBook.js'), 'utf8');
   assert.ok(planBook.includes("id: 'sections2d'") && planBook.includes("id: 'roof2d'") && planBook.includes('TechnicalDrawings'));
-  const workspaceJs = fs.readFileSync(path.join(ROOT, 'js', 'workspace.js'), 'utf8');
+  const workspaceJs = fs.readFileSync(path.join(ROOT, 'js', 'scriptManifest.js'), 'utf8');
   assert.ok(workspaceJs.includes("'xlsxExport'") && workspaceJs.includes("'technicalDrawings'") && workspaceJs.includes("'variantComparator'"));
 });
 
@@ -621,7 +621,7 @@ test('studio.html, accueil.html, index.html, editor.html et workspace.js exposen
     assert.ok(editorHtml.includes(token), `editor.html doit contenir ${token}`);
   }
 
-  const workspaceJs = fs.readFileSync(path.join(ROOT, 'js', 'workspace.js'), 'utf8');
+  const workspaceJs = fs.readFileSync(path.join(ROOT, 'js', 'scriptManifest.js'), 'utf8');
   assert.ok(workspaceJs.includes("'apdDossier'") && workspaceJs.includes("'meetingMode'"));
 });
 
@@ -810,7 +810,7 @@ test('Suite IA Avancée : BioclimaticAudit, Panoramas 360°, endpoints serveur, 
   for (const token of ['css/cockpit.css', 'id="btn-ai-studio"', 'id="rg-open-ai-studio"', 'id="dlg-ai-studio"']) {
     assert.ok(indexHtml.includes(token), `index.html doit contenir ${token}`);
   }
-  const workspaceJs = fs.readFileSync(path.join(ROOT, 'js', 'workspace.js'), 'utf8');
+  const workspaceJs = fs.readFileSync(path.join(ROOT, 'js', 'scriptManifest.js'), 'utf8');
   assert.ok(workspaceJs.includes("'bioclimaticAudit'") && workspaceJs.includes("'aiStudioSuite'"));
 });
 

@@ -30,15 +30,22 @@ Les murs, pièces et meubles portent `level` (0 = RDC, 1 = étage). `projectLoad
 
 ## Modules JavaScript (`js/`)
 
+Pas d'étape de build : les scripts sont des fichiers classiques, chargés dans l'ordre fixé par **`js/scriptManifest.js`**, source unique :
+
+- `editor.html` : ses balises `<script>` sont générées entre les repères `scripts:editor` par `node tools/sync-scripts.cjs` (ne pas les modifier à la main) ;
+- `index.html` / `accueil.html` : `js/workspace.js` charge à la demande les groupes `visitCommon`, `cover`, `three` et `viewer`.
+
+Ajouter un script : l'inscrire dans le groupe voulu du manifeste (après les scripts dont il utilise les globals au chargement), lancer `node tools/sync-scripts.cjs` si c'est l'éditeur, et l'ajouter à la liste des fichiers autorisés aux invités dans `server/privatePortal.js` si la visite le charge. `tests/script-manifest.test.cjs` vérifie la synchronisation, l'accès des invités et l'ordre : un script qui utilise un global fourni plus tard échoue, sauf usage différé déclaré dans `deferredUses`.
+
 | Domaine | Modules |
 |---|---|
 | **Visite 3D** | `scene.js`, `realism.js`, `scrollTour.js`, `walkController.js`, `stairTransition.js`, `minimap.js`, `renderStudio.js`, `assets.js`, `app.js` (orchestrateur), `home.js`, `workspace.js`, `presentMode.js` |
 | **Chargement et génération** | `projectLoader.js` (HouseAuto), `houseDataCore.js`, `data.js` (Villa Serena par défaut), `autoFurnish.js`, `multiLevelAlign.js` |
-| **Éditeur** | `editor.js` (expose `window.EditorAPI`), `editorAI.js` (lecture du plan par IA), `editorEstimate.js`, `editorAdvanced.js`, `editorPremium.js`, `planCleanup.js` |
+| **Éditeur** | `editor.js` (expose `window.EditorAPI`), `editorGeometry.js` (géométrie pure : murs, aimantation, testée sous Node), `editorAI.js` (lecture du plan par IA), `editorEstimate.js`, `editorAdvanced.js`, `editorPremium.js`, `planCleanup.js` |
 | **Contrôles** | `habitability.js`, `rplus1Checker.js`, `codeCompliance.js`, `aiTopology.js`, `fidelityCheck.js` |
 | **Estimation** | `costEstimate.js` (FCFA, lots, bordereau, béton armé et HA) |
 | **Documents client** | `apsGenerator.js`, `clientBrochurePremium.js`, `clientBrochure.js`, `planBook.js` (cahier de plans A3), `presentationPlan.js`, `sheetClassifier.js` |
-| **IA** | `aiEnhance.js` (sublimation), `aiPrompt.js`, `aiSequence.js` |
+| **IA** | `aiEnhance.js` (sublimation), `aiPrompt.js`, `aiSequence.js`, `aiAssistant.js` (assistant), `assistantActions.js` (listes blanches et lecture des actions proposées par l’assistant, testées sous Node) |
 | **Analyse et export** | `vectorization.js`, `structuralAnalysis.js`, `bimExport.js`, `bioclimaticAnalysis.js`, `smartAnnotations.js`, `variantGenerator.js`, `versionComparison.js`, `realtimeCollaboration.js`, `architectCopilot.js`, `sketchRecognition.js` — API dans [api-modules.md](api-modules.md) |
 | **Client** | `clientTools.js`, `clientFinishes.js`, `clientVariants.js`, `clientFeedback.js`, `clientDecisions.js`, `solarStudy.js`, `solarOptions.js` |
 

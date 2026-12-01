@@ -377,7 +377,7 @@ test('Devis PDF : exposé dans l’éditeur, le cockpit 3D, le livret de réunio
   assert.ok(read('js/home.js').includes("el('sheet-export-devis')"), 'js/home.js branche l’export de la fiche projet');
 
   // Chargement et autorisation côté portail privé
-  assert.match(read('js/workspace.js'), /'costEstimate', 'xlsxExport', 'devisPdf'/, 'le shell charge le devis sur toutes les vues');
+  assert.match(read('js/scriptManifest.js'), /'costEstimate', 'xlsxExport', 'devisPdf'/, 'le shell charge le devis sur toutes les vues');
   assert.match(read('server/privatePortal.js'), /'js\/devisPdf\.js'/, 'le portail autorise le module du devis pour les invités');
 });
 
@@ -420,7 +420,7 @@ test('Partage du budget : booléen explicite, rédaction serveur et masquage des
   assert.match(editor, /if \(typeof p\.meta\.budgetShared !== 'boolean'\) p\.meta\.budgetShared = false;/,
     'Le partage doit être normalisé à false au chargement du dossier');
   const assistant = read('js/aiAssistant.js');
-  assert.match(assistant, /k === 'budgetShared'/, 'L’assistant doit savoir écrire le drapeau');
+  assert.match(read('js/assistantActions.js'), /k === 'budgetShared'/, 'L’assistant doit savoir écrire le drapeau (lecture du cartouche)');
   assert.match(assistant, /Partager l’enveloppe budgétaire \(devis PDF\) avec le client invité/,
     'Le jalon cartouche du chat doit exposer la case de partage');
 

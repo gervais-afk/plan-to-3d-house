@@ -215,6 +215,7 @@ function createEditorSandbox() {
     window: windowObj,
     document,
     PdfIdentity,
+    EditorGeometry: require('../js/editorGeometry.js'),
     CostEstimate,
     Habitability,
     Image: class { set src(_) {} },

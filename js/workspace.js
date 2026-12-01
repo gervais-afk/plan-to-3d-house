@@ -12,10 +12,8 @@
     ['wp', 'variant', 'retours'].some(key => fragment.has(key));
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const knownViews = ['cover', 'visit', 'dossier', 'estimate', 'gallery'];
-  const common = ['motion', 'houseDataCore', 'viewOrder', 'deliverableGate', 'plateOverlay', 'costEstimate', 'xlsxExport', 'devisPdf', 'technicalDrawings', 'variantComparator', 'pdfIdentity', 'deliverableChecklist', 'apdDossier', 'meetingMode', 'bioclimaticAudit', 'validationPvPdf', 'confirmDialog'];
-  const viewer = ['icons', 'data', 'projectLoader', 'scene', 'variantState', 'solarStudy', 'realism', 'assets', 'presentationPlan',
-    'renderStudio', 'aiSequence', 'scrollTour', 'walkController', 'minimap', 'clientFinishes', 'solarOptions', 'clientTools', 'clientVariants',
-    'clientDecisions', 'clientFeedback', 'woodGrain', 'clientBrochure', 'sheetClassifier', 'planBook', 'aiPrompt', 'fidelityCheck', 'gateReviewUI', 'aiStudioSuite', 'app', 'presentMode'];
+  // Listes ordonnées des scripts : js/scriptManifest.js (chargé juste avant ce fichier).
+  const { groups: scriptGroups } = window.ScriptManifest;
   const scripts = new Map();
   const status = el('workspace-status');
   let active = 'cover';
@@ -39,8 +37,8 @@
     }).catch(error => { scripts.delete(src); throw error; }));
     return scripts.get(src);
   }
-  async function load(names) {
-    for (const name of names) await script(`js/${name}.js`);
+  async function load(sources) {
+    for (const src of sources) await script(src);
   }
   async function documentAt(path) {
     const address = new URL(path, url);
@@ -61,7 +59,7 @@
     }
     // Start loading the project data after the static editorial content has appeared.
     if (active !== 'visit') message('');
-    await load([...common, 'coverImage', 'home']);
+    await load([...scriptGroups.visitCommon, ...scriptGroups.cover]);
     await window.ProjectCoverReady;
   }
 
@@ -82,12 +80,11 @@
       markup = el('visit-workspace');
       markup.hidden = active !== 'visit';
     }
-    await load(common);
-    await script('assets/vendor/three/three.min.js');
-    const extras = ['GLTFLoader.js', 'RGBELoader.js', 'RoomEnvironment.js'];
+    await load(scriptGroups.visitCommon);
+    await load(scriptGroups.three);
     // Le plan et la scène de base restent utilisables si un module de réalisme est indisponible.
-    await Promise.allSettled(extras.map(name => script(`assets/vendor/three/${name}`)));
-    await load(viewer);
+    await Promise.allSettled(scriptGroups.threeExtras.map(src => script(src)));
+    await load(scriptGroups.viewer);
     if (!window.startProjectViewer?.()) throw new Error('Le moteur 3D n’a pas démarré');
     viewerReady = true;
     document.body.dataset.viewerReady = '';

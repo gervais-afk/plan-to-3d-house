@@ -31,7 +31,7 @@ test('ConfirmDialog expose ask() et toast() et est autorisé dans le portail pri
   assert.match(portalServer, /'js\/confirmDialog\.js'/);
   assert.match(portalServer, /'js\/themeToggle\.js'/);
 
-  const workspace = read('js/workspace.js');
+  const workspace = read('js/scriptManifest.js');
   assert.match(workspace, /'confirmDialog'/);
 });
 
