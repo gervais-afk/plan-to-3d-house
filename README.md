@@ -33,6 +33,7 @@ Projets d'exemple : `villa-serena` (plain-pied, plan de l'ingénieur Dollar), `r
 | [docs/architecture.md](docs/architecture.md) | Pages, données d'un projet, modules, routes du serveur |
 | [docs/api-modules.md](docs/api-modules.md) | API des modules d'analyse et d'export |
 | [docs/verification.md](docs/verification.md) | Tests et script de vérification |
+| [docs/feuille-de-route.md](docs/feuille-de-route.md) | Suite de la restructuration : méthode, étapes prioritaires et points de vigilance |
 | [docs/reprise-assistant.md](docs/reprise-assistant.md) | Règles pour un assistant IA qui reprend le projet, prompt prêt à coller dans Google AI Studio, et `node tools/ai-context.js` qui assemble ce contexte en un fichier |
 | [DESIGN.md](DESIGN.md) | Charte graphique |
 | [design.html](design.html) | Charte vivante : palette, typographie, composants, états, composition du dossier (`css/polish.css`, `css/designSystem.css`) |
