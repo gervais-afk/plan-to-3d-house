@@ -83,7 +83,7 @@ Tu reprends le développement d'ArchiCam Studio, une application web d'architect
 
 ## Où en est le projet
 - Livré : chaîne complète brief → plan → livrables (APS, devis PDF + xlsx, cahier A3, catalogue, APD), devis estimatif dans le cockpit et dans le portail, partage explicite de l'enveloppe budgétaire.
-- Livré côté design : barre d'outils groupée par tâches (quatre grappes `role="group"` nommées) dans un panneau unifié sans carte imbriquée, HUD apaisé, densité mobile ≤ 430 px, portail en tableau, dock du cockpit sur deux lignes de 601 à 879 px (plancher 150 px sur l'action en R+1 et `.dock-free` préservé), rangée unique élargie de 880 à 1080 px (`calmCockpit.css` aligné à 879 px), banc d'essai et audit de contraste clair + sombre (`qa.html`), accueil dossier mesuré de 741 à 1024 px.
+- Livré côté design : barre d'outils groupée par tâches (quatre grappes `role="group"` nommées) dans un panneau unifié sans carte imbriquée, HUD apaisé, densité mobile ≤ 430 px, portail en tableau, dock du cockpit sur deux lignes de 601 à 879 px (plancher 150 px sur l'action en R+1 et `.dock-free` préservé), rangée unique élargie de 880 à 1080 px (`cockpit.css` aligné à 879 px), banc d'essai et audit de contraste clair + sombre (`qa.html`), accueil dossier mesuré de 741 à 1024 px.
 
 ## Comment je veux que tu travailles
 - Commence par un diagnostic court : ce que tu as compris, ce que tu vas toucher, ce que tu refuses de toucher.

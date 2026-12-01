@@ -134,7 +134,7 @@
 
 /*
  * Pont de compatibilité : noms historiques encore lus par les modules
- * editorAdvanced.css et editorPremium.css. Ils pointent vers la palette
+ * les sections outils avancés et premium de editor.css. Ils pointent vers la palette
  * éditoriale, de sorte qu'aucun gris Tailwind ne réapparaisse dans l'éditeur.
  */
 :root {
