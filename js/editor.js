@@ -149,29 +149,14 @@
   // ---------------------------------------------------------------------------
   // OUTILS GÉOMÉTRIQUES
   // ---------------------------------------------------------------------------
-  const round = (v, s = 0.01) => Math.round(Math.round(v / s) * s * 1000) / 1000;
-  const r2 = v => Math.round(v * 100) / 100;
-  const wallLen = w => Math.hypot(w.to[0] - w.from[0], w.to[1] - w.from[1]);
+  // Géométrie pure : js/editorGeometry.js (testée sous Node). Ici, seules les conversions écran ↔ plan
+  // et les fonctions qui lisent l'état de l'éditeur.
+  const { round, r2, wallLen, slugify, projectOnWall, polyBounds } = EditorGeometry;
   const toScreen = (x, z) => ({ x: x * S.view.scale + S.view.ox, y: z * S.view.scale + S.view.oy });
   const toWorld = (sx, sy) => ({ x: (sx - S.view.ox) / S.view.scale, z: (sy - S.view.oy) / S.view.scale });
-  const slugify = s => (s || 'projet').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'projet';
-
-  function projectOnWall(w, pt) {
-    const ax = w.from[0], az = w.from[1];
-    const dx = w.to[0] - ax, dz = w.to[1] - az;
-    const L2 = dx * dx + dz * dz || 1;
-    let t = ((pt.x - ax) * dx + (pt.z - az) * dz) / L2;
-    t = Math.max(0, Math.min(1, t));
-    const px = ax + dx * t, pz = az + dz * t;
-    return { t, at: t * Math.sqrt(L2), dist: Math.hypot(pt.x - px, pt.z - pz), x: px, z: pz };
-  }
 
   const roomArea = r => (r.poly ? polygonArea(r.poly) : (r.bounds.xMax - r.bounds.xMin) * (r.bounds.zMax - r.bounds.zMin));
   const roomLabelPoint = r => (r.poly ? polygonLabelPoint(r.poly) : { x: (r.bounds.xMin + r.bounds.xMax) / 2, z: (r.bounds.zMin + r.bounds.zMax) / 2 });
-  function polyBounds(poly) {
-    const xs = poly.map(p => p[0]), zs = poly.map(p => p[1]);
-    return { xMin: Math.min(...xs), xMax: Math.max(...xs), zMin: Math.min(...zs), zMax: Math.max(...zs) };
-  }
   function roomPath(r) {
     ctx.beginPath();
     if (r.poly) r.poly.forEach((p, i) => { const s = toScreen(p[0], p[1]); i ? ctx.lineTo(s.x, s.y) : ctx.moveTo(s.x, s.y); });
@@ -179,44 +164,15 @@
     ctx.closePath();
   }
 
-  function nearestWall(pt, maxDist) {
-    let best = null;
-    S.p.walls.forEach(w => {
-      const pr = projectOnWall(w, pt);
-      if (pr.dist <= maxDist && (!best || pr.dist < best.pr.dist)) best = { w, pr };
-    });
-    return best;
-  }
+  function nearestWall(pt, maxDist) { return EditorGeometry.nearestWall(S.p.walls, pt, maxDist); }
 
-  // Aimantation : extrémités de murs, alignements intelligents, grille 5 cm
+  // Aimantation : extrémités de murs, alignements intelligents, grille 5 cm (tolérance : 12 px à l'écran)
   function snapPoint(pt, from, opts = {}) {
-    let x = pt.x, z = pt.z;
-    const guides = [];
-    if (opts.free || !S.snapEnabled) {
-      if (opts.recordGuides) S.guides = [];
-      return { x: r2(x), z: r2(z) };
-    }
-    const tol = 12 / S.view.scale;
-    let snapped = false;
-    for (const w of S.p.walls) {
-      for (const e of [w.from, w.to]) {
-        if (Math.hypot(e[0] - x, e[1] - z) < tol) { x = e[0]; z = e[1]; snapped = true; break; }
-      }
-      if (snapped) break;
-    }
-    if (!snapped) {
-      x = round(x, 0.05);
-      z = round(z, 0.05);
-      // alignement sur les extrémités existantes (même X ou même Z)
-      for (const w of S.p.walls) for (const e of [w.from, w.to]) {
-        if (Math.abs(e[0] - pt.x) < tol) { x = e[0]; guides.push({ axis: 'x', v: e[0], from: e[1], to: pt.z }); }
-        if (Math.abs(e[1] - pt.z) < tol) { z = e[1]; guides.push({ axis: 'z', v: e[1], from: e[0], to: pt.x }); }
-      }
-      // murs orthogonaux par défaut
-      if (from && !opts.diagonal) { if (Math.abs(x - from.x) > Math.abs(z - from.z)) z = from.z; else x = from.x; }
-    }
+    const { point, guides } = EditorGeometry.snapPoint(pt, from, {
+      walls: S.p.walls, tolerance: 12 / S.view.scale, free: Boolean(opts.free || !S.snapEnabled), diagonal: opts.diagonal
+    });
     if (opts.recordGuides) S.guides = guides;
-    return { x: r2(x), z: r2(z) };
+    return point;
   }
 
   // ---------------------------------------------------------------------------
