@@ -734,6 +734,10 @@ async function generateEditorialBrief(project, { geminiClient = null, rootDir = 
 // ============================================================================
 // 5. CRÉATION AUTOMATIQUE DE VARIANTES A / B CHIFFRÉES
 // ============================================================================
+// Standings reconnus par js/costEstimate.js (STANDINGS) : A = essentiel, B = standing.
+const STANDING_A = 'ordinaire';
+const STANDING_B = 'haut';
+
 function buildABVariants(project, { costEstimate = null } = {}) {
   if (!project || typeof project !== 'object' || !Array.isArray(project.walls) || !Array.isArray(project.rooms)) {
     throw Object.assign(new Error('Le projet doit contenir des murs et des pièces pour créer les Variantes A / B.'), { status: 400 });
@@ -745,7 +749,7 @@ function buildABVariants(project, { costEstimate = null } = {}) {
   if (!snapA.config) snapA.config = {};
   snapA.config.wallHeight = round2(Math.min(Number(snapA.config.wallHeight) || 2.8, 2.8));
   if (!snapA.estimate || typeof snapA.estimate !== 'object') snapA.estimate = {};
-  snapA.estimate.standing = 'economique';
+  snapA.estimate.standing = STANDING_A;
 
   // Variante B : Standing & Confort bioclimatique (baies +20 %, hauteur +20 cm, pergola/terrasse si absente)
   const snapB = JSON.parse(JSON.stringify(baseCopy));
@@ -758,7 +762,7 @@ function buildABVariants(project, { costEstimate = null } = {}) {
     Object.assign(patchedB, withPergola);
   }
   if (!patchedB.estimate || typeof patchedB.estimate !== 'object') patchedB.estimate = {};
-  patchedB.estimate.standing = 'standing';
+  patchedB.estimate.standing = STANDING_B;
 
   const calcBudget = (snap, standing) => {
     if (costEstimate && typeof costEstimate.estimate === 'function') {
@@ -771,12 +775,12 @@ function buildABVariants(project, { costEstimate = null } = {}) {
       } catch { /* fallback estimation ratio */ }
     }
     const hab = (snap.rooms || []).filter(r => r && r.habitable !== false).reduce((s, r) => s + roomArea(r), 0);
-    const rate = standing === 'standing' ? 420000 : 285000;
+    const rate = standing === STANDING_B ? 420000 : 285000;
     return Math.round(hab * rate);
   };
 
-  const budgetA = calcBudget(snapA, 'economique');
-  const budgetB = calcBudget(patchedB, 'standing');
+  const budgetA = calcBudget(snapA, STANDING_A);
+  const budgetB = calcBudget(patchedB, STANDING_B);
   const habA = round2((snapA.rooms || []).filter(r => r && r.habitable !== false).reduce((s, r) => s + roomArea(r), 0));
   const habB = round2((patchedB.rooms || []).filter(r => r && r.habitable !== false).reduce((s, r) => s + roomArea(r), 0));
   const annexA = round2((snapA.rooms || []).filter(r => r && r.habitable === false).reduce((s, r) => s + roomArea(r), 0));

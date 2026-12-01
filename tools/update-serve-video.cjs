@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const servePath = path.join(__dirname, '..', 'serve.js');
+const servePath = path.join(__dirname, '..', 'server', 'routes', 'aiVideo.js');
 let code = fs.readFileSync(servePath, 'utf8');
 
 const oldClips = `const VIDEO_MODEL = 'bytedance/seedance-2.5-flash';
@@ -121,4 +121,4 @@ if (normalize(code).includes(normalize(oldSubmitSearch))) {
 }
 
 fs.writeFileSync(servePath, code, 'utf8');
-console.log('✓ serve.js mis à jour avec succès.');
+console.log('✓ server/routes/aiVideo.js mis à jour avec succès.');
