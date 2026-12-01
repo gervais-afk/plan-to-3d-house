@@ -97,6 +97,7 @@ function loadEditorSandbox() {
     },
     SheetClassifier,
     EditorGeometry: require('../js/editorGeometry.js'),
+    EditorTour: require('../js/editorTour.js'),
     fetch: async () => ({ ok: false, json: async () => ({}) })
   };
   windowObj.window = windowObj;

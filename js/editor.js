@@ -1558,102 +1558,12 @@
   // ---------------------------------------------------------------------------
   // CAMÉRAS DU PARCOURS (tourWaypoints)
   // ---------------------------------------------------------------------------
-  const isEye = wp => wp.pos[1] < 3;
-  function generateCameras() {
-    const clone = JSON.parse(JSON.stringify(toProjectJson()));
-    delete clone.tourWaypoints;
-    delete clone.renderShots;
-    clone.config = Object.assign({ doorHeight: 2.1, windowHeight: 1.25, windowSill: 0.95 }, clone.config);
-    normalizeHouseData(clone);
-    HouseAuto.complete(clone);
-    return clone.tourWaypoints;
-  }
-  /** Empreinte actuelle du plan (tous niveaux), à comparer à celle mémorisée avec le parcours. */
-  const planVersionNow = () => HouseAuto.geometryVersion(toProjectJson());
-  /** 'fresh' : parcours fait sur ce plan ; 'stale' : le plan a changé depuis ; 'unknown' : parcours ancien, jamais daté. */
-  function tourState() {
-    if (!S.p.tourWaypoints || !S.p.tourWaypoints.length) return 'none';
-    if (!S.p.tourPlanVersion) return 'unknown';
-    return S.p.tourPlanVersion === planVersionNow() ? 'fresh' : 'stale';
-  }
-  function setGeneratedTour() {
-    S.p.tourWaypoints = generateCameras();
-    S.p.tourPlanVersion = planVersionNow();
-  }
-  function ensureCameras() {
-    if (S.p.tourWaypoints && S.p.tourWaypoints.length) return;
-    if (!S.p.walls.length) return;
-    setGeneratedTour();
-  }
-  function cameraHandles(wp) {
-    const dx = wp.look[0] - wp.pos[0], dz = wp.look[2] - wp.pos[2], l = Math.hypot(dx, dz) || 1;
-    const r = Math.min(1.6, Math.max(0.9, l));
-    return { pos: { x: wp.pos[0], z: wp.pos[2] }, look: { x: wp.pos[0] + (dx / l) * r, z: wp.pos[2] + (dz / l) * r }, dir: { x: dx / l, z: dz / l } };
-  }
-  function drawCameras() {
-    const list = S.p.tourWaypoints;
-    if (!list) return;
-    const k = S.view.scale;
-    // trajet (étapes à hauteur d'homme)
-    ctx.strokeStyle = 'rgba(37,99,235,0.55)';
-    ctx.lineWidth = 2;
-    ctx.setLineDash([6, 4]);
-    ctx.beginPath();
-    let started = false;
-    list.forEach(wp => { if (!isEye(wp)) return; const s = toScreen(wp.pos[0], wp.pos[2]); started ? ctx.lineTo(s.x, s.y) : ctx.moveTo(s.x, s.y); started = true; });
-    ctx.stroke();
-    ctx.setLineDash([]);
-    list.forEach((wp, i) => {
-      const hnd = cameraHandles(wp);
-      const s = toScreen(hnd.pos.x, hnd.pos.z);
-      const sel = isSel('camera', wp);
-      if (isEye(wp)) {
-        // cône de vision
-        const half = ((wp.fov || 60) * Math.PI) / 360 * 1.3;
-        const ang = Math.atan2(hnd.dir.z, hnd.dir.x);
-        ctx.fillStyle = sel ? 'rgba(217,119,6,0.22)' : 'rgba(37,99,235,0.14)';
-        ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.arc(s.x, s.y, 1.3 * k, ang - half, ang + half); ctx.closePath(); ctx.fill();
-        const l = toScreen(hnd.look.x, hnd.look.z);
-        ctx.strokeStyle = sel ? '#d97706' : '#2563eb'; ctx.lineWidth = 1.5;
-        ctx.beginPath(); ctx.moveTo(s.x, s.y); ctx.lineTo(l.x, l.y); ctx.stroke();
-        ctx.fillStyle = sel ? '#d97706' : '#2563eb';
-        ctx.beginPath(); ctx.moveTo(l.x, l.y - 6); ctx.lineTo(l.x + 6, l.y); ctx.lineTo(l.x, l.y + 6); ctx.lineTo(l.x - 6, l.y); ctx.closePath(); ctx.fill();
-        ctx.beginPath(); ctx.arc(s.x, s.y, 9, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = '#fff'; ctx.font = '700 10px Inter, Arial'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText(String(i + 1), s.x, s.y + 0.5);
-      } else {
-        ctx.fillStyle = sel ? '#d97706' : 'rgba(75,85,99,0.75)';
-        ctx.beginPath(); ctx.arc(s.x, s.y, 6, 0, Math.PI * 2); ctx.fill();
-        label(`${i + 1} ↑ ${wp.label || ''}`, s.x, s.y - 14, 9, '#4b5563', 600);
-      }
-    });
-  }
-  function cameraHit(pt) {
-    const list = S.p.tourWaypoints || [];
-    const tol = 11 / S.view.scale;
-    for (let i = list.length - 1; i >= 0; i--) {
-      const hnd = cameraHandles(list[i]);
-      if (isEye(list[i]) && Math.hypot(pt.x - hnd.look.x, pt.z - hnd.look.z) < tol) return { wp: list[i], part: 'look' };
-      if (Math.hypot(pt.x - hnd.pos.x, pt.z - hnd.pos.z) < tol) return { wp: list[i], part: 'pos' };
-    }
-    return null;
-  }
-  function addCamera(pt) {
-    ensureCameras();
-    const list = S.p.tourWaypoints;
-    if (!list) return;
-    commit();
-    let idx = S.sel && S.sel.kind === 'camera' ? list.indexOf(S.sel.obj) + 1 : list.findIndex(w => /ENVOL/i.test(w.label || ''));
-    if (idx < 0) idx = list.length;
-    const prev = list[idx - 1] || list[0];
-    const dx = pt.x - prev.pos[0], dz = pt.z - prev.pos[2], l = Math.hypot(dx, dz) || 1;
-    const room = roomAt(pt.x, pt.z);
-    const r = room && S.p.rooms.find(x => x.id === room);
-    const wp = { pos: [r2(pt.x), 1.65, r2(pt.z)], look: [r2(pt.x + (dx / l) * 3), 1.3, r2(pt.z + (dz / l) * 3)], fov: 62, label: r ? r.name : 'ÉTAPE' };
-    if (room) wp.room = room;
-    list.splice(idx, 0, wp);
-    select({ kind: 'camera', obj: wp });
-  }
+  // Caméras du parcours : js/editorTour.js (testé sous Node).
+  const { isEye, generateCameras, planVersionNow, tourState, setGeneratedTour, ensureCameras, cameraHandles, drawCameras, cameraHit, addCamera } = EditorTour.create({
+    S, ctx, toScreen, isSel, label, toProjectJson, commit, select, roomAt, r2,
+    HouseAuto: typeof HouseAuto !== 'undefined' ? HouseAuto : undefined,
+    normalizeHouseData: typeof normalizeHouseData !== 'undefined' ? normalizeHouseData : undefined
+  });
 
   function roomAt(x, z) {
     const r = S.p.rooms.find(r => roomContains(r, x, z));
