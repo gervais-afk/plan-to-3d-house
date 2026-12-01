@@ -8,7 +8,7 @@ const { randomBytes, createHash } = require('node:crypto');
 const { spawn } = require('node:child_process');
 
 const { createPortal } = require('../server/privatePortal');
-const { copyServerModules } = require('./helpers/copyTree.cjs');
+const { copyServerModules, copyTree } = require('./helpers/copyTree.cjs');
 
 const source = path.resolve(__dirname, '..');
 const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'portail-test-'));
@@ -55,8 +55,7 @@ function fixture(root) {
   for (const file of ['serve.js', 'server/privatePortal.js', 'server/feedbackStore.js', 'server/decisionStore.js', 'server/presentationStore.js', 'server/cabinetStore.js', 'portal.html', 'accueil.html', 'studio.html', 'index.html', 'editor.html']) fs.copyFileSync(path.join(source, file), path.join(root, file));
   fs.mkdirSync(path.join(root, 'js'), { recursive: true });
   for (const file of ['variantState.js', 'data.js', 'coverImage.js', 'workspace.js', 'devisPdf.js']) fs.copyFileSync(path.join(source, 'js', file), path.join(root, 'js', file));
-  fs.mkdirSync(path.join(root, 'css'));
-  fs.copyFileSync(path.join(source, 'css', 'visite.css'), path.join(root, 'css', 'visite.css'));
+  copyTree(path.join(source, 'css'), path.join(root, 'css'));
   for (const project of ['plan-a', 'plan-b']) {
     const dir = path.join(root, 'projects', project);
     fs.mkdirSync(path.join(dir, 'generated', 'renders'), { recursive: true });
@@ -206,7 +205,12 @@ test('Invitations : portée projet, rôles, accès direct, expiration et révoca
   for (const src of ['js/scriptManifest.js', ...groups.visitCommon, ...groups.cover, ...groups.viewer]) {
     assert.equal((await reader.request('/' + src)).status, 200, `le client invité reçoit ${src}`);
   }
-  assert.equal((await reader.request('/css/visite.css')).status, 200);
+  // Même rendu que l'architecte : chaque feuille liée par l'accueil et la visite est servie à l'invité.
+  for (const page of ['index.html', 'accueil.html']) {
+    const sheets = [...fs.readFileSync(path.join(source, page), 'utf8').matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map(m => m[1]);
+    assert.ok(sheets.includes('css/cockpit.css') || page === 'accueil.html', 'index.html charge cockpit.css');
+    for (const href of sheets) assert.equal((await reader.request('/' + href)).status, 200, `le client invité reçoit ${href} (${page})`);
+  }
   assert.equal((await reader.request('/?project=plan-b')).status, 403, 'la racine ne contourne pas la portée de l’invitation');
   const projectResponse = await reader.request(a + '/project.json');
   assert.equal(projectResponse.status, 200);
