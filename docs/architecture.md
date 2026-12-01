@@ -44,7 +44,9 @@ Les murs, pièces et meubles portent `level` (0 = RDC, 1 = étage). `projectLoad
 
 Limite connue : `realtimeCollaboration.js` gère les sessions en mémoire, sans transport réseau ; ce n'est pas encore une collaboration multi-postes.
 
-## Serveur local (`serve.js`)
+## Serveur local (`serve.js` + `server/`)
+
+`serve.js` est le point d'entrée (routes HTTP et fichiers statiques). Les modules qu'il charge sont dans `server/` : stockages JSON par projet (`cabinetStore`, `decisionStore`, `feedbackStore`, `presentationStore`, `planchesStore`, `variantsStore`, `revisionsStore`), portail privé (`privatePortal`) et IA (`geminiClient`, `aiDesignEngine`). Ni `serve.js` ni `server/` ne sont servis comme fichiers statiques.
 
 | Route | Rôle |
 |---|---|

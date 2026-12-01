@@ -298,7 +298,7 @@ function buildSynthesizedPlan(program, aiHints = null) {
   };
 }
 
-async function generatePlanFromBrief(brief, { geminiClient = null, rootDir = __dirname } = {}) {
+async function generatePlanFromBrief(brief, { geminiClient = null, rootDir = path.resolve(__dirname, '..') } = {}) {
   const cleanBrief = cleanText(brief, 1200);
   if (!cleanBrief) throw Object.assign(new Error('Décrivez votre programme architectural (surface, pièces, style…).'), { status: 400 });
 
@@ -513,7 +513,7 @@ function parseDeterministicPatchOps(instruction) {
   return ops;
 }
 
-async function computeNaturalLanguagePatch(project, instruction, { geminiClient = null, rootDir = __dirname } = {}) {
+async function computeNaturalLanguagePatch(project, instruction, { geminiClient = null, rootDir = path.resolve(__dirname, '..') } = {}) {
   const cleanInst = cleanText(instruction, 600);
   if (!cleanInst) throw Object.assign(new Error('Précisez la modification à appliquer sur le plan.'), { status: 400 });
   if (!project || typeof project !== 'object') throw Object.assign(new Error('Plan projet requis.'), { status: 400 });
@@ -690,7 +690,7 @@ function computeComplianceAutoFix(project) {
 // ============================================================================
 // 4. RÉDACTION & INJECTION DU PARTI ARCHITECTURAL, SOUS-TITRE & DESCRIPTION
 // ============================================================================
-async function generateEditorialBrief(project, { geminiClient = null, rootDir = __dirname, tone = 'agence' } = {}) {
+async function generateEditorialBrief(project, { geminiClient = null, rootDir = path.resolve(__dirname, '..'), tone = 'agence' } = {}) {
   if (!project || typeof project !== 'object') throw Object.assign(new Error('Dossier projet requis.'), { status: 400 });
   const rooms = Array.isArray(project.rooms) ? project.rooms : [];
   const habitableRooms = rooms.filter(r => r && r.habitable !== false);

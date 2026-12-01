@@ -11,9 +11,9 @@ const CostEstimate = require('../js/costEstimate.js');
 const XlsxExport = require('../js/xlsxExport.js');
 const TechnicalDrawings = require('../js/technicalDrawings.js');
 const VariantComparator = require('../js/variantComparator.js');
-const variantsStore = require('../variantsStore.js');
-const feedbackStore = require('../feedbackStore.js');
-const revisionsStore = require('../revisionsStore.js');
+const variantsStore = require('../server/variantsStore.js');
+const feedbackStore = require('../server/feedbackStore.js');
+const revisionsStore = require('../server/revisionsStore.js');
 const ApdDossier = require('../js/apdDossier.js');
 
 const SAMPLE_PROJECT = {
@@ -88,7 +88,8 @@ function makeSandbox(t) {
     for (const s of servers.reverse()) await s.close();
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
-  for (const f of ['serve.js', 'geminiClient.js', 'aiDesignEngine.js', 'privatePortal.js', 'feedbackStore.js', 'decisionStore.js', 'presentationStore.js', 'cabinetStore.js', 'variantsStore.js', 'revisionsStore.js', 'planchesStore.js', 'portal.html', 'accueil.html', 'studio.html', 'index.html', 'editor.html']) {
+  fs.mkdirSync(path.join(root, 'server'), { recursive: true });
+  for (const f of ['serve.js', 'server/geminiClient.js', 'server/aiDesignEngine.js', 'server/privatePortal.js', 'server/feedbackStore.js', 'server/decisionStore.js', 'server/presentationStore.js', 'server/cabinetStore.js', 'server/variantsStore.js', 'server/revisionsStore.js', 'server/planchesStore.js', 'portal.html', 'accueil.html', 'studio.html', 'index.html', 'editor.html']) {
     fs.copyFileSync(path.join(ROOT, f), path.join(root, f));
   }
   fs.mkdirSync(path.join(root, 'js'));
@@ -706,7 +707,7 @@ test('Cinématographie lente, vie extérieure et prompts vidéo IA sont correcte
 // ============================================================================
 test('Suite IA Avancée : BioclimaticAudit, Panoramas 360°, endpoints serveur, RBAC et interface complète', async t => {
   const BioclimaticAudit = require('../js/bioclimaticAudit.js');
-  const geminiClient = require('../geminiClient.js');
+  const geminiClient = require('../server/geminiClient.js');
 
   assert.equal(geminiClient.TEXT_MODEL, 'gemini-4-hydrogen');
   assert.equal(geminiClient.TTS_MODEL, 'gemini-3.8-flash-lite-tts');
@@ -966,7 +967,7 @@ test('Atelier & IHM universelle : typographie, transitions GPU-only et palette �
 // 13. ASSISTANT CHAT IA EN STREAMING (/api/ai/assistant + TIROIR + RBAC)
 // ============================================================================
 test('Assistant Chat IA : endpoint /api/ai/assistant, validation, RBAC portail et intégration 4 vues', async t => {
-  const geminiClient = require('../geminiClient.js');
+  const geminiClient = require('../server/geminiClient.js');
   assert.equal(typeof geminiClient.streamAssistantChat, 'function', 'geminiClient doit exporter streamAssistantChat');
 
   const sb = makeSandbox(t);

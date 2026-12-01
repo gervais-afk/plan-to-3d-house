@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
-const { projectPattern } = require('./js/variantState');
+const { projectPattern } = require('../js/variantState');
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const mediaPattern = /^projects\/([a-z0-9-]{1,60})\/generated\/(images|renders)\/([a-z0-9_-]+\.(?:jpe?g|png|webp))$/i;

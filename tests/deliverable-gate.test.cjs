@@ -51,7 +51,8 @@ function httpJson(port, method, urlPath, body) {
 
 async function startTempServer(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'archicam-gate-'));
-  for (const file of ['serve.js', 'privatePortal.js', 'feedbackStore.js', 'decisionStore.js', 'presentationStore.js', 'cabinetStore.js']) {
+  fs.mkdirSync(path.join(dir, 'server'), { recursive: true });
+  for (const file of ['serve.js', 'server/privatePortal.js', 'server/feedbackStore.js', 'server/decisionStore.js', 'server/presentationStore.js', 'server/cabinetStore.js']) {
     fs.copyFileSync(path.join(ROOT, file), path.join(dir, file));
   }
   fs.mkdirSync(path.join(dir, 'js'), { recursive: true });

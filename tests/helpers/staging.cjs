@@ -37,7 +37,8 @@ async function start() {
     fs.rmSync(root, { recursive: true, force: true });
   };
   try {
-    for (const name of ['serve.js', 'privatePortal.js', 'feedbackStore.js', 'decisionStore.js', 'presentationStore.js', 'cabinetStore.js', 'accueil.html', 'index.html', 'editor.html', 'portal.html', 'js', 'css']) {
+    fs.mkdirSync(path.join(root, 'server'), { recursive: true });
+    for (const name of ['serve.js', 'server/privatePortal.js', 'server/feedbackStore.js', 'server/decisionStore.js', 'server/presentationStore.js', 'server/cabinetStore.js', 'accueil.html', 'index.html', 'editor.html', 'portal.html', 'js', 'css']) {
       copy(path.join(source, name), path.join(root, name));
     }
     copy(path.join(source, 'assets/fonts'), path.join(root, 'assets/fonts'));

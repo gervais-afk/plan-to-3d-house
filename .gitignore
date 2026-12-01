@@ -41,3 +41,15 @@ projects/**/temp*
 # Sessions, invitations, profil et logo local du cabinet (.cabinet/logo.png)
 .private-portal/
 .cabinet/
+
+# Rapport produit par node verify_all.js
+verification_report.json
+
+# Exports et archives de travail (assistants IA, revues, patchs ponctuels)
+repomix-output.xml
+/*.zip
+/*.patch
+/arena-*/
+/fichiers_pour_ai_studio/
+/PROJET_POUR_AI_STUDIO.md
+/prepare_ai_studio.cjs

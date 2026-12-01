@@ -11,7 +11,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { safePath } = require('./privatePortal');
-const SheetClassifier = require('./js/sheetClassifier');
+const SheetClassifier = require('../js/sheetClassifier');
 
 const SLUG_RE = /^[a-z0-9-]{1,60}$/i;
 const ID_RE = /^pl-[0-9a-f-]{8,64}$/i;

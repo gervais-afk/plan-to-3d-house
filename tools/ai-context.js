@@ -63,7 +63,7 @@ function build() {
   parts.push('**Mode d’emploi.** Collez la section « Prompt de reprise » ci-dessous, puis joignez ce');
   parts.push('fichier entier comme contexte, ou collez-le à la suite. Pour une tâche précise, ajoutez');
   parts.push('le fichier concerné (`css/polish.css` pour la mise en page, `js/app.js` pour le cockpit,');
-  parts.push('`privatePortal.js` pour le portail) : ils sont trop longs pour tenir ici sans noyer le reste.');
+  parts.push('`server/privatePortal.js` pour le portail) : ils sont trop longs pour tenir ici sans noyer le reste.');
   parts.push('');
   parts.push('## Sommaire');
   parts.push('');
