@@ -4,7 +4,7 @@ Base Git confirmée : `97f9ca7` (`gervais-afk/plan-to-3d-house`, branche `main`)
 
 ## Lot 1 — Fiche « Informations du projet » + perte de meta.description
 
-- **Commit** : `d7295d0` (`livraison/lot-1.patch`)
+- **Commit** : `d7295d0` (historique git ; ancien `livraison/lot-1.patch`)
 - **Résumé** :
   - Ajout du bouton « Informations du projet » (`#btn-project-info`) dans la barre d'outils de `editor.html` et du dialogue `#dlg-project-info` réutilisant directement `projectPanel()` quelle que soit la sélection courante (mur, ouverture, pièce, caméra…).
   - Ajout du champ multiligne « Description » (`meta.description`, `<textarea>`) dans `projectPanel()` et inclusion de `description` dans `toProjectJson()` afin que le réenregistrement de `residence-verandas` (et de tout autre projet) ne l'efface plus.
@@ -24,7 +24,7 @@ Base Git confirmée : `97f9ca7` (`gervais-afk/plan-to-3d-house`, branche `main`)
 
 ## Lot 2 — Fin des cas particuliers residence-verandas
 
-- **Commit** : `a027e93` (`livraison/lot-2.patch`)
+- **Commit** : `a027e93` (historique git ; ancien `livraison/lot-2.patch`)
 - **Résumé** :
   - `js/home.js` : la galerie accepte désormais `config.planImage.url` dans le sous-dossier `planches/` ; la liseuse d'édition fonctionne pour tout projet déclarant `edition` (plus réservée à `residence-verandas`) ; lien de téléchargement direct uniquement si `edition.bookFile` existe (nommé `<slug>-cahier-de-plans.pdf`), sinon bouton déclenchant `PlanBook.exportBook()` qui nomme le PDF `<slug>-cahier-de-plans.pdf`.
   - `js/app.js` : bannière FCFA dans la galerie ouverte à tout projet ; lien PDF du mode présentation piloté par `edition.bookFile` ou repli vers `PlanBook.exportBook` ; export CSV nommé `${PROJECT_SLUG}-bqe.csv`.

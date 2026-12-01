@@ -58,7 +58,8 @@ node verify_all.js
 ├── css/, assets/  # styles, polices, modèles 3D, jsPDF
 ├── projects/      # un dossier par maison : project.json, plan, generated/
 ├── tests/         # tests Node (node --test)
-├── serve.js       # serveur local : projets, galerie, relais OpenRouter, portail
+├── serve.js       # serveur local (point d’entrée) : routes, fichiers statiques
+├── server/        # modules serveur : stockages JSON (*Store.js), portail privé, clients IA
 ├── verify_all.js  # vérification complète
 └── start.bat      # lancement en un clic
 ```

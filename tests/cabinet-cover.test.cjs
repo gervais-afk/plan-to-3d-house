@@ -4,7 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const { test } = require('node:test');
-const cabinet = require('../cabinetStore');
+const cabinet = require('../server/cabinetStore');
 
 function crc32(buffer) {
   let crc = 0xffffffff;

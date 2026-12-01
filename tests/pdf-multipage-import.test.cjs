@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const SheetClassifier = require('../js/sheetClassifier');
-const planchesStore = require('../planchesStore');
+const planchesStore = require('../server/planchesStore');
 
 const ROOT = path.resolve(__dirname, '..');
 

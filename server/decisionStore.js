@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID, createHash } = require('node:crypto');
-const schema = require('./js/variantState');
+const schema = require('../js/variantState');
 const { channelStorage, readItems, writeItems, fail } = require('./feedbackStore');
 
 function open(projects, project, channel) {

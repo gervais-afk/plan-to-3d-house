@@ -23,7 +23,7 @@ test('Design : css/polish.css chargé en dernier sur les cinq vues, invités com
   }
 
   // Le portail fermé ne doit pas servir une page à moitié stylée.
-  const portal = read('privatePortal.js');
+  const portal = read('server/privatePortal.js');
   const viewerFiles = /const viewerFiles = new Set\(\[([\s\S]*?)\]\);/.exec(portal)?.[1] || '';
   const publicFiles = /const publicFiles = new Set\(\[([\s\S]*?)\]\);/.exec(portal)?.[1] || '';
   assert.match(viewerFiles, /css\/polish\.css/, 'les invités reçoivent la couche de finitions');
@@ -361,7 +361,7 @@ test('Banc d’essai : cadre à largeur choisie et contrastes WCAG calculés en 
   assert.match(read('js/qa.js'), /Contrast\.extractSchemes/, 'js/qa.js lit les deux schémas depuis css/tokens.css');
 
   // Réservé à l'atelier : ni invité, ni page publique du portail.
-  const portal = read('privatePortal.js');
+  const portal = read('server/privatePortal.js');
   assert.doesNotMatch(portal, /'qa\.html'/, 'le banc d’essai n’est pas servi aux invités');
   assert.match(read('design.html'), /href="qa\.html"/, 'la charte mène au banc d’essai');
 });

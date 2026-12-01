@@ -1,21 +1,21 @@
-// Serveur statique minimal (alternative à serve.py quand Python n'est pas installé) : node serve.js
+// Serveur de l'atelier (fichiers statiques + API) : node serve.js — modules serveur dans server/
 const http = require('http');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFile } = require('node:child_process');
 const { randomUUID, createHash } = require('node:crypto');
-const feedbackStore = require('./feedbackStore');
-const decisionStore = require('./decisionStore');
-const presentationStore = require('./presentationStore');
-const cabinetStore = require('./cabinetStore');
+const feedbackStore = require('./server/feedbackStore');
+const decisionStore = require('./server/decisionStore');
+const presentationStore = require('./server/presentationStore');
+const cabinetStore = require('./server/cabinetStore');
 let planchesStore = null;
-try { planchesStore = require('./planchesStore'); } catch { /* fixtures isolées sans planchesStore.js */ }
+try { planchesStore = require('./server/planchesStore'); } catch { /* fixtures isolées sans planchesStore.js */ }
 let variantsStore = null;
-try { variantsStore = require('./variantsStore'); } catch { /* fixtures isolées sans variantsStore.js */ }
+try { variantsStore = require('./server/variantsStore'); } catch { /* fixtures isolées sans variantsStore.js */ }
 let revisionsStore = null;
-try { revisionsStore = require('./revisionsStore'); } catch { /* fixtures isolées sans revisionsStore.js */ }
-const { createPortal, safePath } = require('./privatePortal');
+try { revisionsStore = require('./server/revisionsStore'); } catch { /* fixtures isolées sans revisionsStore.js */ }
+const { createPortal, safePath } = require('./server/privatePortal');
 let DeliverableGate = null;
 try { DeliverableGate = require('./js/deliverableGate'); } catch { /* fixtures isolées sans js/deliverableGate.js */ }
 let PdfIdentity = null;
@@ -33,9 +33,9 @@ try { BioclimaticAudit = require('./js/bioclimaticAudit'); } catch { /* fixtures
 let CostEstimate = null;
 try { CostEstimate = require('./js/costEstimate'); } catch { /* fixtures isolées sans js/costEstimate.js */ }
 let geminiClient = null;
-try { geminiClient = require('./geminiClient'); } catch { /* fixtures isolées sans geminiClient.js */ }
+try { geminiClient = require('./server/geminiClient'); } catch { /* fixtures isolées sans geminiClient.js */ }
 let aiDesignEngine = null;
-try { aiDesignEngine = require('./aiDesignEngine'); } catch { /* fixtures isolées sans aiDesignEngine.js */ }
+try { aiDesignEngine = require('./server/aiDesignEngine'); } catch { /* fixtures isolées sans aiDesignEngine.js */ }
 
 const PORT = Number(process.env.PORT) || 8000;
 const ROOT = fs.realpathSync(__dirname);
@@ -3884,6 +3884,8 @@ http.createServer((req, res) => {
   if (!nativeRelative || nativeRelative.startsWith('..' + path.sep) || nativeRelative === '..' || path.isAbsolute(nativeRelative)) { res.writeHead(403); return res.end(); }
   const relative = nativeRelative.split(path.sep).join('/');
   if (!safePath(relative)) { res.writeHead(404); return res.end(); }
+  // Le code serveur (serve.js, server/) n'est jamais servi comme fichier statique.
+  if (relative === 'serve.js' || relative === 'server' || relative.startsWith('server/')) { res.writeHead(404); return res.end(); }
   const urlPath = '/' + relative;
   const access = portal.enabled ? portal.guard(req, res, requestUrl, relative) : {};
   if (!access) return;

@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { spawn } = require('node:child_process');
-const planchesStore = require('../planchesStore');
+const planchesStore = require('../server/planchesStore');
 
 const ROOT = path.resolve(__dirname, '..');
 
@@ -186,7 +186,8 @@ function request(port, method, urlPath, { headers = {}, body = null } = {}) {
 
 function copyFixtureServer() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'archicam-srv-planches-'));
-  for (const file of ['serve.js', 'privatePortal.js', 'planchesStore.js', 'feedbackStore.js', 'decisionStore.js', 'presentationStore.js', 'cabinetStore.js']) {
+  fs.mkdirSync(path.join(dir, 'server'), { recursive: true });
+  for (const file of ['serve.js', 'server/privatePortal.js', 'server/planchesStore.js', 'server/feedbackStore.js', 'server/decisionStore.js', 'server/presentationStore.js', 'server/cabinetStore.js']) {
     fs.copyFileSync(path.join(ROOT, file), path.join(dir, file));
   }
   fs.mkdirSync(path.join(dir, 'js'), { recursive: true });

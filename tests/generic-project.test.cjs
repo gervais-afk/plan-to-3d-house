@@ -9,7 +9,8 @@ const { spawn } = require('node:child_process');
 const ROOT = path.resolve(__dirname, '..');
 
 function copyServerWorkspace(tmpDir) {
-  for (const file of ['serve.js', 'privatePortal.js', 'feedbackStore.js', 'decisionStore.js', 'presentationStore.js', 'cabinetStore.js']) {
+  fs.mkdirSync(path.join(tmpDir, 'server'), { recursive: true });
+  for (const file of ['serve.js', 'server/privatePortal.js', 'server/feedbackStore.js', 'server/decisionStore.js', 'server/presentationStore.js', 'server/cabinetStore.js']) {
     fs.copyFileSync(path.join(ROOT, file), path.join(tmpDir, file));
   }
   fs.mkdirSync(path.join(tmpDir, 'js'), { recursive: true });

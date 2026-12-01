@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
-const schema = require('./js/variantState');
+const schema = require('../js/variantState');
 
 const directoryName = '.client-feedback';
 const maxNotes = 100;

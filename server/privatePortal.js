@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash, randomBytes, randomUUID, timingSafeEqual } = require('node:crypto');
-const { projectPattern, label, channelPattern } = require('./js/variantState');
+const { projectPattern, label, channelPattern } = require('../js/variantState');
 const decisionStore = require('./decisionStore');
 
 const directory = '.private-portal';

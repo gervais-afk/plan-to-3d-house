@@ -27,7 +27,7 @@ test('ConfirmDialog expose ask() et toast() et est autorisé dans le portail pri
   assert.equal(typeof ConfirmDialog.ask, 'function');
   assert.equal(typeof ConfirmDialog.toast, 'function');
 
-  const portalServer = read('privatePortal.js');
+  const portalServer = read('server/privatePortal.js');
   assert.match(portalServer, /'js\/confirmDialog\.js'/);
   assert.match(portalServer, /'js\/themeToggle\.js'/);
 

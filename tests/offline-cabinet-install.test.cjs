@@ -8,7 +8,7 @@ const path = require('node:path');
 const zlib = require('node:zlib');
 const { spawn } = require('node:child_process');
 
-const cabinetStore = require('../cabinetStore.js');
+const cabinetStore = require('../server/cabinetStore.js');
 
 const ROOT = path.join(__dirname, '..');
 
@@ -144,7 +144,8 @@ test('Lot 9 — Logo cabinet dans .cabinet/logo.png, migration automatique et ro
   assert.deepEqual(fs.readFileSync(path.join(tmp, '.cabinet', 'logo.png')), samplePng);
 
   // 2. Test HTTP complet en mode portail privé
-  for (const f of ['serve.js', 'cabinetStore.js', 'privatePortal.js', 'decisionStore.js', 'feedbackStore.js', 'presentationStore.js', 'planchesStore.js']) {
+  fs.mkdirSync(path.join(tmp, 'server'), { recursive: true });
+  for (const f of ['serve.js', 'server/cabinetStore.js', 'server/privatePortal.js', 'server/decisionStore.js', 'server/feedbackStore.js', 'server/presentationStore.js', 'server/planchesStore.js']) {
     fs.copyFileSync(path.join(ROOT, f), path.join(tmp, f));
   }
   fs.mkdirSync(path.join(tmp, 'js'), { recursive: true });

@@ -54,8 +54,9 @@ function makeSandbox(t) {
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
-  for (const f of ['serve.js', 'geminiClient.js', 'aiDesignEngine.js', 'privatePortal.js', 'feedbackStore.js',
-    'decisionStore.js', 'presentationStore.js', 'cabinetStore.js', 'variantsStore.js', 'revisionsStore.js', 'planchesStore.js']) {
+  fs.mkdirSync(path.join(root, 'server'), { recursive: true });
+  for (const f of ['serve.js', 'server/geminiClient.js', 'server/aiDesignEngine.js', 'server/privatePortal.js', 'server/feedbackStore.js',
+    'server/decisionStore.js', 'server/presentationStore.js', 'server/cabinetStore.js', 'server/variantsStore.js', 'server/revisionsStore.js', 'server/planchesStore.js']) {
     fs.copyFileSync(path.join(ROOT, f), path.join(root, f));
   }
   fs.mkdirSync(path.join(root, 'js'));
@@ -376,7 +377,7 @@ test('Devis PDF : exposé dans l’éditeur, le cockpit 3D, le livret de réunio
 
   // Chargement et autorisation côté portail privé
   assert.match(read('js/workspace.js'), /'costEstimate', 'xlsxExport', 'devisPdf'/, 'le shell charge le devis sur toutes les vues');
-  assert.match(read('privatePortal.js'), /'js\/devisPdf\.js'/, 'le portail autorise le module du devis pour les invités');
+  assert.match(read('server/privatePortal.js'), /'js\/devisPdf\.js'/, 'le portail autorise le module du devis pour les invités');
 });
 
 // ============================================================================

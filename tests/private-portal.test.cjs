@@ -7,7 +7,7 @@ const net = require('node:net');
 const { randomBytes, createHash } = require('node:crypto');
 const { spawn } = require('node:child_process');
 
-const { createPortal } = require('../privatePortal');
+const { createPortal } = require('../server/privatePortal');
 
 const source = path.resolve(__dirname, '..');
 const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'portail-test-'));
@@ -50,7 +50,8 @@ async function serve(root, variables = {}) {
 }
 
 function fixture(root) {
-  for (const file of ['serve.js', 'privatePortal.js', 'feedbackStore.js', 'decisionStore.js', 'presentationStore.js', 'cabinetStore.js', 'portal.html', 'accueil.html', 'studio.html', 'index.html', 'editor.html']) fs.copyFileSync(path.join(source, file), path.join(root, file));
+  fs.mkdirSync(path.join(root, 'server'), { recursive: true });
+  for (const file of ['serve.js', 'server/privatePortal.js', 'server/feedbackStore.js', 'server/decisionStore.js', 'server/presentationStore.js', 'server/cabinetStore.js', 'portal.html', 'accueil.html', 'studio.html', 'index.html', 'editor.html']) fs.copyFileSync(path.join(source, file), path.join(root, file));
   fs.mkdirSync(path.join(root, 'js'));
   for (const file of ['variantState.js', 'data.js', 'coverImage.js', 'workspace.js', 'devisPdf.js']) fs.copyFileSync(path.join(source, 'js', file), path.join(root, 'js', file));
   fs.mkdirSync(path.join(root, 'css'));

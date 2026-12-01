@@ -17,7 +17,7 @@ let cachedSdk = null;
 let cachedClient = null;
 let cachedKey = '';
 
-function resolveGeminiKey(rootDir = __dirname) {
+function resolveGeminiKey(rootDir = path.resolve(__dirname, '..')) {
   if (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim()) {
     return process.env.GEMINI_API_KEY.trim();
   }
@@ -33,11 +33,11 @@ function resolveGeminiKey(rootDir = __dirname) {
   return '';
 }
 
-function isConfigured(rootDir = __dirname) {
+function isConfigured(rootDir = path.resolve(__dirname, '..')) {
   return Boolean(resolveGeminiKey(rootDir));
 }
 
-async function getClient(rootDir = __dirname) {
+async function getClient(rootDir = path.resolve(__dirname, '..')) {
   const apiKey = resolveGeminiKey(rootDir);
   if (!apiKey) {
     const err = new Error('Clé GEMINI_API_KEY non configurée sur le serveur.');
@@ -140,7 +140,7 @@ async function generateSpeechWav({ text, voiceName = 'Charon', style = 'Voix d�
   return { wavBuffer, voiceName: safeVoice, model: TTS_MODEL };
 }
 
-async function streamAssistantChat({ messages = [], systemInstruction = '', imageDataUrl = '', onChunk = null, rootDir = __dirname }) {
+async function streamAssistantChat({ messages = [], systemInstruction = '', imageDataUrl = '', onChunk = null, rootDir = path.resolve(__dirname, '..') }) {
   const ai = await getClient(rootDir);
   const sanitized = (Array.isArray(messages) ? messages : [])
     .slice(-24)

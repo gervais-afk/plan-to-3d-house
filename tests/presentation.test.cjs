@@ -4,7 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 const ViewOrder = require('../js/viewOrder');
-const presentation = require('../presentationStore');
+const presentation = require('../server/presentationStore');
 
 function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'presentation-test-'));
