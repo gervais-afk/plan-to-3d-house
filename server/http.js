@@ -60,6 +60,7 @@ function readBody(req, res, limit, cb) {
   });
 }
 
+// Écrit dans un fichier temporaire voisin puis renomme : un arrêt brutal ne laisse jamais un fichier à moitié écrit.
 function atomicFile(file, data) {
   const temp = path.join(path.dirname(file), `.${randomUUID()}.tmp`);
   try {
@@ -70,10 +71,28 @@ function atomicFile(file, data) {
   }
 }
 
+function writeJsonAtomic(file, value) {
+  atomicFile(file, JSON.stringify(value, null, 2));
+}
+
+/**
+ * Lit, modifie puis réécrit un manifeste de médias ({ version, items }) d'un seul tenant.
+ * Tout est synchrone : aucune autre requête ne peut s'intercaler entre la lecture et l'écriture.
+ * À appeler APRÈS toute attente (IA, FFmpeg…), jamais avec un manifeste lu avant.
+ */
+function updateManifest(file, change) {
+  let manifest = { version: 1, items: [] };
+  if (fs.existsSync(file)) manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!manifest || !Array.isArray(manifest.items)) throw new Error('Manifeste invalide.');
+  const result = change(manifest);
+  writeJsonAtomic(file, manifest);
+  return result;
+}
+
 function sendJson(res, status, body) {
   if (res.headersSent) return;
   res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(body));
 }
 
-module.exports = { TYPES, readOptionalJsonBody, readBody, atomicFile, sendJson };
+module.exports = { TYPES, readOptionalJsonBody, readBody, atomicFile, writeJsonAtomic, updateManifest, sendJson };

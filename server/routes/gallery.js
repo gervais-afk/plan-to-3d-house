@@ -4,7 +4,7 @@ const path = require('path');
 const presentationStore = require('../presentationStore');
 const DeliverableGate = require('../../js/deliverableGate');
 const { projectSlug, ensureProjectMedia, isAiItem, isDeliverableEligible, ROOT, PROJECTS } = require('../context');
-const { readBody, atomicFile, sendJson } = require('../http');
+const { readBody, atomicFile, writeJsonAtomic, sendJson } = require('../http');
 
 // Enregistrement des rendus HD dans le dossier du projet actif.
 function saveRender(req, res, url) {
@@ -23,7 +23,7 @@ function saveRender(req, res, url) {
       const slug = projectSlug(url.searchParams.get('project'));
       const media = ensureProjectMedia(slug);
       fs.mkdirSync(media.renders, { recursive: true });
-      fs.writeFileSync(path.join(media.renders, name), Buffer.from(m[2], 'base64'));
+      atomicFile(path.join(media.renders, name), Buffer.from(m[2], 'base64'));
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, path: `${media.prefix}renders/${name}` }));
     } catch (e) {
@@ -266,7 +266,7 @@ function saveGenerated(req, res, url) {
       const file = `${media.prefix}images/${id}.${ext}`;
       const imageBuffer = Buffer.from(match[2], 'base64');
       fs.mkdirSync(media.images, { recursive: true });
-      fs.writeFileSync(path.join(media.images, `${id}.${ext}`), imageBuffer);
+      atomicFile(path.join(media.images, `${id}.${ext}`), imageBuffer);
       const measuredSize = imageDimensionsFromBuffer(imageBuffer);
       const validDim = value => {
         const n = Number(value);
@@ -308,7 +308,7 @@ function saveGenerated(req, res, url) {
         item.book = eligible && previous.book === true;
         manifest.items[index] = item;
       } else manifest.items.push(item);
-      fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+      writeJsonAtomic(manifestPath, manifest);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: true, item }));
     } catch (e) {

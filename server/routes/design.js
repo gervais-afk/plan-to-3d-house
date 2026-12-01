@@ -136,12 +136,14 @@ function editorialBriefApi(req, res, urlPath, access = {}) {
       }
       let applied = false;
       if (mode === 'apply') {
-        // N'injecte QUE les champs éditoriaux (jamais client, localisation, phase, indice ou date)
-        if (!diskProject.meta || typeof diskProject.meta !== 'object') diskProject.meta = {};
-        if (draft.subtitle) diskProject.meta.subtitle = draft.subtitle;
-        if (draft.parti) diskProject.meta.parti = draft.parti;
-        if (draft.description) diskProject.meta.description = draft.description;
-        atomicFile(projectFile, JSON.stringify(diskProject, null, 2));
+        // N'injecte QUE les champs éditoriaux (jamais client, localisation, phase, indice ou date).
+        // Relu juste avant l'écriture : l'appel IA a pu durer et le dossier être enregistré entre-temps.
+        const { project: latest } = readProjectJsonSafe(slug);
+        if (!latest.meta || typeof latest.meta !== 'object') latest.meta = {};
+        if (draft.subtitle) latest.meta.subtitle = draft.subtitle;
+        if (draft.parti) latest.meta.parti = draft.parti;
+        if (draft.description) latest.meta.description = draft.description;
+        atomicFile(projectFile, JSON.stringify(latest, null, 2));
         applied = true;
       }
       return sendJson(res, 200, { ok: true, slug, mode, applied, source, draft });

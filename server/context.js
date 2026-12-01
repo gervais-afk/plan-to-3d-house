@@ -4,7 +4,8 @@ const path = require('path');
 const cabinetStore = require('./cabinetStore');
 const DeliverableGate = require('../js/deliverableGate');
 const { createPortal, safePath } = require('./privatePortal');
-const { sendJson, readBody } = require('./http');
+const { sendJson, readBody, writeJsonAtomic } = require('./http');
+const { migrateProject } = require('./projectSchema');
 
 const ROOT = fs.realpathSync(path.join(__dirname, '..'));
 const PROJECTS = path.join(ROOT, 'projects');
@@ -74,10 +75,10 @@ function ensureProjectMedia(slug) {
           item[key] = item[key].replace(/^assets\/generated\//, media.prefix).replace(/^assets\/renders\//, `${media.prefix}renders/`);
         }
       }
-      fs.writeFileSync(media.manifest, JSON.stringify(manifest, null, 2));
+      writeJsonAtomic(media.manifest, manifest);
     }
   }
-  if (!fs.existsSync(media.manifest)) fs.writeFileSync(media.manifest, JSON.stringify({ version: 1, items: [] }, null, 2));
+  if (!fs.existsSync(media.manifest)) writeJsonAtomic(media.manifest, { version: 1, items: [] });
   return media;
 }
 
@@ -216,7 +217,7 @@ function readProjectJsonSafe(rawSlug) {
   if (!projectFile.startsWith(path.resolve(PROJECTS) + path.sep) || !fs.existsSync(projectFile)) {
     throw Object.assign(new Error('Dossier projet introuvable.'), { status: 404 });
   }
-  const project = JSON.parse(fs.readFileSync(projectFile, 'utf8'));
+  const project = migrateProject(JSON.parse(fs.readFileSync(projectFile, 'utf8')));
   return { slug, projectFile, project };
 }
 

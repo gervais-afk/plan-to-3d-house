@@ -7,6 +7,7 @@ const variantsStore = require('../variantsStore');
 const revisionsStore = require('../revisionsStore');
 const { projectSlug, ensureProjectMedia, projectCover, projectProblem, ROOT, PROJECTS, portal } = require('../context');
 const { readBody, atomicFile, sendJson } = require('../http');
+const { migrateProject } = require('../projectSchema');
 const { summarizeProjectMetrics } = require('./assistant');
 
 function listProjects(res, only) {
@@ -64,8 +65,11 @@ function saveProject(req, res) {
   }
   return readBody(req, res, 40 * 1024 * 1024, data => {
     if (portal.enabled && portal.roleForProject(req) !== 'architect') return sendJson(res, 403, { error: 'Votre session architecte n’est plus active.' });
-    const { slug, project, planImage } = data || {};
+    const { slug, planImage } = data || {};
     if (typeof slug !== 'string' || !/^[a-z0-9-]{1,60}$/.test(slug)) return sendJson(res, 422, { error: 'Choisissez un identifiant de projet valide.' });
+    let project;
+    try { project = migrateProject(data?.project); }
+    catch (error) { return sendJson(res, error.status || 422, { error: error.message }); }
     const problem = projectProblem(project);
     if (problem) return sendJson(res, 422, { error: problem });
     const dir = path.join(PROJECTS, slug);
