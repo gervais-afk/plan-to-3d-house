@@ -201,3 +201,34 @@ test('Enregistrement (Ctrl+S) : envoi au serveur, état « enregistré », puis 
   assert.match(state.textContent, /Session non autorisée/);
   assert.equal(ed.api.S.dirty, true, 'un échec garde le projet marqué modifié');
 });
+
+test('Brouillon automatique : programmé après une modification, effacé par l’enregistrement officiel', async () => {
+  const ed = openEditor(demoProject('villa-serena'), { realHouseAuto: true });
+  const requests = [];
+  const stored = new Map();
+  ed.sandbox.fetch = async (url, options = {}) => {
+    requests.push({ url, method: options.method || 'GET', body: options.body });
+    return { ok: true, status: 200, json: async () => ({ ok: true, slug: 'villa-serena' }) };
+  };
+  ed.sandbox.localStorage = { getItem: key => stored.get(key) ?? null, setItem: (k, v) => stored.set(k, v), removeItem: k => stored.delete(k) };
+  const timers = [];
+  ed.sandbox.setTimeout = (fn, delay) => { timers.push({ fn, delay }); return timers.length; };
+  ed.sandbox.clearTimeout = () => {};
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+
+  ed.api.setTool('wall-ext');
+  ed.click(30, 30); ed.click(34, 30); ed.key('Escape');
+  const draftTimer = timers.filter(t => t.delay === 4000).at(-1);
+  assert.ok(draftTimer, 'brouillon programmé à 4 s');
+  draftTimer.fn();
+  await settle(); await settle();
+  const post = requests.find(r => r.url === 'api/projects/villa-serena/draft' && r.method === 'POST');
+  assert.ok(post, 'brouillon envoyé au serveur');
+  assert.equal(JSON.parse(post.body).project.walls.length, demoProject('villa-serena').walls.length + 1);
+  assert.ok(stored.has('archicam_draft_villa-serena'), 'copie locale');
+
+  ed.key('KeyS', { ctrlKey: true });
+  await settle(); await settle(); await settle();
+  assert.ok(requests.some(r => r.url === 'api/projects/villa-serena/draft' && r.method === 'DELETE'), 'brouillon serveur effacé');
+  assert.ok(!stored.has('archicam_draft_villa-serena'), 'copie locale effacée');
+});
