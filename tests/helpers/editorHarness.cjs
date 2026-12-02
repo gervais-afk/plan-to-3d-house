@@ -17,7 +17,7 @@ const CostEstimate = require('../../js/costEstimate.js');
 const Habitability = require('../../js/habitability.js');
 
 /** Mini DOM suffisant pour exécuter js/editor.js dans node:vm sans navigateur. */
-function createEditorSandbox({ realHouseAuto = false } = {}) {
+function createEditorSandbox({ realHouseAuto = false, furniture2d = false } = {}) {
   const byId = new Map();
 
   function parseHtmlControls(html, container) {
@@ -162,13 +162,23 @@ function createEditorSandbox({ realHouseAuto = false } = {}) {
         parseHtmlControls(el._innerHTML, el);
       }
     });
+    // Canvas créés à la volée (vignettes du mobilier) : contexte muet, hors du journal du plan.
+    if (tag === 'canvas') el.getContext = () => new Proxy({ measureText: () => ({ width: 20 }) }, { get: (t, p) => (p in t ? t[p] : () => {}) });
     if (id) byId.set(id, el);
     return el;
   }
 
   const noop = () => {};
+  // Contexte 2D espion : enregistre chaque instruction de dessin (méthode et arguments) et chaque
+  // réglage (couleurs, police, épaisseur…), pour comparer le rendu avant et après un changement.
+  const drawLog = [];
   const ctx2d = new Proxy({ measureText: () => ({ width: 20 }) }, {
-    get(target, prop) { return prop in target ? target[prop] : noop; }
+    get(target, prop) {
+      if (prop in target) return (...args) => { drawLog.push([String(prop), ...args]); return target[prop](...args); };
+      if (typeof prop === 'symbol') return undefined;
+      return (...args) => { drawLog.push([prop, ...args]); };
+    },
+    set(target, prop, value) { drawLog.push(['=' + String(prop), value]); return true; }
   });
 
   const canvas = makeEl('canvas', 'ed-canvas');
@@ -247,9 +257,11 @@ function createEditorSandbox({ realHouseAuto = false } = {}) {
   const code = fs.readFileSync(path.join(ROOT, 'js', 'editor.js'), 'utf8');
   // Modules de l'éditeur (js/editorGeometry.js, editorTour.js…) exécutés DANS le bac à sable, comme
   // dans le navigateur : ils y trouvent window, document et le fetch simulé.
+  // Dessin réel du mobilier (js/furniture2d.js), sur demande : il change aussi le catalogue et l'aimantation.
+  if (furniture2d) vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'js', 'furniture2d.js'), 'utf8'), sandbox, { filename: 'js/furniture2d.js' });
   for (const src of editorModules()) vm.runInNewContext(fs.readFileSync(path.join(ROOT, src), 'utf8'), sandbox, { filename: src });
   vm.runInNewContext(code, sandbox, { filename: 'js/editor.js' });
-  return { api: windowObj.EditorAPI, document, byId, canvas, sandbox, windowListeners };
+  return { api: windowObj.EditorAPI, document, byId, canvas, sandbox, windowListeners, drawLog };
 }
 
 /** Projet de démonstration lu sur disque (copie indépendante). */
