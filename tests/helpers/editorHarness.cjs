@@ -17,7 +17,7 @@ const CostEstimate = require('../../js/costEstimate.js');
 const Habitability = require('../../js/habitability.js');
 
 /** Mini DOM suffisant pour exécuter js/editor.js dans node:vm sans navigateur. */
-function createEditorSandbox({ realHouseAuto = false, furniture2d = false, panelDom = false } = {}) {
+function createEditorSandbox({ realHouseAuto = false, furniture2d = false, panelDom = false, inputDom = false } = {}) {
   const byId = new Map();
 
   function parseHtmlControls(html, container) {
@@ -124,9 +124,10 @@ function createEditorSandbox({ realHouseAuto = false, furniture2d = false, panel
       },
       dispatchEvent(evt) {
         const type = typeof evt === 'string' ? evt : evt.type;
-        const payload = typeof evt === 'string' ? { type, target: el } : Object.assign({ target: el }, evt);
+        const payload = typeof evt === 'string' ? { type, target: el } : (evt.target ? evt : Object.assign(evt, { target: el }));
         (listeners.get(type) || []).forEach(fn => fn(payload));
         if (typeof el['on' + type] === 'function') el['on' + type](payload);
+        return !payload.defaultPrevented;
       },
       click() { el.dispatchEvent('click'); },
       showModal() { el.open = true; },
@@ -134,7 +135,7 @@ function createEditorSandbox({ realHouseAuto = false, furniture2d = false, panel
       setAttribute(k, v) { attrs.set(k, String(v)); },
       removeAttribute(k) { attrs.delete(k); },
       getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
-      contains() { return false; },
+      contains(other) { return other === el || el.children.some(c => c && typeof c.contains === 'function' && c.contains(other)); },
       append(...nodes) { el.children.push(...nodes); },
       appendChild(child) { el.children.push(child); return child; },
       replaceChildren(...nodes) { el.children = nodes.slice(); },
@@ -217,13 +218,44 @@ function createEditorSandbox({ realHouseAuto = false, furniture2d = false, panel
       const b = makeEl('button'); b.dataset.tool = t; toolButtons.push(b);
     });
   }
+  const menuEls = [];
+  if (inputDom) {
+    makeEl('div', 'ed-length-hud').hidden = true;
+    makeEl('button', 'ed-scale-cal');
+    makeEl('div', 'ed-opacity-wrap').hidden = true;
+    makeEl('input', 'ed-quick-opacity');
+    makeEl('a', 'btn-back-project');
+    ['menu-dossier', 'menu-exports'].forEach(id => {
+      const menu = makeEl('details', id);
+      menu.open = false;
+      menuEls.push(menu);
+    });
+  }
 
+  const docListeners = new Map();
   const document = {
     getElementById: id => byId.get(id) || null,
     createElement: tag => makeEl(tag),
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+    dispatchEvent(evt) {
+      const type = typeof evt === 'string' ? evt : evt.type;
+      const payload = typeof evt === 'string' ? { type } : evt;
+      (docListeners.get(type) || []).forEach(fn => fn(payload));
+    },
     querySelector: sel => {
+      if (sel === 'dialog[open]') {
+        return [...byId.values()].find(e => e.tagName === 'DIALOG' && e.open) || null;
+      }
       if (sel === '[data-pdf-missing]') {
         return [...byId.values()].flatMap(e => e._missingNodes)[0] || null;
+      }
+      const dm = /^\[data-(key|sheet|proj)="([^"]+)"\]$/.exec(sel);
+      if (dm) {
+        const prop = dm[1];
+        return [...byId.values()].flatMap(e => e._controls || []).find(c => c.dataset[prop] === dm[2]) || null;
       }
       return null;
     },
@@ -233,6 +265,7 @@ function createEditorSandbox({ realHouseAuto = false, furniture2d = false, panel
       }
       if (sel === '#ed-panel-tabs [data-panel-tab]') return panelTabButtons;
       if (sel === '#ed-tools button') return toolButtons;
+      if (sel === '.ed-menu') return menuEls;
       return [];
     },
     body: makeEl('body')
@@ -298,18 +331,22 @@ function openEditor(project, options = {}) {
   if (project) api.loadProject(project, { keepExtras: true });
   const at = (x, z) => { const s = api.toScreen(x, z); return { clientX: s.x, clientY: s.y }; };
   const pointer = (type, x, z, extra = {}) => {
-    const evt = { type, button: 0, preventDefault() {}, stopPropagation() {}, ...at(x, z), ...extra };
-    if (type === 'mousedown' || type === 'mousemove' || type === 'dblclick') canvas.dispatchEvent(evt);
+    const evt = { type, button: 0, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...at(x, z), ...extra };
+    if (['mousedown', 'mousemove', 'dblclick', 'wheel', 'contextmenu'].includes(type)) canvas.dispatchEvent(evt);
     (windowListeners.get(type) || []).forEach(fn => fn(evt));
+    return evt;
   };
   const click = (x, z, extra) => { pointer('mousedown', x, z, extra); pointer('mouseup', x, z, extra); };
+  const wheel = (x, z, deltaY = -120, extra = {}) => pointer('wheel', x, z, { deltaY, ...extra });
   const key = (code, extra = {}) => {
     const evt = { type: 'keydown', code, key: extra.key ?? code, defaultPrevented: false,
       target: { closest: () => null }, preventDefault() { this.defaultPrevented = true; }, ...extra };
-    (windowListeners.get('keydown') || []).forEach(fn => fn(evt));
+    (windowListeners.get(evt.type) || []).forEach(fn => fn(evt));
+    return evt;
   };
+  const keyup = (code, extra = {}) => key(code, { type: 'keyup', ...extra });
   const walls = () => api.allLevelItems('walls');
-  return { ...harness, at, pointer, click, key, walls };
+  return { ...harness, at, pointer, click, wheel, key, keyup, walls };
 }
 
 module.exports = { ROOT, editorModules, createEditorSandbox, demoProject, openEditor };
