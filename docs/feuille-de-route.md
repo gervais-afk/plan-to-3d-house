@@ -27,6 +27,8 @@ Ce qui reste est surtout du **code d'interface** : plus risqué à déplacer, po
 
 ## Étape 2 — `editor.js` : la logique de données d'abord
 
+> **Fait le 2 décembre 2026 (PR #22)** : ligne 1, CHARGEMENT — normalisation extraite dans `js/editorLoad.js` (fonction pure, 10 tests sur des projets anciens ou incomplets). L'import PDF du plan (≈ 360 l., interface) reste dans `editor.js`. Bug corrigé au passage : une image de plan arrivée après l'ouverture d'un autre projet s'installait sous le mauvais plan ou faisait planter l'éditeur. **Prochain : ligne 2, ACTIONS DE CRÉATION.**
+
 | Ordre | Section (lignes actuelles) | Module cible | Risque | Filet à écrire d'abord |
 |---|---|---|---|---|
 | 1 | **CHARGEMENT** (≈ 510 l.) : `loadProject`, normalisation des niveaux, mobilier, images de plan | `js/editorLoad.js` | Faible — logique de données, c'est là qu'était la dérive des meubles | Aller-retour sur des projets anciens ou incomplets (sans niveaux, mobilier sans `y`, `dims` monde) |
