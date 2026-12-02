@@ -1,0 +1,150 @@
+From 4b08b888dfc773d6ff4b8de60f33984173ef9f83 Mon Sep 17 00:00:00 2001
+From: gervais-afk <gervais-afk@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 16:59:52 +0000
+Subject: [PATCH 2/7] =?UTF-8?q?feat(archicam):=20L2=20=E2=80=94=20transiti?=
+ =?UTF-8?q?ons=20@remotion/transitions=20en=20queue=20de=20sc=C3=A8ne?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- ArchiCamPresentation : piste visuelle sous TransitionSeries, piste audio
+  (musique ducking, voix off, whoosh de chapitre, sous-titres) en montage
+  ABSOLU hors transitions — from/duration inchangés, zéro désynchronisation.
+- Modèle vérifié dans le code source de TransitionSeries : départ(k) = Σdur - k·d,
+  total = Σdur - Σtrans. Scènes 1-5 prolongées de 20 f (queue absorbée par la
+  transition), S6 inchangée : départs absolus 0/305/620/1025/1370/1700 et total
+  2032 frames strictement conservés ; la voix (offset +20) démarre à la fin
+  exacte du fondu.
+- Présentations sobres Calm Luxury : glissé from-right (S1->S2, entrée atelier),
+  fondus doux (S2->S3, S3->S4, S5->S6), glissé from-bottom (S4->S5, planche FCFA).
+- Vérifié : tsc 0 erreur, remotion compositions (2032 f), 13 stills A/B vs HEAD
+  (frames mi-scène pixel-identiques, fenêtres de transition en fondu contrôlé).
+---
+ .../src/ArchiCamPresentation.tsx              | 84 +++++++++++++++++--
+ 1 file changed, 76 insertions(+), 8 deletions(-)
+
+diff --git a/projects/archicam-studio/src/ArchiCamPresentation.tsx b/projects/archicam-studio/src/ArchiCamPresentation.tsx
+index 380cda9..b2728c0 100644
+--- a/projects/archicam-studio/src/ArchiCamPresentation.tsx
++++ b/projects/archicam-studio/src/ArchiCamPresentation.tsx
+@@ -1,5 +1,8 @@
+ import React from 'react';
+-import { AbsoluteFill, Audio, Sequence, staticFile } from 'remotion';
++import { AbsoluteFill, Audio, Easing, Sequence, staticFile } from 'remotion';
++import { TransitionSeries, linearTiming } from '@remotion/transitions';
++import { fade } from '@remotion/transitions/fade';
++import { slide } from '@remotion/transitions/slide';
+ import { BackgroundMusicWithDucking, WordLevelSubtitles, WordToken } from '../../../shared';
+ import { SfxCue } from './SfxCue';
+ import narrationData from './generated/narration.json';
+@@ -40,7 +43,69 @@ const SCENE_COMPONENTS: Record<string, React.FC> = {
+   s6_portail: Scene6PortailClosing,
+ };
+ 
++/**
++ * Transitions en queue de scène (@remotion/transitions).
++ *
++ * Chaque frontière reçoit une transition de TRANSITION_FRAMES qui recouvre les
++ * TRANSITION_FRAMES dernières frames de la scène sortante (prolongée d'autant —
++ * son contenu, animé en frames locales, est inchangé : seule l'image finale est
++ * tenue un peu plus longtemps) et les TRANSITION_FRAMES premières frames de la
++ * scène entrante. Modèle vérifié dans le code de TransitionSeries :
++ * départ(k) = Σ durées(k−1) − k·transition, total = Σ durées − Σ transitions.
++ * Avec les prolongations ci-dessous, chaque scène démarre EXACTEMENT à son
++ * frame absolu de narration.json (0 / 305 / 620 / 1025 / 1370 / 1700) et le
++ * total reste strictement 2032 frames : la piste audio globale (musique avec
++ * ducking, voix off, whoosh de chapitre, sous-titres) reste en montage absolu
++ * hors TransitionSeries, calée à l'image près — zéro désynchronisation, zéro
++ * appel TTS/Veo. La voix (offset +20) démarre pile quand le fondu se termine.
++ */
++const TRANSITION_FRAMES = 20;
++
++const transitionTiming = linearTiming({
++  durationInFrames: TRANSITION_FRAMES,
++  easing: Easing.inOut(Easing.quad),
++});
++
++/** Une présentation par frontière, dans l'ordre des scènes — sobre, Calm Luxury. */
++const BOUNDARY_PRESENTATIONS = [
++  slide({ direction: 'from-right' }), // S1 → S2 : entrée dans l'atelier (glissé)
++  fade(), // S2 → S3 : éditeur → visite (fondu doux, sortante tenue sous l'entrante)
++  fade(), // S3 → S4 : visite → fidélité photoréaliste
++  slide({ direction: 'from-bottom' }), // S4 → S5 : la planche FCFA se lève
++  fade(), // S5 → S6 : devis → portail final
++];
++
+ export const ArchiCamPresentation: React.FC = () => {
++  const visualScenes = narrationData.scenes.filter((scene) => Boolean(SCENE_COMPONENTS[scene.id]));
++  const lastVisualIndex = visualScenes.length - 1;
++
++  // Piste visuelle : scènes en file sous TransitionSeries, transitions en queue.
++  const visualChildren: React.ReactElement[] = [];
++  visualScenes.forEach((scene, index) => {
++    const SceneComp = SCENE_COMPONENTS[scene.id];
++    // Prolongation de la queue absorbée par la transition ; la scène finale
++    // n'est pas prolongée : le total reste exactement 2032 frames.
++    const tailExtension = index < lastVisualIndex ? TRANSITION_FRAMES : 0;
++    visualChildren.push(
++      <TransitionSeries.Sequence
++        key={scene.id}
++        durationInFrames={scene.durationInFrames + tailExtension}
++        name={scene.label}
++      >
++        <SceneComp />
++      </TransitionSeries.Sequence>,
++    );
++    if (index < lastVisualIndex) {
++      visualChildren.push(
++        <TransitionSeries.Transition
++          key={`${scene.id}-transition`}
++          presentation={BOUNDARY_PRESENTATIONS[index]}
++          timing={transitionTiming}
++        />,
++      );
++    }
++  });
++
+   return (
+     <AbsoluteFill style={{ backgroundColor: PALETTE.paper }}>
+       {/* Musique originale 48 kHz avec auto-ducking sous la voix off Gemini */}
+@@ -53,20 +118,20 @@ export const ArchiCamPresentation: React.FC = () => {
+         loop={false}
+       />
+ 
++      {/* Piste audio + sous-titres : montage ABSOLU, hors TransitionSeries.
++          from/duration identiques à narration.json pour chaque scène —
++          inchangés par le refactor des transitions visuelles. */}
+       {narrationData.scenes.map((scene, index) => {
+-        const SceneComp = SCENE_COMPONENTS[scene.id];
+-        if (!SceneComp) return null;
+         const words = buildProportionalWords(scene.text, scene.voiceDurationFrames, scene.voiceOffsetFrames);
+         return (
+           <Sequence
+-            key={scene.id}
++            key={`${scene.id}-audio`}
+             from={scene.startFrame}
+             durationInFrames={scene.durationInFrames}
+-            name={scene.label}
++            name={`${scene.label} · voix & sous-titres`}
+           >
+-            <SceneComp />
+-
+-            {/* Transition sonore subtile entre chapitres */}
++            {/* Transition sonore subtile entre chapitres —
++                le whoosh tombe sur le début du fondu/glissé visuel */}
+             {index > 0 && <SfxCue from={0} file="whoosh" volume={0.18} />}
+ 
+             {/* Piste voix off Gemini TTS synchronisée */}
+@@ -86,6 +151,9 @@ export const ArchiCamPresentation: React.FC = () => {
+           </Sequence>
+         );
+       })}
++
++      {/* Scènes visuelles orchestrées avec transitions (queue de scène) */}
++      <TransitionSeries>{visualChildren}</TransitionSeries>
+     </AbsoluteFill>
+   );
+ };
+-- 
+2.39.5
+
