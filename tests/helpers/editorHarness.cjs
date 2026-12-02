@@ -17,7 +17,7 @@ const CostEstimate = require('../../js/costEstimate.js');
 const Habitability = require('../../js/habitability.js');
 
 /** Mini DOM suffisant pour exécuter js/editor.js dans node:vm sans navigateur. */
-function createEditorSandbox({ realHouseAuto = false, furniture2d = false } = {}) {
+function createEditorSandbox({ realHouseAuto = false, furniture2d = false, panelDom = false } = {}) {
   const byId = new Map();
 
   function parseHtmlControls(html, container) {
@@ -76,6 +76,8 @@ function createEditorSandbox({ realHouseAuto = false, furniture2d = false } = {}
       if (idM) { el.id = idM[1]; byId.set(el.id, el); }
       const projM = /\bdata-proj="([^"]*)"/.exec(m[1]);
       if (projM) el.dataset.proj = projM[1];
+      const wpM = /\bdata-wp="([^"]*)"/.exec(m[1]);
+      if (wpM) el.dataset.wp = wpM[1];
       container._controls.push(el);
     }
 
@@ -89,6 +91,7 @@ function createEditorSandbox({ realHouseAuto = false, furniture2d = false } = {}
 
   function makeEl(tag = 'div', id = '') {
     const classes = new Set();
+    const attrs = new Map();
     const listeners = new Map();
     const el = {
       tagName: tag.toUpperCase(),
@@ -105,6 +108,7 @@ function createEditorSandbox({ realHouseAuto = false, furniture2d = false } = {}
       _innerHTML: '',
       _controls: [],
       _missingNodes: [],
+      children: [],
       classList: {
         add: c => classes.add(c),
         remove: c => classes.delete(c),
@@ -127,13 +131,13 @@ function createEditorSandbox({ realHouseAuto = false, furniture2d = false } = {}
       click() { el.dispatchEvent('click'); },
       showModal() { el.open = true; },
       close() { el.open = false; el.dispatchEvent('close'); },
-      setAttribute() {},
-      removeAttribute() {},
-      getAttribute() { return null; },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      removeAttribute(k) { attrs.delete(k); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
       contains() { return false; },
-      append() {},
-      appendChild(child) { return child; },
-      replaceChildren() {},
+      append(...nodes) { el.children.push(...nodes); },
+      appendChild(child) { el.children.push(child); return child; },
+      replaceChildren(...nodes) { el.children = nodes.slice(); },
       getBoundingClientRect() { return { left: 0, top: 0, width: 900, height: 600 }; },
       querySelector(sel) {
         if (sel === '[data-checks-list]') return el._checksList || null;
@@ -151,6 +155,8 @@ function createEditorSandbox({ realHouseAuto = false, furniture2d = false } = {}
         if (sel === '[data-key]') return el._controls.filter(c => c.dataset.key !== undefined);
         if (sel === '[data-pdf-missing]') return el._missingNodes.slice();
         if (sel === '[data-add-void]') return [];
+        if (sel === '[data-wp]') return el._controls.filter(c => c.dataset.wp !== undefined);
+        if (sel === 'button') return el.children.filter(c => c && c.tagName === 'BUTTON');
         if (sel === '[data-lib]') return [makeEl('button')];
         return [];
       }
@@ -200,6 +206,17 @@ function createEditorSandbox({ realHouseAuto = false, furniture2d = false } = {}
     'dlg-project-info', 'dlg-project-info-body', 'dlg-project-info-close'
   ];
   ids.forEach(id => makeEl(id.startsWith('dlg-') ? 'dialog' : 'div', id));
+  const panelTabButtons = [];
+  const toolButtons = [];
+  if (panelDom) {
+    ['ed-dossier-pane', 'ed-quick-bar', 'ed-status-metrics'].forEach(id => makeEl('div', id));
+    ['inspect', 'furniture', 'dossier'].forEach(tab => {
+      const b = makeEl('button'); b.dataset.panelTab = tab; panelTabButtons.push(b);
+    });
+    ['select', 'wall-ext', 'furniture', 'camera', 'measure'].forEach(t => {
+      const b = makeEl('button'); b.dataset.tool = t; toolButtons.push(b);
+    });
+  }
 
   const document = {
     getElementById: id => byId.get(id) || null,
@@ -214,6 +231,8 @@ function createEditorSandbox({ realHouseAuto = false, furniture2d = false } = {}
       if (sel === '[data-pdf-missing]') {
         return [...byId.values()].flatMap(e => e._missingNodes);
       }
+      if (sel === '#ed-panel-tabs [data-panel-tab]') return panelTabButtons;
+      if (sel === '#ed-tools button') return toolButtons;
       return [];
     },
     body: makeEl('body')
