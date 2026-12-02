@@ -1,0 +1,2376 @@
+From 8e9f967ff0c34af74213cbec9cfc787a26f89b4c Mon Sep 17 00:00:00 2001
+From: gervais-afk <gervais-afk@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 18:56:17 +0000
+Subject: [PATCH 7/7] =?UTF-8?q?feat(archicam):=20L6=20=E2=80=94=20maquette?=
+ =?UTF-8?q?=20R3F=20param=C3=A9trique,=20=C3=A9tude=20solaire=20r=C3=A9ell?=
+ =?UTF-8?q?e=20et=20fil=20rouge=20=C2=AB=20Un=20plan,=20quatre=20vies=20?=
+ =?UTF-8?q?=C2=BB?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- scripts/sync_house_model.mjs : extrait en lecture seule la géométrie exacte
+  du project.json (22 murs / 31 ouvertures, 19 pièces, 8 colonnes, toitures de
+  véranda en sommets-faces) ET la table solaire NOAA de js/solarStudy.js
+  (const « keys » lue dans le source, interpolation identique à
+  SolarStudy.sample) -> src/generated/house.json (23 points 8 h -> 19 h,
+  azimut 97,5° -> 273°). --check + fallback isolé comme sync-metrics.
+- src/three/HouseModel.tsx : maquette R3F 100 % déterministe (fonction de
+  useCurrentFrame) — murs en boîtes segmentées autour des ouvertures
+  paramétrées (at/w/h/sill, zéro CSG), arêtes d'encre, vitrages translucides,
+  sols par revêtement réel, colonnes, vérandas BufferGeometry ; SunRig depuis
+  la table réelle (position/couleur/intensité + disque d'or, même convention
+  d'azimut que js/scene.js) ; fond papier -> crépuscule selon dusk ; extrusion
+  des murs avec décalage, vitrages posés en fin de montée.
+- Scene3 : le cross-fade JPG étiqueté « 9h -> 19h » (la séquence la moins
+  honnête du film) est REMPLACÉ par cette étude solaire calculée — badge
+  « COURSE SOLAIRE · HHhMM · CALCULÉE » légitime, maquette issue du plan.
+- ArchiCamPlanQuatreVies (1920x1080, 450 f = 15 s, muet) : le fil rouge — le
+  même plan en un mouvement continu (échelle/panoramique partagés) traversant
+  quatre vies : LE PLAN (planche + tracé coté 11,60 m), LE VOLUME (extrusion
+  R3F + orbite), L'IMAGE (rendu fidèle r13, score réel 0,855), LE PRIX
+  (bordereau réel : compteur parpaings 0 -> 2 979 u, fourchette LeFisk
+  79,3 - 101,2 M FCFA) + signature. Composition enregistrée dans Root.
+- Dépendances déclarées proprement dans package.json (three ^0.160.0,
+  @react-three/fiber ^8.17.10, @remotion/three 4.0.529 EXACT — le hoisted
+  4.0.548 casse les internals remotion 4.0.529, fixé par pin + install
+  imbriquée). Scripts sync-house / sync-house:check / build:quatre-vies.
+- QA : tsc 0 erreur ; 4 compositions ; stills vérifiés pixel par pixel —
+  extrusion 93,4 % d'évolution entre mi et fin de montée, étude solaire 99 %
+  (matin) / 53,5 % (soir) de pixels en mouvement, badge horaire vivant,
+  déterminisme 0,0 % de dérive après 19 h ; compteur et fourchette dorés.
+- Zéro appel API, zéro secret, dépôt app intact (lecture seule).
+---
+ projects/archicam-studio/package.json         |    8 +-
+ .../scripts/sync_house_model.mjs              |  179 +++
+ .../archicam-studio/src/PlanQuatreVies.tsx    |  327 +++++
+ projects/archicam-studio/src/Root.tsx         |   13 +
+ .../archicam-studio/src/generated/house.json  | 1237 +++++++++++++++++
+ .../src/scenes/Scene3VisiteAndVeo.tsx         |   39 +-
+ .../archicam-studio/src/three/HouseModel.tsx  |  392 ++++++
+ 7 files changed, 2167 insertions(+), 28 deletions(-)
+ create mode 100644 projects/archicam-studio/scripts/sync_house_model.mjs
+ create mode 100644 projects/archicam-studio/src/PlanQuatreVies.tsx
+ create mode 100644 projects/archicam-studio/src/generated/house.json
+ create mode 100644 projects/archicam-studio/src/three/HouseModel.tsx
+
+diff --git a/projects/archicam-studio/package.json b/projects/archicam-studio/package.json
+index 10a11a4..adab5fc 100644
+--- a/projects/archicam-studio/package.json
++++ b/projects/archicam-studio/package.json
+@@ -8,6 +8,8 @@
+     "typecheck": "tsc --noEmit",
+     "sync-metrics": "node scripts/sync_project_metrics.mjs",
+     "sync-metrics:check": "node scripts/sync_project_metrics.mjs --check",
++    "sync-house": "node scripts/sync_house_model.mjs",
++    "sync-house:check": "node scripts/sync_house_model.mjs --check",
+     "still": "remotion still src/index.ts ArchiCamPresentation out/preview.png --frame=90",
+     "still:hero": "remotion still src/index.ts ArchiCamHeroLoop out/hero_poster.png --frame=250",
+     "build": "remotion render src/index.ts ArchiCamPresentation out/ArchiCam_F3_Verandas_1080p.mp4 --codec=h264 --crf=18 --audio-bitrate=192k --pixel-format=yuv420p",
+@@ -15,17 +17,21 @@
+     "build:vertical": "remotion render src/index.ts ArchiCamVertical out/ArchiCam_Vertical_916.mp4 --codec=h264 --crf=20 --audio-bitrate=160k --pixel-format=yuv420p"
+   },
+   "dependencies": {
++    "@react-three/fiber": "^8.17.10",
+     "@remotion/cli": "4.0.529",
+     "@remotion/google-fonts": "4.0.529",
+     "@remotion/motion-blur": "4.0.529",
+     "@remotion/shapes": "4.0.529",
++    "@remotion/three": "4.0.529",
+     "@remotion/transitions": "4.0.529",
+     "react": "18.3.1",
+     "react-dom": "18.3.1",
+-    "remotion": "4.0.529"
++    "remotion": "4.0.529",
++    "three": "^0.160.0"
+   },
+   "devDependencies": {
+     "@types/react": "18.3.31",
++    "@types/three": "^0.160.0",
+     "typescript": "5.9.3"
+   }
+ }
+diff --git a/projects/archicam-studio/scripts/sync_house_model.mjs b/projects/archicam-studio/scripts/sync_house_model.mjs
+new file mode 100644
+index 0000000..2e3b799
+--- /dev/null
++++ b/projects/archicam-studio/scripts/sync_house_model.mjs
+@@ -0,0 +1,179 @@
++#!/usr/bin/env node
++/**
++ * L6 — Synchronisation du modèle 3D paramétrique vers src/generated/house.json.
++ *
++ * Extrait, en LECTURE SEULE depuis le dépôt plan-to-3d-house :
++ *   - `projects/residence-verandas/project.json` → géométrie exacte (murs avec
++ *     ouvertures paramétrées, niveaux/élévations, pièces/sols, colonnes,
++ *     toitures de véranda en sommets/faces indexées) ;
++ *   - `js/solarStudy.js` → la table de trajectoire solaire NOAA de l'atelier
++ *     (const `keys`), échantillonnée de 8 h à 19 h — la course solaire de la
++ *     vidéo est CELLE de l'application, jamais une courbe inventée.
++ *
++ * Aucun appel API. Détection du dépôt : --repo > $PLAN_TO_3D_HOUSE > frère
++ * ../plan-to-3d-house. Fallback isolé : snapshot engagé conservé si le dépôt
++ * est introuvable ; échec explicite sinon. `--check` : vérifie la synchronisation.
++ *
++ * Usage : node scripts/sync_house_model.mjs [--repo <chemin>] [--check]
++ */
++import fs from 'node:fs';
++import path from 'node:path';
++import { fileURLToPath } from 'node:url';
++
++const scriptDir = path.dirname(fileURLToPath(import.meta.url));
++const projectDir = path.resolve(scriptDir, '..');
++const studioRoot = path.resolve(projectDir, '..', '..');
++const OUTPUT = path.join(projectDir, 'src', 'generated', 'house.json');
++
++const argv = process.argv.slice(2);
++const checkOnly = argv.includes('--check');
++const repoArg = (() => {
++  const i = argv.indexOf('--repo');
++  return i >= 0 ? argv[i + 1] : undefined;
++})();
++
++const log = (msg) => console.log(`[sync-house] ${msg}`);
++const fail = (msg) => {
++  console.error(`[sync-house] ERREUR : ${msg}`);
++  process.exit(1);
++};
++
++const isAppRepo = (dir) => {
++  try {
++    return (
++      fs.existsSync(path.join(dir, 'js', 'solarStudy.js')) &&
++      fs.existsSync(path.join(dir, 'projects', 'residence-verandas', 'project.json'))
++    );
++  } catch {
++    return false;
++  }
++};
++
++const candidates = [repoArg, process.env.PLAN_TO_3D_HOUSE, path.resolve(studioRoot, '..', 'plan-to-3d-house')].filter(Boolean);
++const repo = candidates.find(isAppRepo);
++
++if (!repo) {
++  if (fs.existsSync(OUTPUT)) {
++    log('Dépôt plan-to-3d-house introuvable — snapshot house.json engagé conservé (fallback isolé).');
++    process.exit(0);
++  }
++  fail(`dépôt plan-to-3d-house introuvable (cherché : ${candidates.map((c) => `"${c}"`).join(', ')}) et aucun house.json existant.`);
++}
++
++log(`Dépôt source : ${repo}`);
++
++// ---------------------------------------------------------------------------
++// Géométrie réelle du projet
++// ---------------------------------------------------------------------------
++const project = JSON.parse(fs.readFileSync(path.join(repo, 'projects', 'residence-verandas', 'project.json'), 'utf8'));
++
++// ---------------------------------------------------------------------------
++// Trajectoire solaire : table `keys` extraite du source js/solarStudy.js
++// (aucune recopie manuelle — la courbe vient du fichier de l'atelier)
++// ---------------------------------------------------------------------------
++const solarSrc = fs.readFileSync(path.join(repo, 'js', 'solarStudy.js'), 'utf8');
++const keysBlock = solarSrc.match(/const keys = \[([\s\S]*?)\];/);
++if (!keysBlock) fail('table `keys` introuvable dans js/solarStudy.js');
++const rows = [...keysBlock[1].matchAll(/\[([^\]]+)\]/g)].map((m) => m[1].split(',').map(Number));
++if (rows.length < 2) fail('table solaire vide dans js/solarStudy.js');
++const solarMin = rows[0][0];
++const solarMax = rows[rows.length - 1][0];
++
++/** Interpolation identique à SolarStudy.sample() (nord = 0). */
++const sampleSolar = (hour) => {
++  const h = Math.max(solarMin, Math.min(solarMax, hour));
++  let i = rows.findIndex((k) => k[0] >= h);
++  if (i < 0) i = rows.length - 1;
++  const b = rows[i];
++  const a = rows[Math.max(0, i - 1)];
++  const t = (h - a[0]) / (b[0] - a[0] || 1);
++  const lerp = (j) => a[j] + t * (b[j] - a[j]);
++  return {
++    hour: h,
++    azimuth: lerp(1),
++    altitude: lerp(2),
++    warmth: lerp(3),
++    dusk: lerp(4),
++  };
++};
++
++const HOUR_FROM = 8;
++const HOUR_TO = 19;
++const STEP_MIN = 30;
++const steps = Math.round(((HOUR_TO - HOUR_FROM) * 60) / STEP_MIN) + 1;
++const sunPoints = Array.from({ length: steps }, (_, i) => {
++  const p = sampleSolar(HOUR_FROM + (i * STEP_MIN) / 60);
++  return {
++    hour: +p.hour.toFixed(2),
++    azimuth: +p.azimuth.toFixed(1),
++    altitude: +p.altitude.toFixed(1),
++    warmth: +p.warmth.toFixed(3),
++    dusk: +p.dusk.toFixed(3),
++  };
++});
++
++// ---------------------------------------------------------------------------
++// Export
++// ---------------------------------------------------------------------------
++const house = {
++  generator: 'sync_house_model.mjs',
++  sources: {
++    project: 'plan-to-3d-house · projects/residence-verandas/project.json',
++    solar: 'plan-to-3d-house · js/solarStudy.js (table NOAA `keys`, interpolation SolarStudy.sample)',
++  },
++  meta: { name: project.meta?.name ?? null, slug: project.meta?.slug ?? null },
++  config: {
++    wallHeight: project.config?.wallHeight ?? 2.85,
++    floorHeight: project.config?.floorHeight ?? 3,
++  },
++  levels: (project.levels ?? []).map((l) => ({ id: l.id, name: l.name, elevation: l.elevation })),
++  walls: project.walls ?? [],
++  rooms: (project.rooms ?? []).map((r) => ({
++    id: r.id,
++    name: r.name,
++    level: r.level,
++    bounds: r.bounds,
++    floorType: r.floorType ?? null,
++    habitable: r.habitable ?? true,
++  })),
++  columns: project.columns ?? [],
++  canopies: project.canopies ?? [],
++  stairwells: project.stairwells ?? [],
++  sun: {
++    source: 'js/solarStudy.js · sample()',
++    hourFrom: HOUR_FROM,
++    hourTo: HOUR_TO,
++    azimuthConvention: 'degrés depuis le nord, sens horaire',
++    points: sunPoints,
++  },
++};
++
++const canonical = (value) =>
++  Array.isArray(value)
++    ? value.map(canonical)
++    : value && typeof value === 'object'
++      ? Object.keys(value)
++          .sort()
++          .map((key) => [key, canonical(value[key])])
++      : value;
++
++const serialized = JSON.stringify(house, null, 2) + '\n';
++
++if (checkOnly) {
++  if (!fs.existsSync(OUTPUT)) fail('aucun house.json à vérifier — lancer d’abord sans --check.');
++  const same =
++    JSON.stringify(canonical(JSON.parse(fs.readFileSync(OUTPUT, 'utf8')))) === JSON.stringify(canonical(house));
++  if (same) {
++    log(`house.json synchronisé (${house.walls.length} murs, ${house.rooms.length} pièces, ${sunPoints.length} points solaires ${HOUR_FROM} h → ${HOUR_TO} h).`);
++    process.exit(0);
++  }
++  fail('house.json dérive des sources réelles — relancer `npm run sync-house` puis commiter.');
++}
++
++fs.mkdirSync(path.dirname(OUTPUT), { recursive: true });
++fs.writeFileSync(OUTPUT, serialized, 'utf8');
++log(
++  `house.json régénéré : ${house.walls.length} murs (${house.walls.reduce((n, w) => n + (w.openings?.length ?? 0), 0)} ouvertures), ` +
++    `${house.rooms.length} pièces, ${house.columns.length} colonnes, ${house.canopies.length} toitures de véranda, ` +
++    `${sunPoints.length} points solaires (${HOUR_FROM} h → ${HOUR_TO} h, azimut ${sunPoints[0].azimuth.toFixed(0)}° → ${sunPoints[sunPoints.length - 1].azimuth.toFixed(0)}°).`,
++);
+diff --git a/projects/archicam-studio/src/PlanQuatreVies.tsx b/projects/archicam-studio/src/PlanQuatreVies.tsx
+new file mode 100644
+index 0000000..7d2bc16
+--- /dev/null
++++ b/projects/archicam-studio/src/PlanQuatreVies.tsx
+@@ -0,0 +1,327 @@
++import React from 'react';
++import { AbsoluteFill, Img, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from 'remotion';
++import { BlueprintReveal, FloatingBadge } from '../../../shared';
++import { FONTS, PALETTE, VERANDAS_SEGMENTS } from './theme';
++import { METRICS, MaterialRow, fidelityById, fmtInt, fmtMillions, materialById } from './metrics';
++import { HouseThreeScene } from './three/HouseModel';
++
++/**
++ * Fil rouge « Un plan, quatre vies » — 15 s (450 f @ 30 fps, 1920×1080, MUET) :
++ * le MÊME plan traversé dans un seul mouvement continu, quatre vies successives.
++ *
++ *   VIE 1 (0–96)    LE PLAN   : planche réelle 063306, tracé BlueprintReveal coté 11,60 m
++ *   VIE 2 (96–210)  LE VOLUME : extrusion R3F depuis project.json (murs qui montent, camera qui orbite)
++ *   VIE 3 (210–330) L'IMAGE   : le rendu photoréaliste de la salle à manger (r13, score réel 0,855)
++ *   VIE 4 (330–450) LE PRIX   : le bordereau FCFA réel — compteur parpaings + fourchette LeFisk
++ *
++ * Continuité du mouvement : la même mise à l'échelle (1,03 → 1,13) et le même
++ * léger panoramique traversent les vies 1 → 3 — c'est UN plan, pas quatre
++ * diapositives. Toutes les valeurs sont sourcées (house.json, metrics.json) ;
++ * aucune métrique inventée ; aucun appel API au rendu.
++ */
++const material = (id: string): MaterialRow => {
++  const row = materialById(id);
++  if (!row) {
++    throw new Error(`Poste matériaux manquant dans generated/metrics.json : ${id} — relancer npm run sync-metrics`);
++  }
++  return row;
++};
++
++const BEAT = { plan: 0, volume: 96, image: 210, price: 330 };
++const TOTAL = 450;
++
++const fade = (frame: number, from: number, to: number): number =>
++  interpolate(frame, [from, to], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
++
++export const ArchiCamPlanQuatreVies: React.FC = () => {
++  const frame = useCurrentFrame();
++  const { fps } = useVideoConfig();
++
++  // Le mouvement continu : échelle + panoramique constants à travers les vies.
++  const motionScale = interpolate(frame, [0, 330], [1.03, 1.13], {
++    extrapolateLeft: 'clamp',
++    extrapolateRight: 'clamp',
++  });
++  const motionPan = interpolate(frame, [0, 330], [0, -26], {
++    extrapolateLeft: 'clamp',
++    extrapolateRight: 'clamp',
++  });
++
++  const vie1 = 1 - fade(frame, BEAT.volume - 12, BEAT.volume + 10);
++  const vie2 = fade(frame, BEAT.volume - 12, BEAT.volume + 10) * (1 - fade(frame, BEAT.image - 12, BEAT.image + 10));
++  const vie3 = fade(frame, BEAT.image - 12, BEAT.image + 10) * (1 - fade(frame, BEAT.price - 12, BEAT.price + 10));
++  const vie4 = fade(frame, BEAT.price - 12, BEAT.price + 10);
++
++  const elevationProgress = interpolate(frame, [BEAT.volume + 6, BEAT.volume + 96], [0, 1], {
++    extrapolateLeft: 'clamp',
++    extrapolateRight: 'clamp',
++  });
++
++  const parpaings = material('parpaing-20');
++  const counter = fade(frame, 340, 402);
++  const parpaingCount = Math.round(parpaings.quantity * counter);
++  const lowM = (METRICS.estimate.built.low / 1e6) * counter;
++  const highM = (METRICS.estimate.built.high / 1e6) * counter;
++
++  const diningFidelity = fidelityById('photor-salle-a-manger');
++  if (!diningFidelity) {
++    throw new Error('Audit de fidélité manquant dans generated/metrics.json : photor-salle-a-manger — relancer npm run sync-metrics');
++  }
++
++  const chipEnter = (i: number) =>
++    spring({ frame: frame - (BEAT.plan + i * 4), fps, config: { damping: 22, stiffness: 130 } });
++
++  const priceCard = spring({ frame: frame - 336, fps, config: { damping: 24, stiffness: 120 } });
++
++  const chips = [
++    { at: BEAT.plan, label: 'VIE 1 · LE PLAN' },
++    { at: BEAT.volume, label: 'VIE 2 · LE VOLUME' },
++    { at: BEAT.image, label: "VIE 3 · L'IMAGE" },
++    { at: BEAT.price, label: 'VIE 4 · LE PRIX' },
++  ];
++  const activeChip = [...chips].reverse().find((c) => frame >= c.at) ?? chips[0];
++
++  const paperGrid: React.CSSProperties = {
++    backgroundImage: `linear-gradient(${PALETTE.border} 1px, transparent 1px), linear-gradient(90deg, ${PALETTE.border} 1px, transparent 1px)`,
++    backgroundSize: '120px 120px',
++    opacity: 0.32,
++  };
++
++  return (
++    <AbsoluteFill style={{ backgroundColor: PALETTE.paper, overflow: 'hidden' }}>
++      <AbsoluteFill style={paperGrid} />
++
++      {/* ---------- VIE 1 : LE PLAN (planche réelle, tracé coté) ---------- */}
++      <AbsoluteFill
++        style={{
++          opacity: vie1,
++          transform: `scale(${motionScale}) translateX(${motionPan}px)`,
++        }}
++      >
++        <AbsoluteFill
++          style={{ alignItems: 'center', justifyContent: 'center', display: 'flex' }}
++        >
++          <Img
++            src={staticFile('verandas/planches/063306.webp')}
++            style={{ height: 780, width: 'auto', objectFit: 'contain', borderRadius: 8, filter: 'contrast(1.04)' }}
++          />
++        </AbsoluteFill>
++        <BlueprintReveal
++          durationInFrames={82}
++          transparentBg
++          showGrid={false}
++          lineColor="#14221C"
++          accentColor="#C89B3C"
++          segments={VERANDAS_SEGMENTS}
++          widthLabel="11,60 m"
++          heightLabel="11,60 m"
++          dimBox={{ xMin: 724, yMin: 158, xMax: 1198, yMax: 754 }}
++          label="PLAN D’EXÉCUTION R+1 · 11,60 × 11,60 M"
++        />
++      </AbsoluteFill>
++
++      {/* ---------- VIE 2 : LE VOLUME (extrusion R3F depuis project.json) ---------- */}
++      <AbsoluteFill style={{ opacity: vie2 }}>
++        <HouseThreeScene
++          hour={interpolate(frame, [BEAT.volume, BEAT.image], [9, 16], {
++            extrapolateLeft: 'clamp',
++            extrapolateRight: 'clamp',
++          })}
++          elevationProgress={elevationProgress}
++          cameraMode="reveal"
++          width={1920}
++          height={1080}
++          style={{ transform: `scale(${motionScale}) translateX(${motionPan}px)` }}
++        />
++      </AbsoluteFill>
++
++      {/* ---------- VIE 3 : L'IMAGE (rendu fidèle de la salle à manger) ---------- */}
++      <AbsoluteFill
++        style={{
++          opacity: vie3,
++          transform: `scale(${motionScale}) translateX(${motionPan}px)`,
++        }}
++      >
++        <Img
++          src={staticFile('verandas/images/photor-salle-a-manger.png')}
++          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
++        />
++        <div
++          style={{
++            position: 'absolute',
++            inset: 0,
++            background:
++              'linear-gradient(180deg, rgba(20,34,28,0.42) 0%, rgba(20,34,28,0.0) 40%, rgba(20,34,28,0.55) 100%)',
++          }}
++        />
++        <div
++          style={{
++            position: 'absolute',
++            bottom: 64,
++            left: 72,
++            fontFamily: FONTS.mono,
++            fontSize: 15,
++            letterSpacing: '0.18em',
++            color: PALETTE.gold,
++            fontWeight: 700,
++            opacity: fade(frame, BEAT.image + 10, BEAT.image + 30),
++          }}
++        >
++          MÊME GÉOMÉTRIE · SCORE {diningFidelity.score.toFixed(3).replace('.', ',')} · SALLE À MANGER RÉELLE
++        </div>
++      </AbsoluteFill>
++
++      {/* ---------- VIE 4 : LE PRIX (bordereau FCFA réel) ---------- */}
++      <AbsoluteFill style={{ opacity: vie4 }}>
++        <AbsoluteFill style={paperGrid} />
++        <div
++          style={{
++            position: 'absolute',
++            inset: 0,
++            display: 'flex',
++            flexDirection: 'column',
++            alignItems: 'center',
++            justifyContent: 'center',
++            transform: `translateY(${(1 - priceCard) * 30}px)`,
++          }}
++        >
++          <div
++            style={{
++              fontFamily: FONTS.mono,
++              fontSize: 13,
++              letterSpacing: '0.3em',
++              color: PALETTE.gold,
++              fontWeight: 700,
++              marginBottom: 18,
++            }}
++          >
++            LE MÊME PLAN, QUATRE VIES
++          </div>
++
++          <div
++            style={{
++              width: 980,
++              padding: '34px 40px',
++              borderRadius: 16,
++              backgroundColor: PALETTE.white,
++              border: `1.5px solid ${PALETTE.border}`,
++              boxShadow: '0 26px 64px rgba(20,34,28,0.16)',
++            }}
++          >
++            <div
++              style={{
++                display: 'flex',
++                justifyContent: 'space-between',
++                alignItems: 'baseline',
++                paddingBottom: 16,
++                borderBottom: `1px solid ${PALETTE.border}`,
++              }}
++            >
++              <span style={{ fontFamily: FONTS.serif, fontSize: 26, fontWeight: 700, color: PALETTE.ink }}>
++                Bordereau &amp; fourchette — Résidence des Vérandas
++              </span>
++              <span style={{ fontFamily: FONTS.mono, fontSize: 12, color: PALETTE.inkMuted, letterSpacing: '0.14em' }}>
++                COSTESTIMATE · RÉEL
++              </span>
++            </div>
++
++            <div
++              style={{
++                display: 'flex',
++                justifyContent: 'space-between',
++                alignItems: 'baseline',
++                padding: '22px 4px 14px 4px',
++                fontFamily: FONTS.sans,
++                fontSize: 18,
++                color: PALETTE.ink,
++              }}
++            >
++              <span>{parpaings.label}</span>
++              <span style={{ fontFamily: FONTS.mono, fontSize: 30, fontWeight: 700, color: PALETTE.ink }}>
++                {fmtInt(parpaingCount)} u
++              </span>
++            </div>
++
++            <div
++              style={{
++                display: 'flex',
++                justifyContent: 'space-between',
++                alignItems: 'baseline',
++                padding: '10px 4px',
++                fontFamily: FONTS.sans,
++                fontSize: 18,
++                color: PALETTE.ink,
++              }}
++            >
++              <span>Fourchette bâti · LeFisk · {fmtInt(METRICS.estimate.perM2)} FCFA/m²</span>
++              <span style={{ fontFamily: FONTS.mono, fontSize: 30, fontWeight: 700, color: PALETTE.gold }}>
++                {fmtMillions(lowM)} M – {fmtMillions(highM)} M FCFA
++              </span>
++            </div>
++
++            <div
++              style={{
++                marginTop: 10,
++                paddingTop: 14,
++                borderTop: `1px solid ${PALETTE.border}`,
++                fontFamily: FONTS.mono,
++                fontSize: 11,
++                color: PALETTE.inkMuted,
++                letterSpacing: '0.1em',
++              }}
++            >
++              QUANTITÉS CALCULÉES DEPUIS LES {fmtInt(METRICS.counts.walls)} MURS · {fmtInt(METRICS.counts.rooms)} PIÈCES · HABITABLE NET {METRICS.surfaces.habitableNet.toFixed(1).replace('.', ',')} M²
++            </div>
++          </div>
++
++          <div
++            style={{
++              marginTop: 34,
++              fontFamily: FONTS.serif,
++              fontSize: 30,
++              letterSpacing: '0.2em',
++              color: PALETTE.ink,
++              opacity: fade(frame, 402, 428),
++            }}
++          >
++            ARCHICAM STUDIO
++          </div>
++          <div
++            style={{
++              marginTop: 14,
++              fontFamily: FONTS.mono,
++              fontSize: 14,
++              letterSpacing: '0.26em',
++              color: PALETTE.gold,
++              fontWeight: 700,
++              opacity: fade(frame, 410, 434),
++            }}
++          >
++            DESSINEZ · CHIFFREZ · IMPRESSIONNEZ
++          </div>
++        </div>
++      </AbsoluteFill>
++
++      {/* ---------- Chip de vie active (fil rouge) ---------- */}
++      <div
++        style={{
++          position: 'absolute',
++          top: 46,
++          left: 64,
++          transform: `translateY(${(1 - chipEnter(1)) * 14}px)`,
++          opacity: vie4 < 1 ? chipEnter(1) : 0,
++        }}
++      >
++        <FloatingBadge
++          label={activeChip.label}
++          sublabel="UN PLAN · QUATRE VIES · UN SEUL ATELIER"
++          position="top-left"
++          offsetX={0}
++          offsetY={0}
++          delayInFrames={0}
++          accentColor={PALETTE.gold}
++        />
++      </div>
++    </AbsoluteFill>
++  );
++};
+diff --git a/projects/archicam-studio/src/Root.tsx b/projects/archicam-studio/src/Root.tsx
+index 1e4b51d..9f17458 100644
+--- a/projects/archicam-studio/src/Root.tsx
++++ b/projects/archicam-studio/src/Root.tsx
+@@ -3,6 +3,7 @@ import { Composition } from 'remotion';
+ import { ArchiCamPresentation } from './ArchiCamPresentation';
+ import { ArchiCamHeroLoop } from './HeroLoop';
+ import { ArchiCamVertical } from './ArchiCamVertical';
++import { ArchiCamPlanQuatreVies } from './PlanQuatreVies';
+ import narrationData from './generated/narration.json';
+ 
+ export const RemotionRoot: React.FC = () => {
+@@ -40,6 +41,18 @@ export const RemotionRoot: React.FC = () => {
+         width={1080}
+         height={1920}
+       />
++
++      {/* Fil rouge « Un plan, quatre vies » : le même plan traversé en un
++          mouvement continu — plan coté, extrusion 3D, rendu fidèle, prix FCFA.
++          15 s, muet (page d'accueil / réseaux). */}
++      <Composition
++        id="ArchiCamPlanQuatreVies"
++        component={ArchiCamPlanQuatreVies}
++        durationInFrames={450}
++        fps={30}
++        width={1920}
++        height={1080}
++      />
+     </>
+   );
+ };
+diff --git a/projects/archicam-studio/src/generated/house.json b/projects/archicam-studio/src/generated/house.json
+new file mode 100644
+index 0000000..cc0894b
+--- /dev/null
++++ b/projects/archicam-studio/src/generated/house.json
+@@ -0,0 +1,1237 @@
++{
++  "generator": "sync_house_model.mjs",
++  "sources": {
++    "project": "plan-to-3d-house · projects/residence-verandas/project.json",
++    "solar": "plan-to-3d-house · js/solarStudy.js (table NOAA `keys`, interpolation SolarStudy.sample)"
++  },
++  "meta": {
++    "name": "Résidence des Vérandas",
++    "slug": "residence-verandas"
++  },
++  "config": {
++    "wallHeight": 2.85,
++    "floorHeight": 3
++  },
++  "levels": [
++    {
++      "id": 0,
++      "name": "RDC",
++      "elevation": 0
++    },
++    {
++      "id": 1,
++      "name": "Étage",
++      "elevation": 3
++    }
++  ],
++  "walls": [
++    {
++      "level": 0,
++      "type": "ext",
++      "thick": 0.2,
++      "from": [
++        -5.8,
++        -5.8
++      ],
++      "to": [
++        5.8,
++        -5.8
++      ],
++      "openings": [
++        {
++          "type": "window",
++          "at": 2.1,
++          "w": 1.2,
++          "h": 1.2,
++          "sill": 0.9
++        },
++        {
++          "type": "window",
++          "at": 5,
++          "w": 0.6,
++          "h": 1.2,
++          "sill": 0.9
++        },
++        {
++          "type": "window",
++          "at": 8,
++          "w": 1.5,
++          "h": 1.2,
++          "sill": 0.9
++        },
++        {
++          "type": "door",
++          "at": 10.5,
++          "w": 1.15,
++          "h": 2.1,
++          "sill": 0
++        }
++      ]
++    },
++    {
++      "level": 0,
++      "type": "ext",
++      "thick": 0.2,
++      "from": [
++        -5.8,
++        -5.8
++      ],
++      "to": [
++        -5.8,
++        5.8
++      ],
++      "openings": [
++        {
++          "type": "window",
++          "at": 8,
++          "w": 1.2,
++          "h": 1.2,
++          "sill": 0.9
++        },
++        {
++          "type": "window",
++          "at": 10.4,
++          "w": 1.2,
++          "h": 1.2,
++          "sill": 0.9
++        }
++      ]
++    },
++    {
++      "level": 0,
++      "type": "ext",
++      "thick": 0.2,
++      "from": [
++        5.8,
++        -5.8
++      ],
++      "to": [
++        5.8,
++        5.8
++      ],
++      "openings": [
++        {
++          "type": "window",
++          "at": 3,
++          "w": 1.2,
++          "h": 1.2,
++          "sill": 0.9
++        },
++        {
++          "type": "window",
++          "at": 9.2,
++          "w": 1.5,
++          "h": 1.2,
++          "sill": 0.9
++        }
++      ]
++    },
++    {
++      "level": 0,
++      "type": "ext",
++      "thick": 0.2,
++      "from": [
++        -5.8,
++        5.8
++      ],
++      "to": [
++        5.8,
++        5.8
++      ],
++      "openings": [
++        {
++          "type": "window",
++          "at": 1.65,
++          "w": 2,
++          "h": 1.2,
++          "sill": 0.9
++        },
++        {
++          "type": "door",
++          "at": 6.7,
++          "w": 1.15,
++          "h": 2.1,
++          "sill": 0
++        },
++        {
++          "type": "window",
++          "at": 10,
++          "w": 1.2,
++          "h": 1.2,
++          "sill": 0.9
++        }
++      ]
++    },
++    {
++      "level": 0,
++      "type": "int",
++      "thick": 0.15,
++      "from": [
++        -1.8,
++        -5.8
++      ],
++      "to": [
++        -1.8,
++        -1.8
++      ],
++      "openings": [
++        {
++          "type": "door",
++          "at": 3.45,
++          "w": 0.8,
++          "h": 2.1,
++          "sill": 0
++        }
++      ]
++    },
++    {
++      "level": 0,
++      "type": "int",
++      "thick": 0.15,
++      "from": [
++        -5.8,
++        -1.8
++      ],
++      "to": [
++        -1.8,
++        -1.8
++      ],
++      "openings": []
++    },
++    {
++      "level": 0,
++      "type": "int",
++      "thick": 0.15,
++      "from": [
++        0,
++        -5.8
++      ],
++      "to": [
++        0,
++        -2.95
++      ],
++      "openings": []
++    },
++    {
++      "level": 0,
++      "type": "int",
++      "thick": 0.15,
++      "from": [
++        -1.8,
++        -2.95
++      ],
++      "to": [
++        0,
++        -2.95
++      ],
++      "openings": [
++        {
++          "type": "door",
++          "at": 0.9,
++          "w": 0.8,
++          "h": 2.1,
++          "sill": 0
++        }
++      ]
++    },
++    {
++      "level": 1,
++      "type": "ext",
++      "thick": 0.2,
++      "from": [
++        -5.8,
++        -5.8
++      ],
++      "to": [
++        5.8,
++        -5.8
++      ],
++      "openings": [
++        {
++          "type": "window",
++          "at": 2.1,
++          "w": 1.2,
++          "h": 1.2,
++          "sill": 0.9
++        },
++        {
++          "type": "window",
++          "at": 5,
++          "w": 0.6,
++          "h": 1.2,
++          "sill": 0.9
++        },
++        {
++          "type": "window",
++          "at": 8,
++          "w": 1.5,
++          "h": 1.2,
++          "sill": 0.9
++        },
++        {
++          "type": "window",
++          "at": 10.5,
++          "w": 1.15,
++          "h": 1.2,
++          "sill": 0.9
++        }
++      ]
++    },
++    {
++      "level": 1,
++      "type": "ext",
++      "thick": 0.2,
++      "from": [
++        -5.8,
++        -5.8
++      ],
++      "to": [
++        -5.8,
++        5.8
++      ],
++      "openings": [
++        {
++          "type": "window",
++          "at": 8,
++          "w": 1.2,
++          "h": 1.2,
++          "sill": 0.9
++        },
++        {
++          "type": "window",
++          "at": 10.4,
++          "w": 1.2,
++          "h": 1.2,
++          "sill": 0.9
++        }
++      ]
++    },
++    {
++      "level": 1,
++      "type": "ext",
++      "thick": 0.2,
++      "from": [
++        5.8,
++        -5.8
++      ],
++      "to": [
++        5.8,
++        5.8
++      ],
++      "openings": [
++        {
++          "type": "window",
++          "at": 3,
++          "w": 1.2,
++          "h": 1.2,
++          "sill": 0.9
++        },
++        {
++          "type": "window",
++          "at": 9.2,
++          "w": 1.5,
++          "h": 1.2,
++          "sill": 0.9
++        }
++      ]
++    },
++    {
++      "level": 1,
++      "type": "ext",
++      "thick": 0.2,
++      "from": [
++        -5.8,
++        5.8
++      ],
++      "to": [
++        5.8,
++        5.8
++      ],
++      "openings": [
++        {
++          "type": "window",
++          "at": 1.65,
++          "w": 2,
++          "h": 1.2,
++          "sill": 0.9
++        },
++        {
++          "type": "door",
++          "at": 3.65,
++          "w": 1.15,
++          "h": 2.1,
++          "sill": 0
++        },
++        {
++          "type": "door",
++          "at": 6.65,
++          "w": 1.2,
++          "h": 2.1,
++          "sill": 0
++        }
++      ]
++    },
++    {
++      "level": 1,
++      "type": "int",
++      "thick": 0.15,
++      "from": [
++        -1.8,
++        -5.8
++      ],
++      "to": [
++        -1.8,
++        -1.8
++      ],
++      "openings": [
++        {
++          "type": "door",
++          "at": 3.45,
++          "w": 0.8,
++          "h": 2.1,
++          "sill": 0
++        }
++      ]
++    },
++    {
++      "level": 1,
++      "type": "int",
++      "thick": 0.15,
++      "from": [
++        -5.8,
++        -1.8
++      ],
++      "to": [
++        -1.8,
++        -1.8
++      ],
++      "openings": []
++    },
++    {
++      "level": 1,
++      "type": "int",
++      "thick": 0.15,
++      "from": [
++        0,
++        -5.8
++      ],
++      "to": [
++        0,
++        -1.8
++      ],
++      "openings": []
++    },
++    {
++      "level": 1,
++      "type": "int",
++      "thick": 0.15,
++      "from": [
++        -1.8,
++        -2.95
++      ],
++      "to": [
++        0,
++        -2.95
++      ],
++      "openings": [
++        {
++          "type": "door",
++          "at": 0.9,
++          "w": 0.8,
++          "h": 2.1,
++          "sill": 0
++        }
++      ]
++    },
++    {
++      "level": 0,
++      "type": "int",
++      "thick": 0.15,
++      "from": [
++        0,
++        -2.95
++      ],
++      "to": [
++        5.8,
++        -2.95
++      ],
++      "openings": [
++        {
++          "type": "open",
++          "at": 3.8,
++          "w": 1.9,
++          "h": 2.1,
++          "sill": 0
++        }
++      ]
++    },
++    {
++      "level": 1,
++      "type": "int",
++      "thick": 0.15,
++      "from": [
++        0,
++        -1.8
++      ],
++      "to": [
++        5.8,
++        -1.8
++      ],
++      "openings": [
++        {
++          "type": "door",
++          "at": 0.6,
++          "w": 0.85,
++          "h": 2.1,
++          "sill": 0
++        }
++      ]
++    },
++    {
++      "level": 1,
++      "type": "int",
++      "thick": 0.15,
++      "from": [
++        0,
++        -1.8
++      ],
++      "to": [
++        0,
++        5.8
++      ],
++      "openings": [
++        {
++          "type": "door",
++          "at": 1.1,
++          "w": 0.85,
++          "h": 2.1,
++          "sill": 0
++        }
++      ]
++    },
++    {
++      "level": 1,
++      "type": "int",
++      "thick": 0.15,
++      "from": [
++        1.5,
++        -1.8
++      ],
++      "to": [
++        1.5,
++        1.8
++      ],
++      "openings": [
++        {
++          "type": "door",
++          "at": 1,
++          "w": 0.75,
++          "h": 2.1,
++          "sill": 0
++        },
++        {
++          "type": "door",
++          "at": 2.8,
++          "w": 0.8,
++          "h": 2.1,
++          "sill": 0
++        }
++      ]
++    },
++    {
++      "level": 1,
++      "type": "int",
++      "thick": 0.15,
++      "from": [
++        1.5,
++        0
++      ],
++      "to": [
++        5.8,
++        0
++      ],
++      "openings": []
++    },
++    {
++      "level": 1,
++      "type": "int",
++      "thick": 0.15,
++      "from": [
++        1.5,
++        1.8
++      ],
++      "to": [
++        5.8,
++        1.8
++      ],
++      "openings": []
++    }
++  ],
++  "rooms": [
++    {
++      "id": "r0",
++      "name": "Chambre invités",
++      "level": 0,
++      "bounds": {
++        "xMin": -5.8,
++        "xMax": -1.8,
++        "zMin": -5.8,
++        "zMax": -1.8
++      },
++      "floorType": "parquet",
++      "habitable": true
++    },
++    {
++      "id": "r1",
++      "name": "Salle d’eau",
++      "level": 0,
++      "bounds": {
++        "xMin": -1.8,
++        "xMax": 0,
++        "zMin": -5.8,
++        "zMax": -2.95
++      },
++      "floorType": "tiles",
++      "habitable": true
++    },
++    {
++      "id": "r2",
++      "name": "Cuisine",
++      "level": 0,
++      "bounds": {
++        "xMin": 0,
++        "xMax": 5.8,
++        "zMin": -5.8,
++        "zMax": -2.95
++      },
++      "floorType": "tiles",
++      "habitable": true
++    },
++    {
++      "id": "r3",
++      "name": "Palier",
++      "level": 0,
++      "bounds": {
++        "xMin": -2.65,
++        "xMax": 0,
++        "zMin": -1.8,
++        "zMax": 0.55
++      },
++      "floorType": "tiles",
++      "habitable": true
++    },
++    {
++      "id": "r4",
++      "name": "Escalier",
++      "level": 0,
++      "bounds": {
++        "xMin": -5.8,
++        "xMax": -2.65,
++        "zMin": -1.8,
++        "zMax": 0.55
++      },
++      "floorType": "stone",
++      "habitable": false
++    },
++    {
++      "id": "r5",
++      "name": "Véranda",
++      "level": 0,
++      "bounds": {
++        "xMin": -5.8,
++        "xMax": 5.8,
++        "zMin": 5.8,
++        "zMax": 7.3
++      },
++      "floorType": "stone",
++      "habitable": false
++    },
++    {
++      "id": "r6",
++      "name": "Chambre 1",
++      "level": 1,
++      "bounds": {
++        "xMin": -5.8,
++        "xMax": -1.8,
++        "zMin": -5.8,
++        "zMax": -1.8
++      },
++      "floorType": "parquet",
++      "habitable": true
++    },
++    {
++      "id": "r7",
++      "name": "Salle d’eau",
++      "level": 1,
++      "bounds": {
++        "xMin": -1.8,
++        "xMax": 0,
++        "zMin": -5.8,
++        "zMax": -2.95
++      },
++      "floorType": "tiles",
++      "habitable": true
++    },
++    {
++      "id": "r8",
++      "name": "Chambre enfants",
++      "level": 1,
++      "bounds": {
++        "xMin": 0,
++        "xMax": 5.8,
++        "zMin": -5.8,
++        "zMax": -1.8
++      },
++      "floorType": "parquet",
++      "habitable": true
++    },
++    {
++      "id": "r9",
++      "name": "Palier",
++      "level": 1,
++      "bounds": {
++        "xMin": -2.65,
++        "xMax": 0,
++        "zMin": -1.8,
++        "zMax": 0.55
++      },
++      "floorType": "tiles",
++      "habitable": true
++    },
++    {
++      "id": "r10",
++      "name": "Escalier",
++      "level": 1,
++      "bounds": {
++        "xMin": -5.8,
++        "xMax": -2.65,
++        "zMin": -1.8,
++        "zMax": 0.55
++      },
++      "floorType": "stone",
++      "habitable": false
++    },
++    {
++      "id": "r11",
++      "name": "Terrasse",
++      "level": 1,
++      "bounds": {
++        "xMin": -5.8,
++        "xMax": 5.8,
++        "zMin": 5.8,
++        "zMax": 7.3
++      },
++      "floorType": "stone",
++      "habitable": false
++    },
++    {
++      "id": "r12",
++      "name": "Séjour",
++      "level": 0,
++      "bounds": {
++        "xMin": -5.8,
++        "xMax": 5.8,
++        "zMin": 0.55,
++        "zMax": 5.8
++      },
++      "floorType": "parquet",
++      "habitable": true
++    },
++    {
++      "id": "r13",
++      "name": "Salle à manger",
++      "level": 0,
++      "bounds": {
++        "xMin": 0,
++        "xMax": 5.8,
++        "zMin": -2.95,
++        "zMax": 0.55
++      },
++      "floorType": "tiles",
++      "habitable": true
++    },
++    {
++      "id": "r14",
++      "name": "Véranda cuisine",
++      "level": 0,
++      "bounds": {
++        "xMin": 0,
++        "xMax": 5.8,
++        "zMin": -7.3,
++        "zMax": -5.8
++      },
++      "floorType": "stone",
++      "habitable": false
++    },
++    {
++      "id": "r15",
++      "name": "Séjour étage",
++      "level": 1,
++      "bounds": {
++        "xMin": -5.8,
++        "xMax": 0,
++        "zMin": 0.55,
++        "zMax": 5.8
++      },
++      "floorType": "parquet",
++      "habitable": true
++    },
++    {
++      "id": "r16",
++      "name": "Chambre parents",
++      "level": 1,
++      "bounds": {
++        "xMin": 0,
++        "xMax": 5.8,
++        "zMin": 1.8,
++        "zMax": 5.8
++      },
++      "floorType": "parquet",
++      "habitable": true
++    },
++    {
++      "id": "r17",
++      "name": "Dressing",
++      "level": 1,
++      "bounds": {
++        "xMin": 1.5,
++        "xMax": 5.8,
++        "zMin": 0,
++        "zMax": 1.8
++      },
++      "floorType": "parquet",
++      "habitable": true
++    },
++    {
++      "id": "r18",
++      "name": "Salle d’eau parents",
++      "level": 1,
++      "bounds": {
++        "xMin": 1.5,
++        "xMax": 5.8,
++        "zMin": -1.8,
++        "zMax": 0
++      },
++      "floorType": "tiles",
++      "habitable": true
++    }
++  ],
++  "columns": [
++    {
++      "x": -5.7,
++      "z": 7.2,
++      "level": 0,
++      "size": 0.24,
++      "base": 0.34,
++      "capital": 0.34
++    },
++    {
++      "x": -5.7,
++      "z": 7.2,
++      "level": 1,
++      "size": 0.24,
++      "base": 0.34,
++      "capital": 0.34
++    },
++    {
++      "x": -1.8,
++      "z": 7.2,
++      "level": 0,
++      "size": 0.24,
++      "base": 0.34,
++      "capital": 0.34
++    },
++    {
++      "x": -1.8,
++      "z": 7.2,
++      "level": 1,
++      "size": 0.24,
++      "base": 0.34,
++      "capital": 0.34
++    },
++    {
++      "x": 2.85,
++      "z": 7.2,
++      "level": 0,
++      "size": 0.24,
++      "base": 0.34,
++      "capital": 0.34
++    },
++    {
++      "x": 2.85,
++      "z": 7.2,
++      "level": 1,
++      "size": 0.24,
++      "base": 0.34,
++      "capital": 0.34
++    },
++    {
++      "x": 5.7,
++      "z": 7.2,
++      "level": 0,
++      "size": 0.24,
++      "base": 0.34,
++      "capital": 0.34
++    },
++    {
++      "x": 5.7,
++      "z": 7.2,
++      "level": 1,
++      "size": 0.24,
++      "base": 0.34,
++      "capital": 0.34
++    }
++  ],
++  "canopies": [
++    {
++      "type": "hip",
++      "level": 1,
++      "y": 3,
++      "thick": 0.15,
++      "xMin": -6.5,
++      "xMax": 6.5,
++      "zMin": -6.5,
++      "zMax": 8,
++      "vertices": [
++        [
++          -6.5,
++          0,
++          -6.5
++        ],
++        [
++          6.5,
++          0,
++          -6.5
++        ],
++        [
++          6.5,
++          0,
++          8
++        ],
++        [
++          -6.5,
++          0,
++          8
++        ],
++        [
++          0,
++          2.6,
++          0
++        ],
++        [
++          0,
++          2.6,
++          1.5
++        ],
++        [
++          -2.85,
++          0,
++          8
++        ],
++        [
++          3.95,
++          0,
++          8
++        ],
++        [
++          0.55,
++          1.36,
++          4.6
++        ],
++        [
++          -2.85,
++          0,
++          9.45
++        ],
++        [
++          3.95,
++          0,
++          9.45
++        ],
++        [
++          0.55,
++          1.36,
++          9.45
++        ],
++        [
++          0.55,
++          0,
++          9.45
++        ]
++      ],
++      "faces": [
++        [
++          0,
++          4,
++          1
++        ],
++        [
++          0,
++          3,
++          5,
++          4
++        ],
++        [
++          1,
++          4,
++          5,
++          2
++        ],
++        [
++          3,
++          6,
++          8,
++          5
++        ],
++        [
++          2,
++          5,
++          8,
++          7
++        ],
++        [
++          6,
++          9,
++          11,
++          8
++        ],
++        [
++          7,
++          8,
++          11,
++          10
++        ],
++        [
++          9,
++          12,
++          11
++        ],
++        [
++          12,
++          10,
++          11
++        ]
++      ],
++      "rise": 2.6,
++      "color": "#456754"
++    },
++    {
++      "type": "hip",
++      "level": 0,
++      "y": 3,
++      "xMin": -0.6,
++      "xMax": 6.3,
++      "zMin": -7.95,
++      "zMax": -5.65,
++      "vertices": [
++        [
++          -0.6,
++          0,
++          -7.95
++        ],
++        [
++          6.3,
++          0,
++          -7.95
++        ],
++        [
++          6.3,
++          0.75,
++          -5.65
++        ],
++        [
++          -0.6,
++          0.75,
++          -5.65
++        ]
++      ],
++      "faces": [
++        [
++          0,
++          3,
++          2,
++          1
++        ]
++      ],
++      "color": "#456754"
++    }
++  ],
++  "stairwells": [
++    {
++      "level": 1,
++      "xMin": -5.7,
++      "xMax": -2.75,
++      "zMin": -1.7,
++      "zMax": 0.4
++    }
++  ],
++  "sun": {
++    "source": "js/solarStudy.js · sample()",
++    "hourFrom": 8,
++    "hourTo": 19,
++    "azimuthConvention": "degrés depuis le nord, sens horaire",
++    "points": [
++      {
++        "hour": 8,
++        "azimuth": 97.5,
++        "altitude": 19.5,
++        "warmth": 0.63,
++        "dusk": 0
++      },
++      {
++        "hour": 8.5,
++        "azimuth": 102.8,
++        "altitude": 25.3,
++        "warmth": 0.495,
++        "dusk": 0
++      },
++      {
++        "hour": 9,
++        "azimuth": 108,
++        "altitude": 31,
++        "warmth": 0.36,
++        "dusk": 0
++      },
++      {
++        "hour": 9.5,
++        "azimuth": 115.8,
++        "altitude": 38,
++        "warmth": 0.3,
++        "dusk": 0
++      },
++      {
++        "hour": 10,
++        "azimuth": 123.7,
++        "altitude": 45,
++        "warmth": 0.24,
++        "dusk": 0
++      },
++      {
++        "hour": 10.5,
++        "azimuth": 131.5,
++        "altitude": 52,
++        "warmth": 0.18,
++        "dusk": 0
++      },
++      {
++        "hour": 11,
++        "azimuth": 139.3,
++        "altitude": 59,
++        "warmth": 0.12,
++        "dusk": 0
++      },
++      {
++        "hour": 11.5,
++        "azimuth": 147.2,
++        "altitude": 66,
++        "warmth": 0.06,
++        "dusk": 0
++      },
++      {
++        "hour": 12,
++        "azimuth": 155,
++        "altitude": 73,
++        "warmth": 0,
++        "dusk": 0
++      },
++      {
++        "hour": 12.5,
++        "azimuth": 167.5,
++        "altitude": 76,
++        "warmth": 0,
++        "dusk": 0
++      },
++      {
++        "hour": 13,
++        "azimuth": 180,
++        "altitude": 79,
++        "warmth": 0,
++        "dusk": 0
++      },
++      {
++        "hour": 13.5,
++        "azimuth": 196.5,
++        "altitude": 74,
++        "warmth": 0,
++        "dusk": 0
++      },
++      {
++        "hour": 14,
++        "azimuth": 213,
++        "altitude": 69,
++        "warmth": 0,
++        "dusk": 0
++      },
++      {
++        "hour": 14.5,
++        "azimuth": 220.8,
++        "altitude": 63,
++        "warmth": 0.205,
++        "dusk": 0.005
++      },
++      {
++        "hour": 15,
++        "azimuth": 228.5,
++        "altitude": 57,
++        "warmth": 0.41,
++        "dusk": 0.01
++      },
++      {
++        "hour": 15.5,
++        "azimuth": 236.3,
++        "altitude": 51,
++        "warmth": 0.615,
++        "dusk": 0.015
++      },
++      {
++        "hour": 16,
++        "azimuth": 244,
++        "altitude": 45,
++        "warmth": 0.82,
++        "dusk": 0.02
++      },
++      {
++        "hour": 16.5,
++        "azimuth": 248.8,
++        "altitude": 37.3,
++        "warmth": 0.84,
++        "dusk": 0.045
++      },
++      {
++        "hour": 17,
++        "azimuth": 253.5,
++        "altitude": 29.5,
++        "warmth": 0.86,
++        "dusk": 0.07
++      },
++      {
++        "hour": 17.5,
++        "azimuth": 258.3,
++        "altitude": 21.8,
++        "warmth": 0.88,
++        "dusk": 0.095
++      },
++      {
++        "hour": 18,
++        "azimuth": 263,
++        "altitude": 14,
++        "warmth": 0.9,
++        "dusk": 0.12
++      },
++      {
++        "hour": 18.5,
++        "azimuth": 268,
++        "altitude": 9,
++        "warmth": 0.95,
++        "dusk": 0.33
++      },
++      {
++        "hour": 19,
++        "azimuth": 273,
++        "altitude": 4,
++        "warmth": 1,
++        "dusk": 0.54
++      }
++    ]
++  }
++}
+diff --git a/projects/archicam-studio/src/scenes/Scene3VisiteAndVeo.tsx b/projects/archicam-studio/src/scenes/Scene3VisiteAndVeo.tsx
+index a6ba020..4d60237 100644
+--- a/projects/archicam-studio/src/scenes/Scene3VisiteAndVeo.tsx
++++ b/projects/archicam-studio/src/scenes/Scene3VisiteAndVeo.tsx
+@@ -1,8 +1,9 @@
+ import React from 'react';
+-import { AbsoluteFill, Img, OffthreadVideo, Sequence, interpolate, staticFile, useCurrentFrame } from 'remotion';
++import { AbsoluteFill, OffthreadVideo, Sequence, interpolate, staticFile, useCurrentFrame } from 'remotion';
+ import { AppWindowFrame, FloatingBadge } from '../../../../shared';
+ import { SfxCue } from '../SfxCue';
+ import { FONTS, PALETTE } from '../theme';
++import { HouseThreeScene, formatHour } from '../three/HouseModel';
+ 
+ export const Scene3VisiteAndVeo: React.FC = () => {
+   const frame = useCurrentFrame();
+@@ -15,17 +16,13 @@ export const Scene3VisiteAndVeo: React.FC = () => {
+     extrapolateRight: 'clamp',
+   });
+ 
+-  // Simulation course solaire Jour -> Soir sur Résidence des Vérandas (frames 255 -> 390)
+-  const duskMix = interpolate(frame, [265, 365], [0, 1], {
++  // Course solaire RÉELLE 8h -> 19h : table NOAA du module SolarStudy de
++  // l'atelier (js/solarStudy.js), échantillonnée dans generated/house.json.
++  // La maquette (murs, ouvertures, toitures de véranda) vient du project.json.
++  const solarHourFloat = interpolate(frame, [265, 365], [8, 19], {
+     extrapolateLeft: 'clamp',
+     extrapolateRight: 'clamp',
+   });
+-  const solarHour = Math.round(
+-    interpolate(frame, [265, 365], [9, 19], {
+-      extrapolateLeft: 'clamp',
+-      extrapolateRight: 'clamp',
+-    })
+-  );
+ 
+   let activeBadge = 'VEO 3.1 FAST · CROQUIS STYLO → 3D MEUBLÉE';
+   let activeSub = 'Villa F3 (72 m²) · Géométrie préservée';
+@@ -115,7 +112,8 @@ export const Scene3VisiteAndVeo: React.FC = () => {
+             </AppWindowFrame>
+           </div>
+ 
+-          {/* Transition Soleil Matin -> Soir */}
++          {/* Étude solaire RÉELLE : maquette R3F construite depuis project.json,
++              soleil piloté par la table NOAA du module SolarStudy (house.json) */}
+           <div
+             style={{
+               flex: 1,
+@@ -125,23 +123,10 @@ export const Scene3VisiteAndVeo: React.FC = () => {
+               position: 'relative',
+               border: `1.5px solid rgba(200,155,60,0.45)`,
+               boxShadow: '0 24px 64px rgba(0,0,0,0.5)',
++              backgroundColor: PALETTE.paper,
+             }}
+           >
+-            <Img
+-              src={staticFile('verandas/renders/vue-aerienne.jpg')}
+-              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+-            />
+-            <Img
+-              src={staticFile('verandas/renders/soir-aerien.jpg')}
+-              style={{
+-                position: 'absolute',
+-                inset: 0,
+-                width: '100%',
+-                height: '100%',
+-                objectFit: 'cover',
+-                opacity: duskMix,
+-              }}
+-            />
++            <HouseThreeScene hour={solarHourFloat} width={802} height={680} cameraMode="sun" />
+             <div
+               style={{
+                 position: 'absolute',
+@@ -157,7 +142,7 @@ export const Scene3VisiteAndVeo: React.FC = () => {
+                 fontWeight: 700,
+               }}
+             >
+-              COURSE SOLAIRE · {String(solarHour).padStart(2, '0')}H00
++              COURSE SOLAIRE · {formatHour(solarHourFloat)} · CALCULÉE
+             </div>
+             <div
+               style={{
+@@ -173,7 +158,7 @@ export const Scene3VisiteAndVeo: React.FC = () => {
+                 Éclairage architectural &amp; ombres
+               </div>
+               <div style={{ fontFamily: FONTS.sans, fontSize: 13, color: 'rgba(245,242,235,0.82)', marginTop: 4 }}>
+-                Simulation du rayonnement selon l’orientation et l’heure du jour.
++                Trajectoire NOAA du module SolarStudy de l’atelier · ombres calculées, maquette issue du plan.
+               </div>
+             </div>
+           </div>
+diff --git a/projects/archicam-studio/src/three/HouseModel.tsx b/projects/archicam-studio/src/three/HouseModel.tsx
+new file mode 100644
+index 0000000..0caa688
+--- /dev/null
++++ b/projects/archicam-studio/src/three/HouseModel.tsx
+@@ -0,0 +1,392 @@
++import React, { useMemo } from 'react';
++import * as THREE from 'three';
++import { useCurrentFrame } from 'remotion';
++import { ThreeCanvas } from '@remotion/three';
++import { useThree } from '@react-three/fiber';
++import houseData from '../generated/house.json';
++
++/**
++ * L6 — Maquette 3D paramétrique de la Résidence des Vérandas, construite
++ * DIRECTEMENT depuis src/generated/house.json (généré par sync_house_model.mjs
++ * depuis le project.json réel de l'atelier) :
++ *   - murs en boîtes segmentées autour des ouvertures paramétrées (at/w/h/sill)
++ *     — aucune librairie CSG, que de la géométrie exacte ;
++ *   - arêtes en trait d'encre (esthétique blueprint) ;
++ *   - vitrages translucides, sols par pièce (parquet/carrelage), colonnes,
++ *     toitures de véranda depuis les sommets/faces indexés du projet ;
++ *   - course solaire = la table NOAA de js/solarStudy.js (extraite du fichier
++ *     source, échantillonnée dans house.json) — jamais une courbe inventée.
++ *
++ * Le rendu est 100 % déterministe : tout est fonction de useCurrentFrame().
++ */
++
++export interface HouseWall {
++  level: number;
++  type: string;
++  thick: number;
++  from: [number, number];
++  to: [number, number];
++  openings?: { type: string; at: number; w: number; h: number; sill: number }[];
++}
++
++export interface HouseFile {
++  config: { wallHeight: number; floorHeight: number };
++  levels: { id: number; name: string; elevation: number }[];
++  walls: HouseWall[];
++  rooms: {
++    id: string;
++    name: string;
++    level: number;
++    bounds: { xMin: number; xMax: number; zMin: number; zMax: number };
++    floorType: string | null;
++    habitable: boolean;
++  }[];
++  columns: { x: number; z: number; level: number; size: number; base: number; capital: number }[];
++  canopies: {
++    type: string;
++    level: number;
++    y: number;
++    thick: number;
++    vertices: [number, number, number][];
++    faces: [number, number, number][];
++    color: string;
++  }[];
++  sun: {
++    hourFrom: number;
++    hourTo: number;
++    points: { hour: number; azimuth: number; altitude: number; warmth: number; dusk: number }[];
++  };
++}
++
++const HOUSE: HouseFile = houseData as unknown as HouseFile;
++
++const INK = '#14221C';
++const PAPER = '#F5F2EB';
++const PAPER_WARM = '#EDE8DC';
++const GOLD = '#C89B3C';
++
++const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
++const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
++
++/** Interpolation de la course solaire réelle (table SolarStudy de l'atelier). */
++export const solarAt = (hour: number) => {
++  const { hourFrom, hourTo, points } = HOUSE.sun;
++  const h = Math.max(hourFrom, Math.min(hourTo, hour));
++  const t = ((h - hourFrom) / (hourTo - hourFrom)) * (points.length - 1);
++  const i = Math.min(points.length - 2, Math.max(0, Math.floor(t)));
++  const f = t - i;
++  const a = points[i];
++  const b = points[i + 1];
++  return {
++    hour: h,
++    azimuth: lerp(a.azimuth, b.azimuth, f),
++    altitude: lerp(a.altitude, b.altitude, f),
++    warmth: lerp(a.warmth, b.warmth, f),
++    dusk: lerp(a.dusk, b.dusk, f),
++  };
++};
++
++/** 8.5 → « 08H30 » */
++export const formatHour = (hour: number): string => {
++  const minutes = Math.round(hour * 60);
++  const hh = String(Math.floor(minutes / 60)).padStart(2, '0');
++  const mm = String(minutes % 60).padStart(2, '0');
++  return `${hh}H${mm}`;
++};
++
++/** Direction unitaire du soleil (azimut depuis le nord, sens horaire) — même
++ * convention que js/scene.js (sunLight.position). */
++const sunDirection = (azimuthDeg: number, altitudeDeg: number): THREE.Vector3 => {
++  const az = (azimuthDeg * Math.PI) / 180;
++  const alt = (altitudeDeg * Math.PI) / 180;
++  return new THREE.Vector3(Math.sin(az) * Math.cos(alt), Math.sin(alt), -Math.cos(az) * Math.cos(alt));
++};
++
++const floorColor = (floorType: string | null): string => {
++  switch (floorType) {
++    case 'parquet':
++      return '#D8C49A';
++    case 'tile':
++      return '#DDDACF';
++    case 'terrace':
++      return '#CFC9B8';
++    default:
++      return floorType ? '#E3DECE' : '#E7E2D3';
++  }
++};
++
++/** Un tronçon de mur (pleine hauteur, allège ou linteau). */
++interface WallPiece {
++  c: number;
++  len: number;
++  y0: number;
++  y1: number;
++}
++
++/** Découpe un mur en boîtes autour de ses ouvertures (sans CSG). */
++export const segmentWall = (wall: HouseWall, wallHeight: number): WallPiece[] => {
++  const L = Math.hypot(wall.to[0] - wall.from[0], wall.to[1] - wall.from[1]);
++  const pieces: WallPiece[] = [];
++  const openings = [...(wall.openings ?? [])].sort((a, b) => a.at - b.at);
++  let cursor = 0;
++  const push = (a: number, b: number, y0: number, y1: number) => {
++    if (b - a > 0.02 && y1 - y0 > 0.02) pieces.push({ c: (a + b) / 2, len: b - a, y0, y1 });
++  };
++  for (const op of openings) {
++    const start = Math.max(cursor, Math.min(op.at, L));
++    push(cursor, start, 0, wallHeight);
++    const end = Math.min(L, start + op.w);
++    if (op.sill > 0.02) push(start, end, 0, op.sill);
++    const top = op.sill + op.h;
++    if (top < wallHeight - 0.02) push(start, end, top, wallHeight);
++    cursor = end;
++  }
++  push(cursor, L, 0, wallHeight);
++  return pieces;
++};
++
++interface BuiltHouse {
++  group: THREE.Group;
++  wallGroups: THREE.Group[];
++  glazings: THREE.Mesh[];
++  roofGroups: THREE.Group[];
++  sunDisc: THREE.Mesh;
++  sunLight: THREE.DirectionalLight;
++}
++
++/** Construit toute la maquette en géométrie impérative (déterministe). */
++const buildHouse = (): BuiltHouse => {
++  const group = new THREE.Group();
++  const wallMat = new THREE.MeshStandardMaterial({ color: PAPER_WARM, roughness: 0.95, metalness: 0 });
++  const edgeMat = new THREE.LineBasicMaterial({ color: INK, transparent: true, opacity: 0.5 });
++  const glazingMat = new THREE.MeshStandardMaterial({
++    color: '#2C4237',
++    roughness: 0.2,
++    metalness: 0.1,
++    transparent: true,
++    opacity: 0.4,
++  });
++
++  const { wallHeight, floorHeight } = HOUSE.config;
++  const wallGroups: THREE.Group[] = [];
++  const glazings: THREE.Mesh[] = [];
++
++  HOUSE.walls.forEach((wall, wIdx) => {
++    const base = HOUSE.levels.find((l) => l.id === (wall.level ?? 0))?.elevation ?? 0;
++    const wg = new THREE.Group();
++    wg.position.y = base;
++    wg.name = `wall-${wIdx}`;
++    const dx = wall.to[0] - wall.from[0];
++    const dz = wall.to[1] - wall.from[1];
++    const L = Math.hypot(dx, dz);
++    const angle = -Math.atan2(dz, dx);
++    const ux = dx / L;
++    const uz = dz / L;
++
++    segmentWall(wall, wallHeight).forEach((p) => {
++      const h = p.y1 - p.y0;
++      const geo = new THREE.BoxGeometry(p.len, h, wall.thick);
++      const mesh = new THREE.Mesh(geo, wallMat);
++      mesh.position.set(wall.from[0] + ux * p.c, (p.y0 + p.y1) / 2, wall.from[1] + uz * p.c);
++      mesh.rotation.y = angle;
++      mesh.castShadow = true;
++      mesh.receiveShadow = true;
++      wg.add(mesh);
++      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo), edgeMat);
++      edges.position.copy(mesh.position);
++      edges.rotation.copy(mesh.rotation);
++      wg.add(edges);
++    });
++
++    (wall.openings ?? []).forEach((op) => {
++      if (op.type !== 'window') return;
++      const c = op.at + op.w / 2;
++      const geo = new THREE.BoxGeometry(op.w, op.h, 0.02);
++      const mesh = new THREE.Mesh(geo, glazingMat);
++      mesh.position.set(wall.from[0] + ux * c, op.sill + op.h / 2, wall.from[1] + uz * c);
++      mesh.rotation.y = angle;
++      wg.add(mesh);
++      glazings.push(mesh);
++    });
++
++    group.add(wg);
++    wallGroups.push(wg);
++  });
++
++  HOUSE.rooms.forEach((room) => {
++    const base = HOUSE.levels.find((l) => l.id === (room.level ?? 0))?.elevation ?? 0;
++    const w = room.bounds.xMax - room.bounds.xMin;
++    const d = room.bounds.zMax - room.bounds.zMin;
++    const geo = new THREE.BoxGeometry(w, 0.06, d);
++    const mesh = new THREE.Mesh(
++      geo,
++      new THREE.MeshStandardMaterial({ color: floorColor(room.floorType), roughness: 0.9 }),
++    );
++    mesh.position.set(
++      (room.bounds.xMin + room.bounds.xMax) / 2,
++      base + 0.03,
++      (room.bounds.zMin + room.bounds.zMax) / 2,
++    );
++    mesh.receiveShadow = true;
++    group.add(mesh);
++  });
++
++  HOUSE.columns.forEach((col) => {
++    const base = HOUSE.levels.find((l) => l.id === (col.level ?? 0))?.elevation ?? 0;
++    const geo = new THREE.BoxGeometry(col.size, floorHeight, col.size);
++    const mesh = new THREE.Mesh(geo, wallMat);
++    mesh.position.set(col.x, base + floorHeight / 2, col.z);
++    mesh.castShadow = true;
++    mesh.receiveShadow = true;
++    group.add(mesh);
++    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo), edgeMat);
++    edges.position.copy(mesh.position);
++    group.add(edges);
++  });
++
++  const roofGroups: THREE.Group[] = [];
++  HOUSE.canopies.forEach((canopy) => {
++    const rg = new THREE.Group();
++    const geo = new THREE.BufferGeometry();
++    const positions = new Float32Array(canopy.vertices.length * 3);
++    canopy.vertices.forEach(([x, y, z], i) => {
++      positions[i * 3] = x;
++      positions[i * 3 + 1] = y + canopy.y;
++      positions[i * 3 + 2] = z;
++    });
++    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
++    geo.setIndex(canopy.faces.flat());
++    geo.computeVertexNormals();
++    const mesh = new THREE.Mesh(
++      geo,
++      new THREE.MeshStandardMaterial({
++        color: canopy.color ?? '#456754',
++        roughness: 0.8,
++        side: THREE.DoubleSide,
++        flatShading: true,
++      }),
++    );
++    mesh.castShadow = true;
++    mesh.receiveShadow = true;
++    rg.add(mesh);
++    group.add(rg);
++    roofGroups.push(rg);
++  });
++
++  const sunDisc = new THREE.Mesh(
++    new THREE.SphereGeometry(0.55, 24, 24),
++    new THREE.MeshBasicMaterial({ color: GOLD }),
++  );
++  group.add(sunDisc);
++  const sunLight = new THREE.DirectionalLight(0xfff2df, 1.15);
++  sunLight.castShadow = true;
++  sunLight.shadow.mapSize.set(1024, 1024);
++  const sc = sunLight.shadow.camera;
++  sc.left = -18;
++  sc.right = 18;
++  sc.top = 18;
++  sc.bottom = -18;
++  sc.near = 0.5;
++  sc.far = 90;
++  sunLight.shadow.bias = -0.0005;
++  group.add(sunLight);
++  group.add(sunLight.target);
++
++  return { group, wallGroups, glazings, roofGroups, sunDisc, sunLight };
++};
++
++export interface HouseSceneProps {
++  /** heure solaire (8 → 19) — interpolée depuis la table réelle */
++  hour?: number;
++  /** progression d'extrusion des murs (0 → 1), 1 par défaut */
++  elevationProgress?: number;
++  /** caméra : étude solaire (¾ stable) ou révélation (grande orbite) */
++  cameraMode?: 'sun' | 'reveal';
++}
++
++const SUN_RADIUS = 38;
++
++/** Caméra + fond de ciel, mutés de façon déterministe à chaque frame. */
++const SceneSync: React.FC<{ hour: number; cameraMode: 'sun' | 'reveal'; frame: number }> = ({
++  hour,
++  cameraMode,
++  frame,
++}) => {
++  const scene = useThree((s) => s.scene);
++  const camera = useThree((s) => s.camera as THREE.PerspectiveCamera);
++
++  const sun = solarAt(hour);
++  scene.background = new THREE.Color(PAPER).lerp(new THREE.Color('#E8D3AE'), sun.dusk * 0.85);
++
++  if (cameraMode === 'sun') {
++    const drift = Math.sin(frame / 140) * 1.6;
++    camera.position.set(15.5 + drift, 10.5, 17.5 + drift * 0.5);
++    camera.lookAt(0, 1.8, 1.5);
++  } else {
++    const t = clamp01(frame / 450);
++    const az = lerp(-1.15, 0.55, t);
++    const radius = lerp(21, 13.5, t);
++    const height = lerp(5.5, 10.5, t);
++    camera.position.set(Math.sin(az) * radius, height, Math.cos(az) * radius);
++    camera.lookAt(0, 2.2, 1.5);
++  }
++  camera.updateProjectionMatrix();
++  return null;
++};
++
++/** Contenu R3F — tout est piloté par useCurrentFrame (déterministe). */
++const HouseSceneContent: React.FC<HouseSceneProps> = ({ hour = 13, elevationProgress = 1, cameraMode = 'sun' }) => {
++  const frame = useCurrentFrame();
++  const built = useMemo(buildHouse, []);
++
++  const sun = solarAt(hour);
++  const dir = sunDirection(sun.azimuth, sun.altitude).multiplyScalar(SUN_RADIUS);
++  built.sunDisc.position.copy(dir);
++  built.sunLight.position.copy(dir);
++  built.sunLight.target.position.set(0, 0, 0);
++  built.sunLight.color.copy(new THREE.Color('#FFF6E7').lerp(new THREE.Color('#FFB25E'), sun.warmth));
++  built.sunLight.intensity = 0.35 + clamp01((sun.altitude + 2) / 14) * 1.05;
++  (built.sunDisc.material as THREE.MeshBasicMaterial).color.copy(
++    new THREE.Color('#FFE9C4').lerp(new THREE.Color(GOLD), sun.warmth),
++  );
++
++  built.wallGroups.forEach((wg, i) => {
++    const stagger = clamp01((elevationProgress * 1.35 - i * 0.028) / 1);
++    wg.scale.y = Math.max(0.001, stagger);
++  });
++  built.glazings.forEach((g) => {
++    (g.material as THREE.MeshStandardMaterial).opacity = 0.4 * clamp01((elevationProgress - 0.75) / 0.25);
++  });
++  built.roofGroups.forEach((rg) => {
++    rg.scale.setScalar(Math.max(0.001, clamp01((elevationProgress - 0.86) / 0.14)));
++  });
++
++  return (
++    <>
++      <primitive object={built.group} />
++      <ambientLight intensity={0.55} color={'#F3EEE2'} />
++      <hemisphereLight intensity={0.35} color={'#F5F2EB'} groundColor={'#C9C2AF'} />
++      <mesh rotation-x={-Math.PI / 2} position={[0, -0.02, 0.5]} receiveShadow>
++        <circleGeometry args={[34, 48]} />
++        <meshStandardMaterial color={PAPER} roughness={1} />
++      </mesh>
++      <SceneSync hour={hour} cameraMode={cameraMode} frame={frame} />
++    </>
++  );
++};
++
++/** Scène autonome prête à monter dans un ThreeCanvas. */
++export const HouseThreeScene: React.FC<
++  HouseSceneProps & { width: number; height: number; style?: React.CSSProperties }
++> = ({ width, height, style, ...sceneProps }) => (
++  <ThreeCanvas
++    width={width}
++    height={height}
++    style={style}
++    shadows
++    gl={{ antialias: true }}
++    camera={{ fov: 38, position: [15.5, 10.5, 17.5], near: 0.1, far: 140 }}
++  >
++    <HouseSceneContent {...sceneProps} />
++  </ThreeCanvas>
++);
+-- 
+2.39.5
+

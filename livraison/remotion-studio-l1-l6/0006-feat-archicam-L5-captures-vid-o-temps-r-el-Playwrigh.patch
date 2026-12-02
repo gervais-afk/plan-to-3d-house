@@ -1,0 +1,806 @@
+From 97e4b60d84cc073f1eb92e7cfcd8be828e6b6123 Mon Sep 17 00:00:00 2001
+From: gervais-afk <gervais-afk@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 18:21:33 +0000
+Subject: [PATCH 6/7] =?UTF-8?q?feat(archicam):=20L5=20=E2=80=94=20captures?=
+ =?UTF-8?q?=20vid=C3=A9o=20temps=20r=C3=A9el=20Playwright=20+=20promesse?=
+ =?UTF-8?q?=20cabinet?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- scripts/capture_app_video.py (multiplateforme, zéro chemin codé en dur) :
+  4 séquences filmées dans l'app réelle — A tracé de mur à la souris (clics
+  successifs + Escape, geste interpolé), BC bascule 2D/2D+3D/3D + niveau Étage
+  + rotation orbitale, D visiteur : dock d'outils, visite avancée au scroll,
+  coupe (#btn-section) puis vue éclatée (#btn-explode), E modale Estimation
+  FCFA (vrais chiffres CostEstimate). Bouclier d'écriture (POST/PUT vers /api/
+  bloqués : projects/ jamais modifiés), souris « humaine » (smoothstep), remux
+  webm->mp4 H.264 30 fps yuv420p sans audio, trim automatique du pré-roll,
+  replis robustes (clic JS si interception, séquence partielle conservée si
+  interruption), ffmpeg système ou imageio-ffmpeg, manifeste
+  src/generated/captures.json écrit quand les mp4 vivent sous public/.
+- Scènes 2 et 6 : consommation du manifeste — vidéos réelles dans
+  AppWindowFrame (muted, cover) quand présentes, REPLI INTACT sur les PNG +
+  curseur synthétique sinon (rendu jamais cassé sur une machine sans mp4).
+  Carte de validation S6 : chiffres sourcés de metrics.json (218,3 m² nets,
+  meilleur score faithful 0,855, fourchette 79,3 - 101,2 M).
+- Promesse « TOUS VOS PROJETS · UN SEUL ATELIER » en outro S6, hero loop et
+  verticale (positionnement honnête : dossiers par projet réels de l'app).
+- Testé de bout en bout dans le sandbox (serve.js + Chromium headless) : les 4
+  séquences produisent des mp4 valides (mur tracé, vues qui évoluent, coupe +
+  éclaté visibles, modale ouverte) ; stills A/B vidéo vs repli PNG (18 % / 36 %
+  de pixels différents) ; promesses vérifiées pixel par pixel.
+- Bug app remonté (main) : la modale Estimation FCFA ne s'ouvre pas —
+  promoterAnalysis.resolveCostEstimate() cherche window.CostEstimate alors que
+  costEstimate.js n'expose qu'une liaison lexicale ; le script pose un pont
+  non-invasif dans le navigateur de capture (correctif app à prévoir côté
+  plan-to-3d-house).
+- Zéro appel Veo/TTS/OpenRouter, zéro secret, zéro modification du dépôt app.
+---
+ .../scripts/capture_app_video.py              | 435 ++++++++++++++++++
+ .../archicam-studio/src/ArchiCamVertical.tsx  |  12 +
+ projects/archicam-studio/src/HeroLoop.tsx     |  13 +
+ .../src/generated/captures.json               |   5 +
+ .../src/scenes/Scene2EditeurRPlus1.tsx        | 108 +++--
+ .../src/scenes/Scene6PortailClosing.tsx       |  87 +++-
+ 6 files changed, 611 insertions(+), 49 deletions(-)
+ create mode 100644 projects/archicam-studio/scripts/capture_app_video.py
+ create mode 100644 projects/archicam-studio/src/generated/captures.json
+
+diff --git a/projects/archicam-studio/scripts/capture_app_video.py b/projects/archicam-studio/scripts/capture_app_video.py
+new file mode 100644
+index 0000000..4ae9bce
+--- /dev/null
++++ b/projects/archicam-studio/scripts/capture_app_video.py
+@@ -0,0 +1,435 @@
++#!/usr/bin/env python3
++"""
++L5 — Captures vidéo TEMPS RÉEL de l'application ArchiCam Studio (Playwright).
++
++Remplace les captures PNG statiques des scènes 2 et 6 par de vraies séquences
++filmées dans l'application : tracé de mur à la souris, bascule 2D -> 2D+3D ->
++3D + niveau Étage, rotation orbitale, coupe (C) / vue éclatée (X) du visiteur,
++et modale « Estimation FCFA » (les vrais chiffres de CostEstimate.estimate).
++
++Bouclier d'écriture : toutes les requêtes d'écriture vers /api/ sont bloquées
++pendant la capture — les projets du serveur ne sont JAMAIS modifiés, tout reste
++en mémoire dans le navigateur de capture.
++
++Multiplateforme (plus de chemin Windows codé en dur). Le navigateur :
++  --browser <chemin>   exécutable Chromium/Chrome explicite ;
++  sinon CAPTURE_BROWSER (env) ; sinon le Chromium livré par Playwright
++  (à installer une fois : `python -m playwright install chromium`).
++
++ffmpeg : le binaire système s'il existe, sinon le ffmpeg statique du paquet
++imageio-ffmpeg (pip install imageio-ffmpeg) — aucun remux impossible.
++
++Sorties (webm Playwright -> mp4 H.264 30 fps yuv420p, SANS audio : la bande
++son vit dans Remotion) :
++  <out-dir>/editor_wall_drawing.mp4   A. tracé de mur à la souris (éditeur)
++  <out-dir>/editor_split_3d.mp4       B+C. 2D+3D, Étage, 3D, rotation orbitale
++  <out-dir>/viewer_coupe_eclate.mp4   D. visiteur : coupe C puis éclaté X
++  <out-dir>/editor_estimate_modal.mp4 E. modale Estimation FCFA (métré réel)
++Plus, si <out-dir> est sous public/ : src/generated/captures.json — manifeste
++consommé par les scènes (repli automatique sur les PNG si absent).
++
++Usage :
++  python scripts/capture_app_video.py                       # tout, défauts
++  python scripts/capture_app_video.py --sequences A,D       # sous-ensemble
++  python scripts/capture_app_video.py --base-url http://127.0.0.1:8787 \
++      --browser /chemin/vers/chromium --out-dir public/verandas/videos
++  python scripts/capture_app_video.py --duration-scale 0.35 --out-dir out/test
++
++L'application doit tourner (dépôt plan-to-3d-house) :
++  node serve.js   (PORT par défaut 8000)
++"""
++from __future__ import annotations
++
++import argparse
++import json
++import re
++import shutil
++import subprocess
++import sys
++import tempfile
++import time
++from pathlib import Path
++
++from playwright.sync_api import sync_playwright
++
++ROOT = Path(__file__).resolve().parents[1]
++PROJECTS = ROOT / "public"
++DEFAULT_OUT = ROOT / "public" / "verandas" / "videos"
++MANIFEST = ROOT / "src" / "generated" / "captures.json"
++
++VIEWPORT = {"width": 1920, "height": 1080}
++
++# Manifeste : nom de séquence -> (fichier mp4, description)
++SEQUENCE_FILES = {
++    "A": ("editor_wall_drawing.mp4", "Tracé de mur à la souris (éditeur, clics successifs)"),
++    "BC": ("editor_split_3d.mp4", "2D+3D, niveau Étage, vue 3D, rotation orbitale"),
++    "D": ("viewer_coupe_eclate.mp4", "Visiteur : coupe (C) puis vue éclatée (X)"),
++    "E": ("editor_estimate_modal.mp4", "Modale Estimation FCFA (CostEstimate.estimate)"),
++}
++
++
++def find_ffmpeg() -> str:
++    ffmpeg = shutil.which("ffmpeg")
++    if ffmpeg:
++        return ffmpeg
++    try:
++        import imageio_ffmpeg
++
++        return imageio_ffmpeg.get_ffmpeg_exe()
++    except ImportError:
++        pass
++    sys.exit("[capture] ffmpeg introuvable : installer ffmpeg ou `pip install imageio-ffmpeg`.")
++
++
++def remux(ffmpeg: str, webm: Path, dest: Path, trim_start: float = 0.0) -> float:
++    """webm (vp8/vp9 VFR) -> mp4 H.264 30 fps yuv420p sans audio ; renvoie la
++    durée finale. trim_start (secondes, temps réel depuis le début du tournage)
++    retire le pré-roll de chargement de la page."""
++    dest.parent.mkdir(parents=True, exist_ok=True)
++    cmd = [ffmpeg, "-y", "-loglevel", "error"]
++    if trim_start > 0.2:
++        cmd += ["-ss", f"{trim_start:.2f}"]
++    cmd += [
++        "-i", str(webm),
++        "-vf", "fps=30",
++        "-c:v", "libx264", "-crf", "18",
++        "-pix_fmt", "yuv420p",
++        "-an", "-movflags", "+faststart",
++        str(dest),
++    ]
++    subprocess.run(cmd, check=True)
++    probe = subprocess.run([ffmpeg, "-i", str(dest)], capture_output=True, text=True)
++    m = re.search(r"Duration:\s*(\d+):(\d+):(\d+\.\d+)", probe.stderr)
++    if not m:
++        return 0.0
++    h, mn, s = int(m.group(1)), int(m.group(2)), float(m.group(3))
++    return h * 3600 + mn * 60 + s
++
++
++class Recorder:
++    """Un enregistrement = un contexte Playwright (record_video_dir).
++    t0 = début du tournage (temps réel) : les séquences le renvoient comme
++    point de trim, le pré-roll de chargement est retiré au remux."""
++
++    def __init__(self, browser, tmpdir: Path):
++        self.browser = browser
++        self.tmpdir = tmpdir
++        self.context = None
++        self.page = None
++        self.video = None
++        self.t0 = 0.0
++
++    def __enter__(self):
++        self.t0 = time.time()
++        self.context = self.browser.new_context(
++            viewport=VIEWPORT,
++            record_video_dir=str(self.tmpdir),
++            record_video_size=VIEWPORT,
++            device_scale_factor=1,
++        )
++        # Bouclier d'écriture : AUCUNE sauvegarde ne part vers le serveur.
++        self.context.route(
++            "**/api/**",
++            lambda route: route.abort()
++            if route.request.method not in ("GET", "HEAD")
++            else route.continue_(),
++        )
++        self.page = self.context.new_page()
++        self.page.set_default_timeout(30000)
++        return self
++
++    def __exit__(self, *exc):
++        self.video = self.page.video
++        self.context.close()
++        return False
++
++    def path(self) -> Path:
++        return Path(self.video.path())
++
++    def elapsed(self) -> float:
++        return time.time() - self.t0
++
++
++def settle(seconds: float):
++    time.sleep(max(0.05, seconds))
++
++
++def eased_move(page, x: float, y: float, duration_s: float, steps: int = 28):
++    """Déplacement souris « humain » : accélération douce, pas fixes."""
++    cur = getattr(eased_move, "_last", None)
++    if cur is None:
++        page.mouse.move(x, y)
++    else:
++        x0, y0 = cur
++        delay = max(0.005, duration_s / steps)
++        for i in range(1, steps + 1):
++            t = i / steps
++            eased = t * t * (3 - 2 * t)  # smoothstep
++            page.mouse.move(x0 + (x - x0) * eased, y0 + (y - y0) * eased)
++            time.sleep(delay)
++    setattr(eased_move, "_last", (x, y))
++
++
++def click_at(page, x: float, y: float):
++    page.mouse.move(x, y)
++    settle(0.08)
++    page.mouse.down()
++    settle(0.06)
++    page.mouse.up()
++
++
++def editor_ready(page, base_url: str, project: str, settle_s: float):
++    page.goto(f"{base_url}/editor.html?project={project}")
++    page.wait_for_selector("#ed-canvas", state="visible")
++    settle(2.5 * settle_s)
++
++
++def canvas_box(page):
++    box = page.locator("#ed-canvas").bounding_box()
++    if not box:
++        sys.exit("[capture] #ed-canvas introuvable")
++    return box
++
++
++def primary_canvas(page):
++    """Plus grand canevas VISIBLE (en vue 3D, #ed-canvas 2D est masqué — le
++    rendu 3D vit sur son propre canevas)."""
++    info = page.evaluate(
++        """() => {
++            const cs = [...document.querySelectorAll('canvas')]
++              .filter(c => c.clientWidth > 300 && c.clientHeight > 200 && c.offsetParent !== null);
++            if (!cs.length) return null;
++            cs.sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight);
++            const r = cs[0].getBoundingClientRect();
++            return { x: r.x, y: r.y, width: r.width, height: r.height };
++        }"""
++    )
++    if not info:
++        sys.exit("[capture] aucun canevas actif trouvé (vue 3D non démarrée ?)")
++    return info
++
++
++def click_button(page, selector: str):
++    """Clic réaliste : la souris va au bouton (geste filmé), puis clic natif ;
++    replis successifs si l'élément est masqué, intercepté, ou si le fil principal
++    du navigateur est saturé par le rendu 3D (les appels CDP expirient) :
++    1) geste souris + page.click — 2) clic JS direct. Ne lève jamais."""
++    try:
++        box = page.locator(selector).bounding_box(timeout=5000)
++        if box:
++            eased_move(page, box["x"] + box["width"] / 2, box["y"] + box["height"] / 2, 0.5)
++    except Exception:
++        pass  # pas de geste filmé possible : on passe au clic direct
++    try:
++        page.click(selector, timeout=2500)
++        return
++    except Exception:
++        pass
++    for _ in range(2):
++        try:
++            page.evaluate(f"() => document.querySelector({json.dumps(selector)}).click()")
++            return
++        except Exception:
++            settle(1.0)
++    print(f"[capture] AVERTISSEMENT : {selector} n'a pas pu être activé")
++
++
++# --- Séquences ---------------------------------------------------------------
++def sequence_wall_drawing(rec: Recorder, base_url: str, project: str, scale: float) -> float:
++    page = rec.page
++    editor_ready(page, base_url, project, scale)
++    action_start = rec.elapsed()
++    page.click('[data-tool="wall-ext"]')
++    settle(0.5 * scale)
++    box = canvas_box(page)
++    pts = [
++        (box["x"] + box["width"] * 0.30, box["y"] + box["height"] * 0.62),
++        (box["x"] + box["width"] * 0.58, box["y"] + box["height"] * 0.62),
++        (box["x"] + box["width"] * 0.58, box["y"] + box["height"] * 0.34),
++    ]
++    for p in pts:
++        eased_move(page, p[0], p[1], 1.6 * scale)
++        click_at(page, p[0], p[1])
++        settle(0.35 * scale)
++    page.keyboard.press("Escape")  # clôture propre du tracé (aucune sauvegarde)
++    settle(1.0 * scale)
++    return action_start
++
++
++def sequence_split_3d(rec: Recorder, base_url: str, project: str, scale: float) -> float:
++    page = rec.page
++    editor_ready(page, base_url, project, scale)
++    action_start = rec.elapsed()
++    # 2D -> 2D+3D
++    page.click('[data-view-mode="split"]')
++    page.wait_for_selector('[data-view-mode="split"][aria-pressed="true"]')
++    settle(1.4 * scale)
++    # Niveau Étage 1
++    page.click('[data-level="1"]')
++    page.wait_for_selector('[data-level="1"].active', timeout=10000)
++    settle(1.2 * scale)
++    # Vue 3D plein écran
++    page.click('[data-view-mode="3d"]')
++    page.wait_for_selector('[data-view-mode="3d"][aria-pressed="true"]')
++    settle(1.8 * scale)
++    # Rotation orbitale : deux grands drags lents sur le canevas actif
++    # (en vue 3D, le rendu vit sur le canevas 3D, pas sur #ed-canvas 2D)
++    box = primary_canvas(page)
++    cx, cy = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
++    for (sx, sy, ex, ey) in [
++        (cx - 320, cy - 30, cx + 320, cy + 90),
++        (cx + 240, cy + 110, cx - 260, cy - 40),
++    ]:
++        eased_move(page, sx, sy, 0.5 * scale)
++        page.mouse.down()
++        eased_move(page, ex, ey, 2.6 * scale)
++        page.mouse.up()
++        settle(0.5 * scale)
++    settle(0.8 * scale)
++    return action_start
++
++
++def sequence_coupe_eclate(rec: Recorder, base_url: str, project: str, scale: float) -> float:
++    page = rec.page
++    page.goto(f"{base_url}/?project={project}")
++    # Attendre le canevas 3D du visiteur (grand canevas dynamique)
++    page.wait_for_function(
++        "() => [...document.querySelectorAll('canvas')].some(c => c.clientWidth > 500 && c.clientHeight > 350)",
++        timeout=60000,
++    )
++    # Laisse la scène se construire (rendu logiciel : lent en capture sans GPU)
++    settle(9.0 * scale)
++    action_start = rec.elapsed()
++    # Dock d'outils ouvert (comme la capture PNG d'origine — démonstration produit)
++    click_button(page, "#viewer-command-toggle")
++    try:
++        page.wait_for_selector("#viewer-commands:not([hidden])", timeout=10000)
++    except Exception:
++        print("[capture] dock outils déjà géré ou lent — on continue")
++    settle(0.8 * scale)
++    # Avancer la visite à la molette : mouvement de caméra cinématographique réel
++    for _ in range(4):
++        page.mouse.wheel(0, 700)
++        settle(1.4 * scale)
++    settle(1.0 * scale)
++    # Coupe (bouton du dock, avec repli JS si interception)
++    click_button(page, "#btn-section")
++    settle(3.0 * scale)
++    # Vue éclatée (animée par lerp dans l'app : la toiture se soulève)
++    click_button(page, "#btn-explode")
++    settle(4.2 * scale)
++    return action_start
++
++
++def sequence_estimate(rec: Recorder, base_url: str, project: str, scale: float) -> float:
++    page = rec.page
++    editor_ready(page, base_url, project, scale)
++    action_start = rec.elapsed()
++    # Pont non-invasif : costEstimate.js chargé en script classique expose une
++    # liaison lexicale globale, mais promoterAnalysis.resolveCostEstimate()
++    # cherche window.CostEstimate — sans ce pont, renderPromoter() fait échouer
++    # render() AVANT dialog.showModal() (bug app constaté sur main). Aucune
++    # écriture, aucun effet persistant : uniquement dans le navigateur de capture.
++    page.evaluate(
++        "() => { if (!window.CostEstimate && typeof CostEstimate !== 'undefined') window.CostEstimate = CostEstimate; }"
++    )
++    page.click("#menu-exports summary")
++    settle(0.5 * scale)
++    page.click("#btn-estimate")
++    page.wait_for_selector("#dlg-estimate[open]", timeout=10000)
++    settle(2.8 * scale)  # les chiffres réels de CostEstimate s'affichent
++    # Balayage de lecture sobre sur la modale
++    box = page.locator("#dlg-estimate").bounding_box()
++    if box:
++        eased_move(
++            page,
++            box["x"] + box["width"] * 0.5,
++            box["y"] + box["height"] * 0.8,
++            1.6 * scale,
++        )
++    settle(1.2 * scale)
++    return action_start
++
++
++SEQUENCE_RUNNERS = {
++    "A": sequence_wall_drawing,
++    "BC": sequence_split_3d,
++    "D": sequence_coupe_eclate,
++    "E": sequence_estimate,
++}
++
++
++def main() -> int:
++    ap = argparse.ArgumentParser(description="Captures vidéo temps réel de l'application ArchiCam Studio.")
++    ap.add_argument("--base-url", default="http://127.0.0.1:8000")
++    ap.add_argument("--project", default="residence-verandas")
++    ap.add_argument("--browser", default=None, help="exécutable Chromium/Chrome (défaut : Playwright ou $CAPTURE_BROWSER)")
++    ap.add_argument("--out-dir", type=Path, default=DEFAULT_OUT)
++    ap.add_argument("--sequences", default="A,BC,D,E", help="sous-ensemble : A,BC,D,E")
++    ap.add_argument("--duration-scale", type=float, default=1.0, help="<1 : plus rapide (tests)")
++    ap.add_argument("--headless", action=argparse.BooleanOptionalAction, default=True)
++    args = ap.parse_args()
++
++    wanted = [s.strip().upper() for s in args.sequences.split(",") if s.strip()]
++    unknown = [s for s in wanted if s not in SEQUENCE_RUNNERS]
++    if unknown:
++        sys.exit(f"[capture] séquences inconnues : {unknown} (choix : {list(SEQUENCE_RUNNERS)})")
++
++    ffmpeg = find_ffmpeg()
++    args.out_dir.mkdir(parents=True, exist_ok=True)
++    browser_path = args.browser or __import__("os").environ.get("CAPTURE_BROWSER")
++
++    produced = {}
++    with tempfile.TemporaryDirectory(prefix="archicam-captures-") as tmp:
++        with sync_playwright() as pw:
++            launch_kw = {"headless": args.headless, "args": ["--no-sandbox", "--disable-dev-shm-usage"]}
++            if browser_path:
++                launch_kw["executable_path"] = browser_path
++            browser = pw.chromium.launch(**launch_kw)
++            for seq in wanted:
++                fname, desc = SEQUENCE_FILES[seq]
++                print(f"[capture] {seq} · {desc} …")
++                t0 = time.time()
++                with Recorder(browser, Path(tmp)) as rec:
++                    try:
++                        trim = SEQUENCE_RUNNERS[seq](rec, args.base_url, args.project, args.duration_scale) or 0.0
++                    except Exception as err:  # la vidéo partielle reste exploitable
++                        print(f"[capture] {seq} interrompue ({str(err).splitlines()[0][:120]}) — séquence partielle conservée")
++                        trim = 0.0
++                dest = args.out_dir / fname
++                duration = remux(ffmpeg, rec.path(), dest, trim_start=trim)
++                produced[seq] = (fname, duration)
++                print(f"[capture] {seq} -> {dest} ({duration:.1f} s après trim {trim:.1f} s, {time.time() - t0:.0f} s de tournage)")
++            browser.close()
++
++    # Manifeste pour les scènes (uniquement si les mp4 vivent sous public/)
++    out_abs = args.out_dir.resolve()
++    public_abs = PROJECTS.resolve()
++    if str(out_abs).startswith(str(public_abs)):
++        videos = {}
++        for seq, (fname, duration) in produced.items():
++            key = {
++                "A": "editorWallDrawing",
++                "BC": "editorSplit3d",
++                "D": "viewerCoupeEclate",
++                "E": "editorEstimateModal",
++            }[seq]
++            videos[key] = {
++                "file": f"verandas/videos/{fname}",
++                "durationSeconds": round(duration, 2),
++                "description": SEQUENCE_FILES[seq][1],
++            }
++        MANIFEST.parent.mkdir(parents=True, exist_ok=True)
++        MANIFEST.write_text(
++            json.dumps({"generator": "capture_app_video.py", "fps": 30, "videos": videos}, ensure_ascii=False, indent=2) + "\n",
++            encoding="utf-8",
++        )
++        print(f"[capture] manifeste écrit : {MANIFEST} ({len(videos)} vidéos)")
++        print("[capture] les scènes 2 et 6 consommeront ces vidéos (repli PNG sinon).")
++    else:
++        print("[capture] répertoire hors public/ : manifeste inchangé (mode test).")
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/projects/archicam-studio/src/ArchiCamVertical.tsx b/projects/archicam-studio/src/ArchiCamVertical.tsx
+index f0d22cc..f83ca90 100644
+--- a/projects/archicam-studio/src/ArchiCamVertical.tsx
++++ b/projects/archicam-studio/src/ArchiCamVertical.tsx
+@@ -348,6 +348,18 @@ export const ArchiCamVertical: React.FC = () => {
+           <div style={{ fontFamily: FONTS.mono, fontSize: 22, letterSpacing: '0.28em', color: PALETTE.gold, marginTop: 30, fontWeight: 700 }}>
+             DESSINEZ · CHIFFREZ · IMPRESSIONNEZ
+           </div>
++          <div
++            style={{
++              fontFamily: FONTS.mono,
++              fontSize: 15,
++              letterSpacing: '0.24em',
++              color: 'rgba(245,242,235,0.85)',
++              marginTop: 18,
++              opacity: fade(676, 700),
++            }}
++          >
++            TOUS VOS PROJETS · UN SEUL ATELIER
++          </div>
+         </div>
+       </AbsoluteFill>
+     </AbsoluteFill>
+diff --git a/projects/archicam-studio/src/HeroLoop.tsx b/projects/archicam-studio/src/HeroLoop.tsx
+index 594d09b..8ce9dfb 100644
+--- a/projects/archicam-studio/src/HeroLoop.tsx
++++ b/projects/archicam-studio/src/HeroLoop.tsx
+@@ -237,6 +237,19 @@ export const ArchiCamHeroLoop: React.FC = () => {
+           >
+             DESSINEZ · CHIFFREZ · IMPRESSIONNEZ
+           </div>
++          <div
++            style={{
++              fontFamily: FONTS.mono,
++              fontSize: 15,
++              letterSpacing: '0.26em',
++              color: PALETTE.gold,
++              fontWeight: 700,
++              marginTop: 20,
++              opacity: fade(368, 392),
++            }}
++          >
++            TOUS VOS PROJETS · UN SEUL ATELIER
++          </div>
+         </div>
+       </AbsoluteFill>
+     </AbsoluteFill>
+diff --git a/projects/archicam-studio/src/generated/captures.json b/projects/archicam-studio/src/generated/captures.json
+new file mode 100644
+index 0000000..6191ac7
+--- /dev/null
++++ b/projects/archicam-studio/src/generated/captures.json
+@@ -0,0 +1,5 @@
++{
++  "generator": "capture_app_video.py",
++  "fps": 30,
++  "videos": {}
++}
+diff --git a/projects/archicam-studio/src/scenes/Scene2EditeurRPlus1.tsx b/projects/archicam-studio/src/scenes/Scene2EditeurRPlus1.tsx
+index a6ed65d..a013462 100644
+--- a/projects/archicam-studio/src/scenes/Scene2EditeurRPlus1.tsx
++++ b/projects/archicam-studio/src/scenes/Scene2EditeurRPlus1.tsx
+@@ -1,8 +1,26 @@
+ import React from 'react';
+-import { AbsoluteFill, Img, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from 'remotion';
++import { AbsoluteFill, Img, OffthreadVideo, Sequence, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from 'remotion';
+ import { AnimatedCursor, AppWindowFrame, FloatingBadge, ZoomFocusStage } from '../../../../shared';
+ import { SfxCue } from '../SfxCue';
+ import { FONTS, PALETTE } from '../theme';
++import capturesData from '../generated/captures.json';
++
++/**
++ * L5 — Captures vidéo TEMPS RÉEL de l'application (scripts/capture_app_video.py).
++ * Le manifeste src/generated/captures.json ne liste les vidéos que si elles ont
++ * été générées localement (mp4 gitignés) : sinon repli sur les PNG statiques +
++ * curseur guidé — le rendu ne casse jamais, quelle que soit la machine.
++ */
++interface CapturedClip {
++  file: string;
++  durationSeconds: number;
++  description: string;
++}
++
++const capturedClips = (capturesData as { videos: Record<string, CapturedClip | undefined> }).videos;
++const wallDrawingClip = capturedClips.editorWallDrawing;
++const split3dClip = capturedClips.editorSplit3d;
++const hasRealCaptures = Boolean(wallDrawingClip || split3dClip);
+ 
+ export const Scene2EditeurRPlus1: React.FC = () => {
+   const frame = useCurrentFrame();
+@@ -58,35 +76,67 @@ export const Scene2EditeurRPlus1: React.FC = () => {
+           focusY={36}
+           spotlightDim={0.28}
+         >
+-          <div style={{ position: 'relative', width: '100%', height: '100%' }}>
+-            <Img
+-              src={staticFile('verandas/captures/editor_2d3d_rdc.png')}
+-              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+-            />
+-            <Img
+-              src={staticFile('verandas/captures/editor_2d3d_etage1.png')}
+-              style={{
+-                position: 'absolute',
+-                inset: 0,
+-                width: '100%',
+-                height: '100%',
+-                objectFit: 'cover',
+-                opacity: switchOpacity,
+-              }}
+-            />
++          <div style={{ position: 'relative', width: '100%', height: '100%', backgroundColor: '#0E1915' }}>
++            {hasRealCaptures ? (
++              <>
++                {/* Vraie séquence filmée : tracé de mur à la souris, puis
++                    navigation 2D+3D / étage / rotation — la souris réelle est
++                    dans la vidéo (plus de curseur synthétique). */}
++                {wallDrawingClip && (
++                  <Sequence from={0} durationInFrames={168} layout="none">
++                    <OffthreadVideo
++                      src={staticFile(wallDrawingClip.file)}
++                      muted
++                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
++                    />
++                  </Sequence>
++                )}
++                {split3dClip && (
++                  <Sequence
++                    from={wallDrawingClip ? 168 : 0}
++                    durationInFrames={wallDrawingClip ? 147 : 315}
++                    layout="none"
++                  >
++                    <OffthreadVideo
++                      src={staticFile(split3dClip.file)}
++                      muted
++                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
++                    />
++                  </Sequence>
++                )}
++              </>
++            ) : (
++              <>
++                <Img
++                  src={staticFile('verandas/captures/editor_2d3d_rdc.png')}
++                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
++                />
++                <Img
++                  src={staticFile('verandas/captures/editor_2d3d_etage1.png')}
++                  style={{
++                    position: 'absolute',
++                    inset: 0,
++                    width: '100%',
++                    height: '100%',
++                    objectFit: 'cover',
++                    opacity: switchOpacity,
++                  }}
++                />
+ 
+-            {/* Curseur guidé jusqu'à l'onglet Étage 1 */}
+-            <AnimatedCursor
+-              fromX={1160}
+-              fromY={480}
+-              toX={212}
+-              toY={64}
+-              startFrame={42}
+-              durationInFrames={46}
+-              clickFrameOffset={50}
+-              accentColor={PALETTE.gold}
+-              hideAfterDuration={18}
+-            />
++                {/* Curseur guidé jusqu'à l'onglet Étage 1 */}
++                <AnimatedCursor
++                  fromX={1160}
++                  fromY={480}
++                  toX={212}
++                  toY={64}
++                  startFrame={42}
++                  durationInFrames={46}
++                  clickFrameOffset={50}
++                  accentColor={PALETTE.gold}
++                  hideAfterDuration={18}
++                />
++              </>
++            )}
+           </div>
+         </ZoomFocusStage>
+       </AppWindowFrame>
+diff --git a/projects/archicam-studio/src/scenes/Scene6PortailClosing.tsx b/projects/archicam-studio/src/scenes/Scene6PortailClosing.tsx
+index 9980c0f..3133cb7 100644
+--- a/projects/archicam-studio/src/scenes/Scene6PortailClosing.tsx
++++ b/projects/archicam-studio/src/scenes/Scene6PortailClosing.tsx
+@@ -1,8 +1,25 @@
+ import React from 'react';
+-import { AbsoluteFill, Img, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from 'remotion';
++import { AbsoluteFill, Img, OffthreadVideo, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from 'remotion';
+ import { AnimatedCursor, AppWindowFrame, FloatingBadge } from '../../../../shared';
+ import { SfxCue } from '../SfxCue';
+ import { FONTS, PALETTE } from '../theme';
++import { METRICS, fmtDec, fmtMillions, fmtScore } from '../metrics';
++import capturesData from '../generated/captures.json';
++
++/** L5 — séquence vidéo réelle du visiteur (coupe C / vue éclatée X) si générée
++ * localement (mp4 gitignés) ; repli sur la capture PNG sinon. */
++interface CapturedClip {
++  file: string;
++  durationSeconds: number;
++  description: string;
++}
++
++const viewerClip = (capturesData as { videos: Record<string, CapturedClip | undefined> }).videos.viewerCoupeEclate;
++
++/** Score de fidélité maximal parmi les rendus « faithful » du manifeste réel. */
++const bestFidelityScore = Math.max(
++  ...METRICS.fidelity.filter((entry) => entry.verdict === 'faithful').map((entry) => entry.score),
++);
+ 
+ export const Scene6PortailClosing: React.FC = () => {
+   const frame = useCurrentFrame();
+@@ -56,11 +73,20 @@ export const Scene6PortailClosing: React.FC = () => {
+           height={860}
+           enterDelay={0}
+         >
+-          <div style={{ position: 'relative', width: '100%', height: '100%' }}>
+-            <Img
+-              src={staticFile('verandas/captures/viewer_tools_open.png')}
+-              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+-            />
++          <div style={{ position: 'relative', width: '100%', height: '100%', backgroundColor: '#101D18' }}>
++            {viewerClip ? (
++              /* Vraie visite filmée : navigation guidée, coupe, vue éclatée */
++              <OffthreadVideo
++                src={staticFile(viewerClip.file)}
++                muted
++                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
++              />
++            ) : (
++              <Img
++                src={staticFile('verandas/captures/viewer_tools_open.png')}
++                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
++              />
++            )}
+ 
+             {/* Carte flottante de validation portail client */}
+             <div
+@@ -84,9 +110,9 @@ export const Scene6PortailClosing: React.FC = () => {
+                 Dossier APD &amp; Choix finitions
+               </div>
+               <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 8, fontFamily: FONTS.sans, fontSize: 14 }}>
+-                <div>✓ Plans RDC &amp; Étage R+1 (218,3 m²)</div>
+-                <div>✓ Rendus fidèles vérifiés (score jusqu’à 0,855)</div>
+-                <div>✓ Estimation FCFA (79,3 M – 101,2 M)</div>
++                <div>✓ Plans RDC &amp; Étage R+1 ({fmtDec(METRICS.surfaces.habitableNet)} m²)</div>
++                <div>✓ Rendus fidèles vérifiés (score jusqu’à {fmtScore(bestFidelityScore)})</div>
++                <div>✓ Estimation FCFA ({fmtMillions(METRICS.estimate.built.low)} M – {fmtMillions(METRICS.estimate.built.high)} M)</div>
+               </div>
+ 
+               <div
+@@ -108,17 +134,20 @@ export const Scene6PortailClosing: React.FC = () => {
+               </div>
+             </div>
+ 
+-            <AnimatedCursor
+-              fromX={680}
+-              fromY={480}
+-              toX={1420}
+-              toY={336}
+-              startFrame={42}
+-              durationInFrames={54}
+-              clickFrameOffset={66}
+-              accentColor={PALETTE.gold}
+-              hideAfterDuration={18}
+-            />
++            {/* Curseur synthétique masqué lorsque la vraie visite est filmée */}
++            {!viewerClip && (
++              <AnimatedCursor
++                fromX={680}
++                fromY={480}
++                toX={1420}
++                toY={336}
++                startFrame={42}
++                durationInFrames={54}
++                clickFrameOffset={66}
++                accentColor={PALETTE.gold}
++                hideAfterDuration={18}
++              />
++            )}
+           </div>
+         </AppWindowFrame>
+ 
+@@ -203,6 +232,24 @@ export const Scene6PortailClosing: React.FC = () => {
+             Dessinez, chiffrez, impressionnez.
+           </p>
+ 
++          {/* La promesse : tous les projets du cabinet, organisés au même endroit */}
++          <div
++            style={{
++              marginTop: 22,
++              fontFamily: FONTS.mono,
++              fontSize: 14,
++              letterSpacing: '0.3em',
++              color: PALETTE.gold,
++              fontWeight: 700,
++              opacity: interpolate(frame, [216, 240], [0, 1], {
++                extrapolateLeft: 'clamp',
++                extrapolateRight: 'clamp',
++              }),
++            }}
++          >
++            TOUS VOS PROJETS · UN SEUL ATELIER
++          </div>
++
+           <div
+             style={{
+               marginTop: 40,
+-- 
+2.39.5
+
