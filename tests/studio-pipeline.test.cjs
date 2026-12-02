@@ -417,8 +417,8 @@ test('Partage du budget : booléen explicite, rédaction serveur et masquage des
   const editor = read('js/editor.js');
   assert.match(editor, /key: 'budgetShared'[^\n]*Partager l’enveloppe budgétaire avec le client invité/,
     'L’éditeur doit proposer la case « Partager l’enveloppe budgétaire »');
-  assert.match(editor, /if \(typeof p\.meta\.budgetShared !== 'boolean'\) p\.meta\.budgetShared = false;/,
-    'Le partage doit être normalisé à false au chargement du dossier');
+  assert.match(read('js/editorLoad.js'), /if \(typeof p\.meta\.budgetShared !== 'boolean'\) p\.meta\.budgetShared = false;/,
+    'Le partage doit être normalisé à false au chargement du dossier (js/editorLoad.js)');
   const assistant = read('js/aiAssistant.js');
   assert.match(read('js/assistantActions.js'), /k === 'budgetShared'/, 'L’assistant doit savoir écrire le drapeau (lecture du cartouche)');
   assert.match(assistant, /Partager l’enveloppe budgétaire \(devis PDF\) avec le client invité/,
