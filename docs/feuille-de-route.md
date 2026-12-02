@@ -1,0 +1,61 @@
+# Feuille de route — suite de la restructuration
+
+État au 1ᵉʳ décembre 2026, après les PR #13 à #19 (toutes fusionnées dans `main`) : serveur découpé (`server/`), écritures atomiques et format daté, CSS regroupé, manifeste des scripts, harnais de l'éditeur, premiers modules de `editor.js` et `aiAssistant.js`. 675 tests au vert.
+
+Ce qui reste est surtout du **code d'interface** : plus risqué à déplacer, pour un gain plus faible. D'où l'ordre ci-dessous : d'abord ce qui protège, ensuite ce qui rapporte le plus pour le moins de risque, l'interface pure en dernier.
+
+## La méthode (inchangée)
+
+1. **Un filet avant de couper** : un test de comportement qui exerce la partie visée (`tests/helpers/editorHarness.cjs` pour l'éditeur), vert avant tout changement.
+2. **Fabrique à dépendances chargée avant le cœur** (`EditorTour.create({ S, commit, … })`), inscrite dans `js/scriptManifest.js`, puis `node tools/sync-scripts.cjs`.
+3. **Fonctions relais déclarées** dans le fichier d'origine pour les noms appelés ailleurs ; une dépendance déclarée plus bas se passe par `() => fn()`.
+4. **Vérifier** : `node --test tests/*.test.cjs`, `npm run build`, puis le vrai navigateur (sans enregistrer ; supprimer `projects/*/.draft.json` et les clés `archicam_draft_*` créés par l'essai).
+5. **Une PR par morceau**, fusionnée en commit de fusion classique si elles sont empilées.
+
+## Étape 1 — Gains rapides (une séance courte)
+
+| Action | Pourquoi | Effort |
+|---|---|---|
+| **Intégration continue GitHub Actions** : `npm run build`, `node tools/sync-scripts.cjs --check`, `node --test tests/*.test.cjs` sur chaque PR | Le dépôt n'a aucune CI : aujourd'hui, seuls les tests lancés à la main protègent `main` | 30 min |
+| Trier les 12 anciennes branches locales (`client-validation-link`, `project-presentation-catalog`, `recherche-notebooklm`…) : fusionnées → supprimer ; non fusionnées → décider | Certaines contiennent peut-être du travail jamais livré | 30 min |
+| Décider du sort des 17 rendus `.jpg` modifiés dans `projects/residence-verandas/generated/renders` (commit ou `git restore`) | Ils traînent dans `git status` depuis le début | 5 min |
+| Retirer les scripts ponctuels déjà joués (`tools/update-*.cjs`, `tools/update-serve-video.cjs`) | Ils patchent du code par recherche de texte et cassent à chaque déplacement | 15 min |
+| Lancer `node verify_all.js` sur `main` | Pas relancé pendant la restructuration | 5 min |
+| Comprendre le message console « Blocked attempt to show a 'beforeunload' confirmation panel » au départ de la visite | Probablement un `beforeunload` posé sans modification en cours | 20 min |
+
+## Étape 2 — `editor.js` : la logique de données d'abord
+
+| Ordre | Section (lignes actuelles) | Module cible | Risque | Filet à écrire d'abord |
+|---|---|---|---|---|
+| 1 | **CHARGEMENT** (≈ 510 l.) : `loadProject`, normalisation des niveaux, mobilier, images de plan | `js/editorLoad.js` | Faible — logique de données, c'est là qu'était la dérive des meubles | Aller-retour sur des projets anciens ou incomplets (sans niveaux, mobilier sans `y`, `dims` monde) |
+| 2 | **ACTIONS DE CRÉATION** (≈ 165 l.) : murs, ouvertures, pièces, mobilier | `js/editorCreate.js` | Faible | Existant (tracé, porte, suppression) + pièce polygonale, mobilier posé |
+| 3 | **SÉLECTION** (≈ 40 l.) : `hitTest` | dans `editorGeometry.js` ou `editorCreate.js` | Faible | Clic sur chaque type d'élément |
+| 4 | **DESSIN** (≈ 585 l.) : rendu du plan sur le canvas | `js/editorDraw.js` (reçoit `ctx`) | Moyen — rien ne vérifie le rendu | Contexte 2D espion qui compte les appels par calque + capture navigateur avant/après |
+| 5 | **OUTILS, ONGLETS & PANNEAU** (≈ 735 l.) | un module par onglet : `editorPanelInspect.js`, `editorPanelProject.js`, `editorPanelLibrary.js` | Moyen | Contenu de chaque onglet pour une sélection donnée (le harnais lit déjà `ed-props`) |
+| 6 | **SOURIS & CLAVIER** (≈ 370 l.) | `js/editorInput.js` | Élevé — tout passe par là | Le harnais couvre déjà clic, glisser, touches ; ajouter déplacement d'extrémité, panoramique, molette |
+
+Objectif réaliste : `editor.js` sous 1 500 lignes, réduit à l'état, au câblage et au démarrage.
+
+## Étape 3 — `aiAssistant.js` : sécurité d'abord
+
+| Ordre | Section | Module cible | Pourquoi |
+|---|---|---|---|
+| 1 | **Rendu Markdown « sûr »** (≈ 110 l., l. 1828) | `js/assistantMarkdown.js` + tests | C'est lui qui affiche le texte du modèle : un test d'injection (balises, liens `javascript:`) vaut cher |
+| 2 | **Flux de conception** (≈ 630 l., l. 358–990) : plan depuis un brief, patch, conformité, éditorial, variantes, studio IA | `js/assistantFlows.js` | Bloc cohérent, appelé par le catalogue |
+| 3 | **Orchestrateur de chaîne complète** (≈ 750 l., l. 991–1740) | `js/assistantPipeline.js` | Le plus gros bloc ; ses étapes sont déjà nommées (`id: '…'`) |
+| 4 | **Voix** : lecture TTS et dictée (≈ 110 l.) | `js/assistantVoice.js` | Indépendant, facile |
+| 5 | Fenêtre de chat (état, DOM, déplacement) | reste dans `aiAssistant.js` | Interface pure, gain faible |
+
+Prérequis : un petit harnais pour l'assistant, sur le modèle de celui de l'éditeur (DOM minimal, `fetch` simulé), pour envoyer un message et vérifier la réponse affichée et les actions proposées.
+
+## Étape 4 — Plus tard, selon les besoins
+
+- **Serveur** : `server/routes/assistant.js` (≈ 850 l.) se découpe en contexte projet / réponse locale / chat ; même méthode, les tests HTTP existent déjà.
+- **Base de données** : rester en fichiers JSON tant que l'atelier est mono-cabinet ; passer à SQLite si plusieurs architectes travaillent sur le même serveur.
+- **Tests d'interface dans un vrai navigateur** (Playwright, en dépendance de développement uniquement — l'installation d'un cabinet reste « Node seul ») si l'étape 2 révèle trop d'angles morts.
+
+## Points de vigilance
+
+- Les invités du portail ne reçoivent que les fichiers listés dans `server/privatePortal.js` : tout nouveau script de la visite doit y être ajouté (`tests/script-manifest.test.cjs` le vérifie).
+- Les modules de l'éditeur s'exécutent dans le bac à sable des tests via le manifeste : un module ajouté au groupe `editor` avant `js/editor.js` y est chargé automatiquement.
+- Les essais dans le navigateur peuvent écrire un brouillon automatique 4 s après une modification : le supprimer après coup.
