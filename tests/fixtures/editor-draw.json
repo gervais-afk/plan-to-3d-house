@@ -1,0 +1,70 @@
+{
+  "villa-serena : vue par défaut": {
+    "calls": 3533,
+    "sha256": "2391eb09e42b7ebbed434d811dcdde55126d20a068bc41d6667a1b80af68f15e"
+  },
+  "villa-serena : sans cotes ni grille": {
+    "calls": 3003,
+    "sha256": "1810f3782012747f153dd4dbeaf1d8e67d29f3777faabd8bc5c2f12fe6566dd5"
+  },
+  "villa-serena : mur sélectionné": {
+    "calls": 3537,
+    "sha256": "10753548844a383d164181df122355b802ceda9ad3a18e5b2e78bdec21a96004"
+  },
+  "villa-serena : pièce, meuble et ouverture sélectionnés tour à tour (dernier : ouverture)": {
+    "calls": 3533,
+    "sha256": "9641b979336a2ce87fd7e89f96f38485b73cdb124179634ec560cb07f93e97d4"
+  },
+  "villa-serena : outil caméras": {
+    "calls": 3848,
+    "sha256": "1b2a8f6912f71a007e9dfaa3e8c79bbad1227bbfe64ec97fe7c6c67b0c6e9734"
+  },
+  "villa-serena : mur en cours de tracé avec guides": {
+    "calls": 3609,
+    "sha256": "5af96b928f7a8cf7035695ba2a9df54797143a41cc28502b7b7b607b9bd61289"
+  },
+  "villa-serena : rectangle de pièce en cours": {
+    "calls": 3551,
+    "sha256": "35e79d257885a53be483c93aa8864f972113447f7fb6b47451edd9449d3e9fbd"
+  },
+  "villa-serena : pièce polygonale en cours": {
+    "calls": 3588,
+    "sha256": "43a787cc02ddc47df1f0ebf45843243768ad966298e13c5e21bb0abe9a379aef"
+  },
+  "villa-serena : mesure": {
+    "calls": 3564,
+    "sha256": "19170d26bd00425275098b1aebe86affd04513a792d4cb6046affde98ac5c045"
+  },
+  "villa-serena : mobilier en cours de pose": {
+    "calls": 3656,
+    "sha256": "44e390e4f39adb3ce64b821a1cc72cf080d9616877a368baf18b79ea3c006de9"
+  },
+  "villa-serena : calque de relecture": {
+    "calls": 3577,
+    "sha256": "4ec83002201993f8c91545da06948b784ccec471966d08a77caf42f84233d91c"
+  },
+  "residence-verandas : étage 1 avec fantôme du RDC": {
+    "calls": 1853,
+    "sha256": "e6ceeabc4717cac09853f36d408164d7052009a9cb90f1d4cd14af94c7b6f3b9"
+  },
+  "residence-verandas : étage 1 sans fantôme": {
+    "calls": 1766,
+    "sha256": "d2849f583696957b4de04c325d913636193172a200212d811ebbd580e75cf505"
+  },
+  "maison-croquis : vue par défaut": {
+    "calls": 1622,
+    "sha256": "a7bae76507ae59afee543365c0fa8f89957890a0982d1ab4224bd554b992cf29"
+  },
+  "test-l : vue par défaut": {
+    "calls": 570,
+    "sha256": "e9fa473121fccddb472f63f9b81e5973756a8d14e326679f9006400c2e81ce2d"
+  },
+  "projet vide": {
+    "calls": 211,
+    "sha256": "2e663c416ccd597177e1db5f2783e6a751d0ad02a5424f850d2e1b476112136a"
+  },
+  "plan importé, outil calibrage avec loupe": {
+    "calls": 298,
+    "sha256": "ba0df2f2b5be63260f25d2e17938fece0f46f128c07ec5909f3d278412b8c69c"
+  }
+}
