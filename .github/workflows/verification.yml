@@ -1,0 +1,52 @@
+# Vérification automatique : à chaque PR et à chaque poussée sur main.
+# Node seul, aucune dépendance npm installée (comme l'installation d'un cabinet).
+name: Vérification
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verification-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verification:
+    name: ${{ matrix.os }} · Node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Version minimale promise par docs/INSTALLATION-CABINET.md
+          - os: ubuntu-latest
+            node: 20
+          - os: ubuntu-latest
+            node: 24
+          # Les cabinets et le développement tournent sous Windows
+          - os: windows-latest
+            node: 24
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Syntaxe des fichiers serveur
+        run: npm run build
+
+      - name: editor.html synchronisé avec js/scriptManifest.js
+        run: node tools/sync-scripts.cjs --check
+
+      - name: Tests
+        run: node --test tests/*.test.cjs
+        shell: bash
+
+      - name: Vérification complète (pages, liens, PDF réels)
+        run: node verify_all.js
