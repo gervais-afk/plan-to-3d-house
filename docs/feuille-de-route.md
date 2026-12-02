@@ -14,6 +14,8 @@ Ce qui reste est surtout du **code d'interface** : plus risqué à déplacer, po
 
 ## Étape 1 — Gains rapides (une séance courte)
 
+> **Fait le 2 décembre 2026** : vérification GitHub Actions (`.github/workflows/verification.yml` : syntaxe, manifeste, tests, `verify_all.js` ; Ubuntu Node 20 et 24, Windows Node 24) ; 11 scripts ponctuels retirés de `tools/` ; `verify_all.js` réparé (il cherchait `editorPremium.css`, fusionné dans `css/editor.css`) ; message `beforeunload` expliqué : il n'apparaît qu'en quittant un éditeur modifié sans geste de l'utilisateur (navigation automatisée), c'est la protection normale. **Restent** les deux décisions : rendus `.jpg` modifiés et anciennes branches.
+
 | Action | Pourquoi | Effort |
 |---|---|---|
 | **Intégration continue GitHub Actions** : `npm run build`, `node tools/sync-scripts.cjs --check`, `node --test tests/*.test.cjs` sur chaque PR | Le dépôt n'a aucune CI : aujourd'hui, seuls les tests lancés à la main protègent `main` | 30 min |

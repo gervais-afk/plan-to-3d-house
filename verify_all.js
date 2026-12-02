@@ -268,7 +268,9 @@ function verifyIntegration() {
     { file: 'editor.html', text: 'aiEnhance.js', desc: 'Script aiEnhance.js' },
     { file: 'editor.html', text: 'apsGenerator.js', desc: 'Script apsGenerator.js' },
     { file: 'editor.html', text: 'editorPremium.js', desc: 'Script editorPremium.js' },
-    { file: 'editor.html', text: 'editorPremium.css', desc: 'CSS editorPremium.css' },
+    // Les styles de l'éditeur premium sont une section de css/editor.css (PR #16).
+    { file: 'editor.html', text: 'css/editor.css', desc: 'CSS de l’éditeur (css/editor.css)' },
+    { file: 'css/editor.css', text: '(ancien css/editorPremium.css)', desc: 'Section « Éditeur premium » de css/editor.css' },
     { file: 'editor.html', text: 'dlg-premium', desc: 'Dialogue premium' },
     { file: 'editor.html', text: 'name="pdf-style"', desc: 'Sélecteur de style' },
     { file: 'js/editorPremium.js', text: 'handleGenerateAPS', desc: 'Fonction handleGenerateAPS' }
