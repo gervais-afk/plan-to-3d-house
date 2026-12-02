@@ -414,8 +414,8 @@ test('Partage du budget : booléen explicite, rédaction serveur et masquage des
     'Un partage sans pièce à chiffrer doit être annulé et tracé');
 
   // (2) L'architecte pilote le drapeau depuis l'éditeur et le mini-formulaire du chat.
-  const editor = read('js/editor.js');
-  assert.match(editor, /key: 'budgetShared'[^\n]*Partager l’enveloppe budgétaire avec le client invité/,
+  const editorPanelProject = read('js/editorPanelProject.js');
+  assert.match(editorPanelProject, /key: 'budgetShared'[^\n]*Partager l’enveloppe budgétaire avec le client invité/,
     'L’éditeur doit proposer la case « Partager l’enveloppe budgétaire »');
   assert.match(read('js/editorLoad.js'), /if \(typeof p\.meta\.budgetShared !== 'boolean'\) p\.meta\.budgetShared = false;/,
     'Le partage doit être normalisé à false au chargement du dossier (js/editorLoad.js)');
