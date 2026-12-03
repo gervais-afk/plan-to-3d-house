@@ -16,7 +16,7 @@ const OPS = PdfVectorExtract.DEFAULT_OPS;
  * Plan synthétique au 1/50 : deux pièces séparées par une cloison avec porte, une fenêtre cotée 120/120
  * en façade nord. Murs = cœur 15 cm au stylo de coupe (0,709 pt) + enduits fins à ±9 cm (18 cm finis).
  */
-function buildArchitectPlan({ sejourArea = '14,59' } = {}) {
+function buildArchitectPlan({ sejourArea = '14,59', crossing = false } = {}) {
   const ppm = PdfVectorExtract.ptsPerMeterForDenominator(50);
   const pageH = 842;
   const toPdf = (x, z) => [60 + x * ppm, pageH - (60 + z * ppm)];
@@ -57,7 +57,13 @@ function buildArchitectPlan({ sejourArea = '14,59' } = {}) {
   wallPiece(0, 4, 0, 0);
   // Cloison x = 4 interrompue par la porte (z 1,0 → 1,8).
   wallPiece(4, 0, 4, 1.0);
-  wallPiece(4, 1.8, 4, 4);
+  if (crossing) {
+    // Interruption de 1,00 m dont 18 cm sont l'épaisseur d'un mur qui bute dessus (z 1,82 → 2,00).
+    wallPiece(4, 2.0, 4, 4);
+    wallPiece(4.09, 1.91, 7, 1.91);
+  } else {
+    wallPiece(4, 1.8, 4, 4);
+  }
 
   // Vitrage : deux traits fins dans l'épaisseur, sur toute la largeur de l'interruption.
   push(OPS.setLineWidth, [0.05]);
@@ -138,6 +144,12 @@ test('Plan CAO : porte sur l’arc de battement, fenêtre sur le vitrage avec sa
   assert.ok(res.toVerify.some(t => t.kind === 'opening' && /Allège/.test(t.reason)));
 });
 
+test('Plan CAO : un mur qui bute dans l’interruption n’élargit pas la porte', () => {
+  const doors = extractPlan({ crossing: true }).doors;
+  assert.equal(doors.length, 1);
+  assert.ok(Math.abs(doors[0].w - 0.82) <= 0.03, `porte de ${doors[0].w} m, l’interruption de 1,00 m contient un mur`);
+});
+
 test('Plan CAO : une surface d’étiquette contredite par le tracé bloque la validation de la revue', () => {
   const res = extractPlan({ sejourArea: '18,00' });
   const areaIssue = res.toVerify.find(t => t.kind === 'area');
@@ -194,10 +206,11 @@ for (const plan of REAL_PLANS) {
     assert.ok(at18 >= res.walls.length - 2, 'épaisseur de mur cotée');
     assert.equal(res.columns.length, 0, 'aucun poteau inventé');
     assert.ok(res.doors.length >= plan.minDoors, `${res.doors.length} portes`);
-    // Une fenêtre ne s'invente pas dans une cloison entre deux pièces.
-    for (const w of res.walls.filter(x => x.type === 'int')) {
-      assert.ok(!w.openings.some(o => o.type === 'window' || o.type === 'bay'), 'pas de vitrage dans une cloison');
-    }
+    // Chaque ouverture, avec sa largeur en cm, contre le relevé fait sur la planche.
+    const cm = list => list.map(o => Math.round(o.w * 100)).sort((a, b) => a - b);
+    assert.deepEqual(cm(res.doors), plan.doorWidths, 'largeurs des portes');
+    const glazing = res.windows.map(o => `${Math.round(o.w * 100)}/${Math.round(o.h * 100)}`).sort();
+    assert.deepEqual(glazing, [...plan.windows].sort(), 'fenêtres et hauteurs cotées');
     // Hauteurs cotées lues sur le plan (ex. 80/220 de la porte d'entrée).
     assert.ok(res.doors.some(d => d.heightSource === 'plan' && d.h === plan.doorHeight));
   });

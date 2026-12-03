@@ -1141,22 +1141,24 @@ const PdfVectorExtract = (() => {
    * Cherche, à l'extérieur du mur et au droit de l'ouverture, un nombre égal à la largeur (± 2 cm)
    * immédiatement suivi d'un second nombre : la hauteur. Rien n'est lu si l'un des deux manque.
    */
-  function readOpeningHeight(texts, centerPt, ux, uz, widthCm, minCm = 40) {
+  function readOpeningHeight(texts, centerPt, ux, uz, widthCm, minCm = 40, used = null) {
     const nums = texts.filter(t => NUMBER_RE.test(t.str));
     let best = null;
     for (const t of nums) {
+      if (used && used.has(t.idx)) continue;
       if (Math.abs(Number(t.str) - widthCm) > 2) continue;
       const rx = t.x - centerPt[0], rz = t.z - centerPt[1];
       const along = Math.abs(rx * ux + rz * uz);
       const across = Math.abs(-rx * uz + rz * ux);
-      if (along > 0.35 || across > 3.5) continue;
+      if (along > 0.35 || across > 4.2) continue;
       // Cote empilée « largeur / hauteur » : le nombre qui suit dans l'ordre de lecture, juste à côté.
       const below = nums.find(n => n.idx > t.idx && n.idx <= t.idx + 4 && Math.hypot(n.x - t.x, n.z - t.z) <= 0.4
         && Number(n.str) >= minCm && Number(n.str) <= 350) || null;
       if (!below) continue;
       const score = along + across * 0.1;
-      if (!best || score < best.score) best = { score, h: Number(below.str) / 100 };
+      if (!best || score < best.score) best = { score, h: Number(below.str) / 100, idx: t.idx };
     }
+    if (best && used) used.add(best.idx);
     return best ? best.h : null;
   }
 
@@ -1165,6 +1167,44 @@ const PdfVectorExtract = (() => {
    * (deux arcs : porte double), avec des traits de vitrage dans l'épaisseur une fenêtre, sinon un passage.
    * Les tronçons d'un même alignement sont réunis en un mur portant ses ouvertures.
    */
+  const DOOR_FRAME = 0.04; // jeu entre vantail dessiné et tableau (vantail 72 cm → porte cotée 80)
+
+  function subtractIntervals(list, holes) {
+    return holes.reduce((acc, [h0, h1]) => acc.flatMap(([a, b]) => h1 <= a || h0 >= b ? [[a, b]]
+      : [[a, Math.max(a, h0)], [Math.min(b, h1), b]].filter(([x, y]) => y - x > 0.001)), list);
+  }
+
+  /** Deux zones voisines séparées par une bande fine sans mur coupé : séparation à confirmer, jamais un mur inventé. */
+  function findUncutSeparations(rooms, walls) {
+    const found = [];
+    const near = (x, z) => walls.some(w => {
+      const dx = w.to[0] - w.from[0], dz = w.to[1] - w.from[1], L2 = dx * dx + dz * dz || 1;
+      const t = Math.max(0, Math.min(1, ((x - w.from[0]) * dx + (z - w.from[1]) * dz) / L2));
+      return Math.hypot(x - w.from[0] - dx * t, z - w.from[1] - dz * t) <= w.thick / 2 + 0.05;
+    });
+    for (let i = 0; i < rooms.length; i++) {
+      const poly = rooms[i].polygon;
+      if (!Array.isArray(poly)) continue;
+      for (let j = i + 1; j < rooms.length; j++) {
+        if (!Array.isArray(rooms[j].polygon)) continue;
+        const pts = [];
+        poly.forEach((p, k) => {
+          const q = poly[(k + 1) % poly.length], L = Math.hypot(q[0] - p[0], q[1] - p[1]);
+          for (let d = 0.05; d < L; d += 0.1) {
+            const x = p[0] + (q[0] - p[0]) * d / L, z = p[1] + (q[1] - p[1]) * d / L;
+            const n = [-(q[1] - p[1]) / L, (q[0] - p[0]) / L];
+            for (const sg of [1, -1]) {
+              if (pointInPoly(poly, x + n[0] * sg * 0.03, z + n[1] * sg * 0.03)) continue;
+              if (pointInPoly(rooms[j].polygon, x + n[0] * sg * 0.25, z + n[1] * sg * 0.25) && !near(x + n[0] * sg * 0.09, z + n[1] * sg * 0.09)) pts.push([x, z]);
+            }
+          }
+        });
+        if (pts.length >= 5) found.push({ a: rooms[i].name, b: rooms[j].name, length: pts.length * 0.1, at: pts[Math.floor(pts.length / 2)].map(r3) });
+      }
+    }
+    return found;
+  }
+
   function buildWallsWithOpenings(pieces, { curves, thinSegs, texts, isInsideRoom }) {
     const infos = pieces.map(w => ({ w, a: wallInfo(w) })).filter(p => p.a);
     const groups = [];
@@ -1176,6 +1216,60 @@ const PdfVectorExtract = (() => {
     const walls = [], doors = [], windows = [], toVerify = [], usedCurves = new Set();
     const heightsRead = [];
     const pending = [];
+    const glazed = [];
+    const usedTexts = new Set();
+    // Portes doubles posées entre deux murs perpendiculaires, sans mur de coupe dans leur plan (porte
+    // occupant toute la largeur) : lues d'abord, car leur cote est reportée en façade.
+    const quarter = curves.map((c, ci) => {
+      const circ = circleThrough(c.p0, bezierPoint(c, 0.5), c.p3);
+      if (!circ || circ.radius < 0.5 || circ.radius > 1.3) return null;
+      const v0 = [c.p0[0] - circ.center[0], c.p0[1] - circ.center[1]], v3 = [c.p3[0] - circ.center[0], c.p3[1] - circ.center[1]];
+      return Math.abs(v0[0] * v3[0] + v0[1] * v3[1]) > 0.1 * circ.radius * circ.radius ? null : { ci, c, circ };
+    }).filter(Boolean);
+    for (let i = 0; i < quarter.length; i++) {
+      for (let j = i + 1; j < quarter.length; j++) {
+        const A = quarter[i], B = quarter[j];
+        if (usedCurves.has(A.ci) || usedCurves.has(B.ci)) continue;
+        const d = [B.circ.center[0] - A.circ.center[0], B.circ.center[1] - A.circ.center[1]];
+        const L = Math.hypot(d[0], d[1]);
+        if (L < 1 || Math.abs(L - A.circ.radius - B.circ.radius) > 0.1) continue;
+        const ux = d[0] / L, uz = d[1] / L, nx = -uz, nz = ux;
+        const tip = [A.circ.center[0] + ux * A.circ.radius, A.circ.center[1] + uz * A.circ.radius];
+        const near = (q, p) => Math.min(Math.hypot(q.c.p0[0] - p[0], q.c.p0[1] - p[1]), Math.hypot(q.c.p3[0] - p[0], q.c.p3[1] - p[1])) < 0.1;
+        if (!near(A, tip) || !near(B, tip)) continue;
+        // Aucun mur de coupe dans ce plan, et un mur perpendiculaire contre chaque pivot.
+        const o0 = A.circ.center[0] * nx + A.circ.center[1] * nz;
+        const t0 = A.circ.center[0] * ux + A.circ.center[1] * uz;
+        const coplanar = infos.some(p => Math.abs(p.a.ux * ux + p.a.uz * uz) > 0.999 && [p.w.from, p.w.to].every(q => Math.abs(q[0] * nx + q[1] * nz - o0) < 0.3)
+          && [p.w.from, p.w.to].some(q => { const t = q[0] * ux + q[1] * uz; return t > t0 - 0.3 && t < t0 + L + 0.3; }));
+        if (coplanar) continue;
+        const jamb = (tHinge, sgn) => infos.find(p => {
+          if (Math.abs(p.a.ux * ux + p.a.uz * uz) > 0.02) return false;
+          const tw = p.w.from[0] * ux + p.w.from[1] * uz;
+          const os = [p.w.from, p.w.to].map(q => q[0] * nx + q[1] * nz);
+          return Math.abs(tHinge - (tw - sgn * p.w.thick / 2)) <= 0.12 && Math.min(...os) < o0 && Math.max(...os) > o0;
+        });
+        const ja = jamb(t0, -1), jb = jamb(t0 + L, 1);
+        if (!ja || !jb) continue;
+        const openPt = Math.hypot(A.c.p0[0] - tip[0], A.c.p0[1] - tip[1]) < 0.1 ? A.c.p3 : A.c.p0;
+        const side = (openPt[0] * nx + openPt[1] * nz) - o0 >= 0 ? 1 : -1;
+        const thick = Math.min(ja.w.thick, jb.w.thick);
+        // Comme pour les autres portes, le pivot est sur la face côté ouverture.
+        const off = o0 - side * thick / 2;
+        const tA = ja.w.from[0] * ux + ja.w.from[1] * uz, tB = jb.w.from[0] * ux + jb.w.from[1] * uz;
+        const f0 = tA + ja.w.thick / 2, f1 = tB - jb.w.thick / 2;
+        const P = t => [ux * t + nx * off, uz * t + nz * off];
+        const center = P((f0 + f1) / 2);
+        const h = readOpeningHeight(texts, center, ux, uz, Math.round((f1 - f0) * 100), 180, usedTexts);
+        const opening = { type: 'door', at: r3((f0 + f1) / 2 - tA), w: r3(f1 - f0), h: h ? r2(h) : null, sill: 0, hinge: 'start', side, leaves: 2, provenance: 'vector', ...(h ? { heightSource: 'plan' } : {}) };
+        if (h) heightsRead.push({ type: 'door', h });
+        const aSide = isInsideRoom(...P((f0 + f1) / 2).map((v, k) => v + [nx, nz][k] * 0.4)), bSide = isInsideRoom(...P((f0 + f1) / 2).map((v, k) => v - [nx, nz][k] * 0.4));
+        walls.push({ from: P(tA).map(r3), to: P(tB).map(r3), thick, type: aSide && bSide ? 'int' : 'ext', level: 0, openings: [opening], provenance: 'vector', locked: true });
+        pending.push({ opening, wallIndex: walls.length - 1, center });
+        usedCurves.add(A.ci); usedCurves.add(B.ci);
+        toVerify.push({ kind: 'opening', reason: `Porte double de ${r2(f1 - f0)} m sans mur coupé dans son plan : support de même épaisseur que les murs voisins ajouté, à confirmer.`, coords: { at: center.map(r3) } });
+      }
+    }
     for (const g of groups) {
       const { ux, uz, nx, nz } = g.a;
       const off = g.items.reduce((s, p) => s + p.a.offset, 0) / g.items.length;
@@ -1206,13 +1300,29 @@ const PdfVectorExtract = (() => {
         const wallIndex = walls.length;
         walls.push(wall);
         for (const [g0, g1] of ch.gaps) {
-          const width = g1 - g0;
-          const atAbs = (g0 + g1) / 2;
-          const center = P(atAbs);
-          const at = r3(atAbs - ch.t0);
           const toLocal = pt => ({ t: (pt[0] * ux + pt[1] * uz), o: (pt[0] * nx + pt[1] * nz) - off });
-          // Arcs de battement : pivot sur une face du mur, dans l'interruption ; l'extrémité d'arc posée
-          // sur le mur donne la position fermée du vantail, l'autre (hors du mur) le côté d'ouverture.
+          // Un mur qui croise ou bute sur l'axe occupe une partie de l'interruption : ce n'est pas un vide.
+          const solid = [];
+          for (const p of infos) {
+            if (Math.abs(p.a.ux * ux + p.a.uz * uz) > 0.02) continue;
+            const la = toLocal(p.w.from), lb = toLocal(p.w.to);
+            if (Math.min(la.o, lb.o) > thick / 2 + 0.1 || Math.max(la.o, lb.o) < -thick / 2 - 0.1) continue;
+            const c0 = la.t - p.w.thick / 2, c1 = la.t + p.w.thick / 2;
+            if (c1 > g0 + 0.005 && c0 < g1 - 0.005) solid.push([c0, c1]);
+          }
+          solid.sort((a, b) => a[0] - b[0]);
+          let free = subtractIntervals([[g0, g1]], solid);
+          const addOpening = (o, s0, s1, minCm) => {
+            const c = P((s0 + s1) / 2);
+            const opening = { at: r3((s0 + s1) / 2 - ch.t0), w: r3(s1 - s0), h: null, sill: 0, provenance: 'vector', ...o };
+            const h = readOpeningHeight(texts, c, ux, uz, Math.round((s1 - s0) * 100), minCm, usedTexts);
+            if (h) { opening.h = r2(h); opening.heightSource = 'plan'; heightsRead.push({ type: opening.type, h }); }
+            wall.openings.push(opening);
+            pending.push({ opening, wallIndex, center: c });
+            return opening;
+          };
+          // Arcs de battement : pivot sur une face du mur ; l'extrémité d'arc posée sur le mur donne le
+          // vantail fermé, l'autre le côté d'ouverture.
           const arcs = [];
           curves.forEach((c, ci) => {
             if (usedCurves.has(ci)) return;
@@ -1220,87 +1330,74 @@ const PdfVectorExtract = (() => {
             if (!circ || circ.radius < 0.3 || circ.radius > 1.6) return;
             const lc = toLocal(circ.center);
             if (Math.abs(lc.o) > thick / 2 + 0.08) return;
-            if (lc.t < g0 - 0.2 || lc.t > g1 + 0.2) return;
             const l0 = toLocal(c.p0), l3 = toLocal(c.p3);
             const [closed, open] = Math.abs(l0.o - lc.o) <= Math.abs(l3.o - lc.o) ? [l0, l3] : [l3, l0];
-            // Quart de cercle : le vantail fermé est dans le plan du mur, le vantail ouvert perpendiculaire.
             if (Math.abs(closed.o - lc.o) > 0.08 || Math.abs(Math.abs(open.o - lc.o) - circ.radius) > 0.1) return;
-            if (closed.t < g0 - 0.15 || closed.t > g1 + 0.15) return;
-            arcs.push({ ci, t0: Math.min(lc.t, closed.t), t1: Math.max(lc.t, closed.t), hingeT: lc.t, side: open.o - lc.o >= 0 ? 1 : -1 });
+            const t0 = Math.min(lc.t, closed.t), t1 = Math.max(lc.t, closed.t);
+            const seg = free.find(([a, b]) => t0 >= a - 0.06 && t1 <= b + 0.06);
+            if (!seg) return;
+            arcs.push({ ci, t0, t1, hingeT: lc.t, closedT: closed.t, side: open.o - lc.o >= 0 ? 1 : -1, seg });
           });
-          // Vantaux qui se rejoignent (porte double) groupés ; groupes disjoints = portes distinctes.
           arcs.sort((p, q) => p.t0 - q.t0);
           const leafGroups = [];
           for (const a of arcs) {
             const last = leafGroups[leafGroups.length - 1];
-            if (last && a.t0 <= last.t1 + 0.15) { last.arcs.push(a); last.t1 = Math.max(last.t1, a.t1); } else leafGroups.push({ t0: a.t0, t1: a.t1, arcs: [a] });
+            // Porte double : deux vantaux dont les extrémités libres se rejoignent.
+            if (last && last.arcs.length === 1 && Math.abs(last.arcs[0].closedT - a.closedT) <= 0.1) { last.arcs.push(a); last.t1 = a.t1; } else leafGroups.push({ t0: a.t0, t1: a.t1, arcs: [a], seg: a.seg });
           }
-          let opening;
-          if (leafGroups.length) {
-            const cuts = [g0];
-            for (let k = 1; k < leafGroups.length; k++) cuts.push((leafGroups[k - 1].t1 + leafGroups[k].t0) / 2);
-            cuts.push(g1);
-            leafGroups.forEach((lg, k) => {
-              lg.arcs.forEach(x => usedCurves.add(x.ci));
-              const s0 = cuts[k], s1 = cuts[k + 1];
-              const a0 = lg.arcs[0];
-              const door = {
-                type: 'door', at: r3((s0 + s1) / 2 - ch.t0), w: r3(s1 - s0), h: null, sill: 0,
-                hinge: Math.abs(a0.hingeT - s0) <= Math.abs(a0.hingeT - s1) ? 'start' : 'end', side: a0.side,
-                ...(lg.arcs.length >= 2 ? { leaves: 2 } : {}), provenance: 'vector'
-              };
-              const c = P((s0 + s1) / 2);
-              {
-                const h = readOpeningHeight(texts, c, ux, uz, Math.round((s1 - s0) * 100), 180);
-                if (h) { door.h = r2(h); door.heightSource = 'plan'; heightsRead.push({ type: 'door', h }); }
-              }
-              wall.openings.push(door);
-              pending.push({ opening: door, wallIndex, center: c });
-            });
-            if (leafGroups.length > 1) {
-              toVerify.push({
-                kind: 'opening',
-                reason: `Interruption de ${r2(width)} m portant ${leafGroups.length} portes : limite entre elles placée à mi-distance des vantaux, à confirmer.`,
-                coords: { at: center.map(r3) }
-              });
+          const doorSpans = [];
+          for (const lg of leafGroups) {
+            lg.arcs.forEach(x => usedCurves.add(x.ci));
+            const s0 = Math.max(lg.seg[0], lg.t0 - DOOR_FRAME), s1 = Math.min(lg.seg[1], lg.t1 + DOOR_FRAME);
+            const a0 = lg.arcs[0];
+            addOpening({
+              type: 'door', hinge: Math.abs(a0.hingeT - s0) <= Math.abs(a0.hingeT - s1) ? 'start' : 'end', side: a0.side,
+              ...(lg.arcs.length >= 2 ? { leaves: 2 } : {})
+            }, s0, s1, 180);
+            doorSpans.push([s0, s1]);
+          }
+          free = subtractIntervals(free, doorSpans);
+          for (const [s0, s1] of free) {
+            const width = s1 - s0;
+            const center = P((s0 + s1) / 2);
+            if (width < 0.02) continue;
+            if (width <= 0.4) {
+              if (width > 0.06) toVerify.push({ kind: 'opening', reason: `Reste d'interruption de ${r2(width)} m sans trait de coupe, traité comme du mur : à confirmer.`, coords: { at: center.map(r3) } });
+              continue;
             }
-            continue;
-          } else {
             // Vitrage : au moins deux traits fins parallèles dans l'épaisseur, couvrant l'interruption.
-            const glass = thinSegs.filter(s => {
-              if (Math.abs(s.ux * ux + s.uz * uz) < 0.999) return false;
-              const sOff = s.offset * (s.ux * ux + s.uz * uz >= 0 ? 1 : -1) - off;
-              if (Math.abs(sOff) > thick / 2 + 0.02) return false;
-              const ov = Math.min(s.tMax, g1) - Math.max(s.tMin, g0);
-              return ov >= width * 0.7;
-            });
-            const offsets = [...new Set(glass.map(s => Math.round((s.offset * (s.ux * ux + s.uz * uz >= 0 ? 1 : -1)) * 200)))];
-            if (offsets.length >= 2 && wall.type === 'int') {
-              // Traits parallèles dans une cloison entre deux pièces : linteau ou seuil, pas un vitrage.
-              opening = { type: 'open', at, w: r3(width), h: null, sill: 0, provenance: 'vector' };
-              toVerify.push({
-                kind: 'opening',
-                reason: `Passage intérieur de ${r2(width)} m (traits de linteau ou de seuil, sans battant) : à confirmer.`,
-                coords: { at: center.map(r3) }
-              });
-            } else if (offsets.length >= 2) {
-              opening = { type: width >= 2.0 ? 'bay' : 'window', at, w: r3(width), h: null, sill: null, provenance: 'vector' };
+            const offsets = new Set();
+            for (const g2 of thinSegs) {
+              const dir = g2.ux * ux + g2.uz * uz;
+              if (Math.abs(dir) < 0.999) continue;
+              const sOff = g2.offset * (dir >= 0 ? 1 : -1) - off;
+              if (Math.abs(sOff) > thick / 2 + 0.02) continue;
+              if (Math.min(g2.tMax, s1) - Math.max(g2.tMin, s0) >= width * 0.7) offsets.add(Math.round(sOff * 200));
+            }
+            if (offsets.size >= 2 && wall.type !== 'int') {
+              glazed.push(addOpening({ type: width >= 2.0 ? 'bay' : 'window', sill: null }, s0, s1, 40));
             } else {
-              opening = { type: 'open', at, w: r3(width), h: null, sill: 0, provenance: 'vector' };
+              addOpening({ type: 'open' }, s0, s1, 180);
               toVerify.push({
                 kind: 'opening',
-                reason: `Interruption de ${r2(width)} m sans battant ni vitrage reconnu : passage libre retenu, à confirmer.`,
+                reason: offsets.size >= 2
+                  ? `Passage intérieur de ${r2(width)} m (traits de linteau ou de seuil, sans battant) : à confirmer.`
+                  : `Interruption de ${r2(width)} m sans battant ni vitrage reconnu : passage libre retenu, à confirmer.`,
                 coords: { at: center.map(r3) }
               });
             }
           }
-          if (wall.type === 'ext' || opening.type !== 'open') {
-            const h = readOpeningHeight(texts, center, ux, uz, Math.round(width * 100));
-            if (h) { opening.h = r2(h); opening.heightSource = 'plan'; heightsRead.push({ type: opening.type, h }); }
-          }
-          wall.openings.push(opening);
-          pending.push({ opening, wallIndex, center });
         }
+      }
+    }
+    // Sur un plan qui cote ses ouvertures, un « vitrage » sans cote de hauteur n'en est pas un avec certitude
+    // (porche, balcon, linteau) : passage libre signalé plutôt qu'une fenêtre à hauteur inventée.
+    if (glazed.some(o => o.heightSource === 'plan')) {
+      for (const p of pending) {
+        if (!glazed.includes(p.opening) || p.opening.heightSource === 'plan') continue;
+        p.opening.type = 'open';
+        p.opening.sill = 0;
+        toVerify.push({ kind: 'opening', reason: `Ouverture de façade de ${r2(p.opening.w)} m sans cote de hauteur (porche, balcon ou vitrage ?) : passage libre retenu, à confirmer.`, coords: { at: p.center.map(r3) } });
       }
     }
     // Portes en bout de mur : pivot à l'extrémité d'un mur, vantail fermé dans le prolongement de son axe
@@ -1340,11 +1437,13 @@ const PdfVectorExtract = (() => {
           if (!stop || Math.abs(face - far) < Math.abs(stop.face - far)) stop = { tAxis, face };
         }
         if (!stop) continue;
-        usedCurves.add(ci);
         const oldEnd = atEnd ? L : 0;
-        const w = Math.abs(stop.face - oldEnd);
+        const span0 = Math.max(Math.min(oldEnd, stop.face), lo - DOOR_FRAME), span1 = Math.min(Math.max(oldEnd, stop.face), hi + DOOR_FRAME);
+        const w = span1 - span0;
+        if (w < 0.4) continue;
+        usedCurves.add(ci);
         const newEndPt = [wall.from[0] + ux * stop.tAxis, wall.from[1] + uz * stop.tAxis].map(r3);
-        const doorMid = (oldEnd + stop.face) / 2;
+        const doorMid = (span0 + span1) / 2;
         const center = [wall.from[0] + ux * doorMid, wall.from[1] + uz * doorMid];
         if (atEnd) {
           wall.to = newEndPt;
@@ -1357,13 +1456,14 @@ const PdfVectorExtract = (() => {
         const atNew = atEnd ? doorMid : doorMid - stop.tAxis;
         const door = {
           type: 'door', at: r3(atNew), w: r3(w), h: null, sill: 0,
-          hinge: Math.abs(lc.t - Math.min(oldEnd, stop.face)) <= Math.abs(lc.t - Math.max(oldEnd, stop.face)) ? 'start' : 'end',
+          hinge: Math.abs(lc.t - span0) <= Math.abs(lc.t - span1) ? 'start' : 'end',
           side: open.o - lc.o >= 0 ? 1 : -1, provenance: 'vector'
         };
-        const h = readOpeningHeight(texts, center, ux, uz, Math.round(w * 100), 180);
+        const h = readOpeningHeight(texts, center, ux, uz, Math.round(w * 100), 180, usedTexts);
         if (h) { door.h = r2(h); door.heightSource = 'plan'; heightsRead.push({ type: 'door', h }); }
         wall.openings.push(door);
         pending.push({ opening: door, wallIndex: wi, center: center.map(r3) });
+        toVerify.push({ kind: 'opening', reason: `Porte de ${r2(w)} m en bout de mur : mur prolongé jusqu'au mur perpendiculaire, à confirmer.`, coords: { at: center.map(r3) } });
         break;
       }
     });
@@ -1386,6 +1486,8 @@ const PdfVectorExtract = (() => {
         windows.push({ wallIndex, ...opening, center: center.map(r3) });
       } else if (!opening.h) {
         opening.h = refDoorH || 2.1;
+        opening.heightSource = refDoorH ? 'portes cotées du plan' : 'défaut';
+        defaulted++;
       }
     }
     if (windows.length) {
@@ -1849,16 +1951,24 @@ const PdfVectorExtract = (() => {
       winRes = { windows: built.windows, remaining: [] };
       // Arcs restants : seuls ceux qui ont la taille d'un battement de porte sont suspects (le reste est du mobilier).
       const unmatchedCurves = [];
+      let otherArcs = 0;
       planCurves.forEach((c, ci) => {
         if (built.usedCurves.has(ci)) return;
         const circ = circleThrough(c.p0, bezierPoint(c, 0.5), c.p3);
         if (!circ || circ.radius < DOOR_MIN_RADIUS || circ.radius > DOOR_MAX_RADIUS) return;
         // Seuls les quarts de cercle (vantail fermé ⟂ vantail ouvert) ressemblent à un battement de porte.
         const v0 = [c.p0[0] - circ.center[0], c.p0[1] - circ.center[1]], v3 = [c.p3[0] - circ.center[0], c.p3[1] - circ.center[1]];
-        if (Math.abs(v0[0] * v3[0] + v0[1] * v3[1]) > 0.2 * circ.radius * circ.radius) return;
+        if (Math.abs(v0[0] * v3[0] + v0[1] * v3[1]) > 0.2 * circ.radius * circ.radius) {
+          if (findHostWall(wallRes.walls, circ.center[0], circ.center[1], null, null, 0.2)) otherArcs++;
+          return;
+        }
         const host = findHostWall(wallRes.walls, circ.center[0], circ.center[1], null, null, 0.2);
         if (host) unmatchedCurves.push({ curve: c, reason: `Arc de ${r2(circ.radius)} m contre un mur, sans interruption du mur correspondante : porte à vérifier.` });
       });
+      if (otherArcs) toVerify.push({ kind: 'curve', reason: `${otherArcs} arc(s) près d'un mur ne formant pas un quart de cercle : considérés comme du mobilier, à confirmer.`, coords: null });
+      for (const u of findUncutSeparations(fillRooms.rooms, built.walls)) {
+        toVerify.push({ kind: 'zone', reason: `Limite « ${u.a} » / « ${u.b} » sur environ ${r2(u.length)} m sans mur coupé : aucun mur ajouté, à confirmer.`, coords: { at: u.at } });
+      }
       doorRes = { doors: built.doors, remaining: wallRes.remaining, unmatchedCurves };
       // Hauteur sous plafond la plus fréquente lue dans les étiquettes de pièces (« hsp: 3,44 m »).
       const hsps = fillRooms.rooms.map(r => r.hsp).filter(Number.isFinite);
