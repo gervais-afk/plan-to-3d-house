@@ -326,7 +326,7 @@ const EditorInput = (() => {
     document.addEventListener?.('click', e => {
       for (const menu of toolbarMenus) {
         if (!menu.open) continue;
-        if (!menu.contains?.(e.target) || e.target?.closest?.('.ed-menu-panel button')) {
+        if (!menu.contains?.(e.target) || e.target?.closest?.('.ed-menu-panel button, .ed-menu-panel label')) {
           menu.open = false;
         }
       }

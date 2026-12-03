@@ -433,12 +433,13 @@ test('Accueil et entrée atelier : plans défilants centrés, en-tête sans déb
   const accueilCss = read('css/visite.css');
   const homeJs = read('js/home.js');
 
-  // Entrée atelier (studio.html) : tirage centré, en-tête 2 lignes sous 900 px avec retour à la ligne,
+  // Entrée atelier (studio.html) : tirage centré, en-tête 2 lignes sous 1 180 px avec retour à la ligne,
   // filet actif collé aux onglets, loupe proportionnelle et cibles tactiles 44 px.
   assert.match(studioCss, /\.studio-print \{[\s\S]{0,160}justify-self: center;/, 'le cadre des plans qui défilent est centré dans sa colonne');
   assert.match(studioCss, /\.print-img \{[\s\S]{0,180}object-position: center center;/, 'chaque planche est centrée dans son passe-partout');
-  assert.match(studioCss, /@media \(max-width: 900px\) \{[\s\S]{0,260}\.studio-top-links \{[\s\S]{0,140}flex-wrap: wrap;/,
-    'les liens d’en-tête passent à la ligne sous 900 px (aucun débordement à 375–834 px)');
+  // Seuil relevé de 900 à 1 180 px depuis l'ajout d'ArchiCam AI dans l'en-tête (1 110 px requis sur une ligne).
+  assert.match(studioCss, /@media \(max-width: 1180px\) \{[\s\S]{0,260}\.studio-top-links \{[\s\S]{0,140}flex-wrap: wrap;/,
+    'les liens d’en-tête passent à la ligne sous 1 180 px (aucun débordement de 375 à 1 180 px)');
   assert.match(studioCss, /\.print-plates button::after \{[\s\S]{0,120}bottom: 0;/, 'le filet actif de .print-plates ne traverse plus la 2e ligne');
   assert.match(studioCss, /@media \(pointer: coarse\) \{[\s\S]{0,240}min-height: var\(--target\);/, 'cibles tactiles 44 px sur studio.html');
   assert.match(studioJs, /active\.naturalWidth[\s\S]{0,160}Math\.min\(box\.width \/ natW, box\.height \/ natH\)/,
