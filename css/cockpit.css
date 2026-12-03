@@ -20,6 +20,25 @@
   --accent: #B38646;
   --accent-ink: #76521F;
   --accent-wash: #F3ECDF;
+  /* Système en mode sombre : les alias de visite.css (--ink-primary: var(--ink)…)
+     sont résolus sur :root avec les valeurs sombres, puis hérités tels quels.
+     On les relie ici à la palette claire, avec les états et le focus du papier clair ;
+     sans cela, « Outils » affichait un texte clair sur papier clair (1,11:1). */
+  --bg-paper: var(--paper);
+  --ink-primary: var(--ink);
+  --ink-secondary: var(--ink-2);
+  --ink-muted: var(--muted);
+  --accent-teal: var(--accent);
+  --accent-warm: var(--warning);
+  --card-bg: var(--surface);
+  --card-border: var(--rule);
+  --success: #3f7a52;
+  --warning: #9c5a15;
+  --danger: #a33a2c;
+  --focus: #8a6524;
+  --hairline: rgba(22, 28, 25, 0.1);
+  --hairline-strong: rgba(22, 28, 25, 0.16);
+  --ring: rgba(179, 134, 70, 0.30);
   color-scheme: light;
 }
 #visit-workspace .ui-layer { color: var(--ink); }
