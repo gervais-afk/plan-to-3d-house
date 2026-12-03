@@ -36,6 +36,7 @@
   function resolveCostEstimate(options) {
     if (options && options.CostEstimate) return options.CostEstimate;
     if (root && root.CostEstimate) return root.CostEstimate;
+    if (typeof CostEstimate !== 'undefined') return CostEstimate;
     if (typeof require === 'function') {
       try { return require('./costEstimate.js'); } catch { return null; }
     }
