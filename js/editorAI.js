@@ -465,6 +465,9 @@ Rules:
       .map(w => {
         const openings = (Array.isArray(w.openings) ? w.openings : []).map(o => {
           mappedOpenings++;
+          if (o.type === 'open') {
+            return { type: 'open', at: r2(o.at || 0), w: r2(o.w || 1.4), h: r2(o.h || 2.1), sill: 0 };
+          }
           if (o.type === 'bay') {
             return { type: 'bay', at: r2(o.at || 0), w: r2(o.w || 2.2), h: r2(o.h || 2.15), sill: r2(o.sill ?? 0) };
           }
@@ -532,13 +535,15 @@ Rules:
           z: shiftZ((item.coords.from[1] + item.coords.to[1]) / 2)
         };
       }
-      const kindMap = { scale: 'échelle', segment: 'mur', curve: 'ouverture', text: 'texte' };
+      const kindMap = { scale: 'échelle', segment: 'mur', curve: 'ouverture', opening: 'ouverture', text: 'texte', area: 'surface', coherence: 'cohérence', zone: 'pièce' };
       toVerify.push({
         type: kindMap[item.kind] || String(item.kind || 'élément'),
         label: item.kind === 'scale' ? 'Échelle du PDF' : (kindMap[item.kind] || 'Élément vectoriel'),
         reason: String(item.reason || 'Élément vectoriel à vérifier sur le PDF source.'),
         position: pos,
-        uncertain: true
+        uncertain: true,
+        // Une incohérence détectée à l'extraction (surface, emprise…) interdit la validation en l'état.
+        ...(item.blocking === true ? { blocking: true, severity: 'error' } : {})
       });
     }
 
@@ -792,12 +797,28 @@ Rules:
     const E = env || window.EditorAPI;
     const S = E.S;
     E.commit();
-    if (opts.mode === 'replace') { S.p.walls = []; S.p.rooms = []; S.p.columns = []; S.p.furniture = []; }
+    // Vidés sur place : S.levelData[niveau actif] partage ces tableaux (enregistrement multi-niveaux).
+    if (opts.mode === 'replace') { S.p.walls.length = 0; S.p.rooms.length = 0; S.p.columns.length = 0; S.p.furniture.length = 0; }
     if (out.entrySet) S.p.walls.forEach(w => w.openings.forEach(o => { delete o.entry; }));
     S.p.walls.push(...out.walls);
     S.p.rooms.push(...out.rooms);
     S.p.columns.push(...out.columns);
     S.p.furniture.push(...out.furniture);
+    // Hauteur sous plafond lue sur le plan d'architecte (« hsp: 3,44 m ») : elle remplace la valeur par
+    // défaut au rez-de-chaussée ; le modèle n'a qu'une hauteur de mur, un autre niveau différent est signalé.
+    const hsp = Number(out.detectedWallHeight);
+    if (out.source === 'pdf-vector' && Number.isFinite(hsp) && hsp >= 2 && hsp <= 6 && S.p.config) {
+      const level = out.walls[0]?.level ?? S.activeLevel ?? 0;
+      if (level === 0) {
+        S.p.config.wallHeight = hsp;
+        if (!(Number(S.p.config.floorHeight) >= hsp + 0.15)) {
+          S.p.config.floorHeight = Math.round((hsp + 0.2) * 100) / 100;
+          if (typeof E.toast === 'function') E.toast(`Hauteur sous plafond du plan : ${hsp} m. Hauteur d’étage portée à ${S.p.config.floorHeight} m (dalle de 20 cm supposée, à confirmer sur la coupe).`);
+        }
+      } else if (Math.abs(hsp - Number(S.p.config.wallHeight)) > 0.01 && typeof E.toast === 'function') {
+        E.toast(`Hauteur sous plafond de ce niveau : ${hsp} m, différente de celle du projet (${S.p.config.wallHeight} m) : non reportée, le projet n’a qu’une hauteur de mur.`, true);
+      }
+    }
     S.sel = null;
     E.fitView();
     E.refreshPanel();

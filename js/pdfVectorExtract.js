@@ -35,7 +35,13 @@ const PdfVectorExtract = (() => {
     closeFillStroke: 26,
     closeEOFillStroke: 27,
     endPath: 28,
-    constructPath: 91
+    constructPath: 91,
+    // État graphique : épaisseur et couleur distinguent le stylo de coupe des murs des cotes et hachures.
+    setLineWidth: 2,
+    setStrokeGray: 56,
+    setFillGray: 57,
+    setStrokeRGBColor: 58,
+    setFillRGBColor: 59
   };
 
   const PT_PER_METER_1_1 = 72 / 0.0254; // 2834.645669... points PDF par mètre réel au 1:1
@@ -80,7 +86,8 @@ const PdfVectorExtract = (() => {
   function detectScaleProposal(textItems = []) {
     const joined = textItems.map(t => String(t?.str || '')).join(' ');
     const explicit = joined.match(/(?:ech(?:elle)?|éch(?:elle)?|scale|ec\.?)\s*[:=]?\s*1\s*[:/]\s*(\d{2,4})\b/i);
-    const bare = !explicit ? joined.match(/\b1\s*[:/]\s*(20|25|50|75|100|125|150|200|250|500)\b/) : null;
+    // 1:60 et 1:30 / 1:40 / 1:80 sont courants dans les cartouches (ArchiCAD, pratique d'Afrique de l'Ouest).
+    const bare = !explicit ? joined.match(/\b1\s*[:/]\s*(20|25|30|40|50|60|75|80|100|125|150|200|250|500)\b/) : null;
     const match = explicit || bare;
     if (!match) return null;
     const denominator = Number(match[1]);
@@ -133,6 +140,28 @@ const PdfVectorExtract = (() => {
    * Parcourt un operatorList PDF.js (`{ fnArray, argsArray }`) et retourne les primitives géométriques
    * (segments droits et courbes de Bézier cubiques) en coordonnées PDF (points).
    */
+  /** Couleur PDF.js → [r, g, b] 0–255 : tableau (3.x), « #rrggbb » (4.x) ou niveau de gris 0–1. */
+  function parseColorArgs(rawArgs, isGray = false) {
+    // PDF.js 3.x transmet un Uint8ClampedArray (pas un Array) ; certains flux l'emballent dans un tableau.
+    let args = rawArgs && typeof rawArgs.length === 'number' ? Array.from(rawArgs) : null;
+    if (args && args.length === 1 && args[0] && typeof args[0] === 'object' && typeof args[0].length === 'number') args = Array.from(args[0]);
+    if (!args || !args.length) return null;
+    if (typeof args[0] === 'string') {
+      const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(args[0].trim());
+      return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : null;
+    }
+    if (isGray) {
+      const g = Number(args[0]);
+      if (!Number.isFinite(g)) return null;
+      const v = Math.round((g <= 1 ? g * 255 : g));
+      return [v, v, v];
+    }
+    const rgb = args.slice(0, 3).map(Number);
+    if (rgb.length < 3 || rgb.some(v => !Number.isFinite(v))) return null;
+    const scale = rgb.every(v => v <= 1) && rgb.some(v => v > 0 && v < 1) ? 255 : 1;
+    return rgb.map(v => Math.round(v * scale));
+  }
+
   function parseOperatorList(operatorList, ops = DEFAULT_OPS) {
     const OPS = { ...DEFAULT_OPS, ...(ops || {}) };
     const fnArray = operatorList?.fnArray || [];
@@ -142,6 +171,10 @@ const PdfVectorExtract = (() => {
     const filledPolys = [];
 
     let ctm = [1, 0, 0, 1, 0, 0];
+    // État graphique suivi avec la matrice : épaisseur (unités utilisateur) et couleurs RVB 0–255.
+    let lineWidth = null;
+    let strokeRgb = null;
+    let fillRgb = null;
     const stack = [];
     let cur = null;
     let subStart = null;
@@ -150,13 +183,35 @@ const PdfVectorExtract = (() => {
     let pendingSubpaths = [];
     let curSubpath = [];
 
-    const flush = (isFilled = false) => {
-      if (pendingSegs.length) segments.push(...pendingSegs);
+    // Épaisseur effective en points PDF (la matrice courante peut mettre le trait à l'échelle).
+    const effectiveLineWidth = () => (lineWidth === null
+      ? null
+      : Math.round(lineWidth * Math.sqrt(Math.abs(ctm[0] * ctm[3] - ctm[1] * ctm[2])) * 1000) / 1000);
+
+    const flush = (isFilled = false, isStroked = !isFilled) => {
+      if (pendingSegs.length) {
+        const lw = isStroked ? effectiveLineWidth() : null;
+        for (const s of pendingSegs) {
+          s.stroked = isStroked;
+          if (lw !== null) s.lw = lw;
+          if (isStroked && strokeRgb) s.rgb = strokeRgb;
+        }
+        segments.push(...pendingSegs);
+      }
       if (pendingCurves.length) curves.push(...pendingCurves);
       if (isFilled) {
         if (curSubpath.length >= 3) pendingSubpaths.push(curSubpath);
+        const group = [];
         for (const sp of pendingSubpaths) {
-          if (sp.length >= 3) filledPolys.push(sp);
+          if (sp.length < 3) continue;
+          if (fillRgb) sp.rgb = fillRgb;
+          filledPolys.push(sp);
+          group.push(sp);
+        }
+        // Les sous-chemins d'un même remplissage forment une seule surface (trous compris, règle pair-impair).
+        if (group.length) {
+          const groupId = filledPolys.length;
+          for (const sp of group) sp.fillGroup = groupId;
         }
       }
       pendingSegs = [];
@@ -230,9 +285,20 @@ const PdfVectorExtract = (() => {
       const fn = fnArray[i];
       const args = argsArray[i] || [];
       if (fn === OPS.save) {
-        stack.push(ctm.slice());
+        stack.push({ ctm: ctm.slice(), lineWidth, strokeRgb, fillRgb });
       } else if (fn === OPS.restore) {
-        ctm = stack.pop() || [1, 0, 0, 1, 0, 0];
+        const st = stack.pop();
+        ctm = st?.ctm || [1, 0, 0, 1, 0, 0];
+        lineWidth = st ? st.lineWidth : null;
+        strokeRgb = st ? st.strokeRgb : null;
+        fillRgb = st ? st.fillRgb : null;
+      } else if (fn === OPS.setLineWidth) {
+        const w = Number(args[0]);
+        lineWidth = Number.isFinite(w) && w >= 0 ? w : lineWidth;
+      } else if (fn === OPS.setStrokeRGBColor || fn === OPS.setStrokeGray) {
+        strokeRgb = parseColorArgs(args, fn === OPS.setStrokeGray) || strokeRgb;
+      } else if (fn === OPS.setFillRGBColor || fn === OPS.setFillGray) {
+        fillRgb = parseColorArgs(args, fn === OPS.setFillGray) || fillRgb;
       } else if (fn === OPS.transform) {
         ctm = multiplyMatrix(ctm, args);
       } else if (fn === OPS.constructPath) {
@@ -262,11 +328,13 @@ const PdfVectorExtract = (() => {
         flush(false);
       } else if (fn === OPS.closeFillStroke || fn === OPS.closeEOFillStroke) {
         execPathOp(OPS.closePath, []);
-        flush(true);
+        flush(true, true);
       } else if (fn === OPS.stroke) {
         flush(false);
-      } else if (fn === OPS.fill || fn === OPS.eoFill || fn === OPS.fillStroke || fn === OPS.eoFillStroke) {
-        flush(true);
+      } else if (fn === OPS.fill || fn === OPS.eoFill) {
+        flush(true, false);
+      } else if (fn === OPS.fillStroke || fn === OPS.eoFillStroke) {
+        flush(true, true);
       } else if (fn === OPS.endPath) {
         clear();
       }
@@ -712,16 +780,625 @@ const PdfVectorExtract = (() => {
     return { doors, unmatchedCurves, remaining: leftovers };
   }
 
-  const ROOM_HINT_RE = /\b(sejour|séjour|salon|chambre|cuisine|sdb|salle\s*(?:de\s*bain|d['’]eau|a\s*manger|à\s*manger)|wc|toilette|bureau|dressing|veranda|véranda|terrasse|entree|entrée|hall|degagement|dégagement|couloir|garage|buanderie|cellier|palier|repas)\b/i;
+  const ROOM_HINT_RE = /(?:^|[^\p{L}])(sejour|séjour|salon|chambre|ch\.\s*\S*|cuisine|sdb|s\.\s*d\.\s*[eb]\.?|s\.\s*a\.\s*m\.?|salle\s*(?:de\s*bain|d['’]eau|d['’]études|d['’]etudes|a\s*manger|à\s*manger)|wc|toil(?:ette)?s?\.?|bureau|dressing|veranda|véranda|terrasse|entree|entrée|hall|circulation|degagement|dégagement|couloir|garage|buanderie|cellier|palier|repas|magasin|visiteur)(?![\p{L}])/iu;
   const AREA_RE = /(\d+[,.]\d+|\d+)\s*m\s*(?:2|²)/i;
   const CARTOUCHE_RE = /\b(titre|echelle|échelle|projet|maitre|maître|indice|date|format|plan\s+de)\b/i;
 
   function guessFloorType(name) {
     const n = String(name || '').toLowerCase();
     if (/terrasse|veranda|véranda|balcon/.test(n)) return 'stone';
-    if (/cuisine|sdb|bain|eau|wc|toilette|buanderie|garage/.test(n)) return 'tile';
-    if (/chambre|bureau|dressing/.test(n)) return 'parquet';
+    if (/cuisine|sdb|bain|eau|wc|toilette|toil\.?|s\.?\s*d\.?\s*[eb]\b|buanderie|garage/.test(n)) return 'tile';
+    if (/chambre|^ch\b|ch\.|bureau|dressing|études|etudes/.test(n)) return 'parquet';
     return 'tiles';
+  }
+
+  // ---------------------------------------------------------------------------
+  // Pièces dessinées comme zones colorées (ArchiCAD « Zones », Revit « Pièces »,
+  // AutoCAD hachures de couleur) : le contour est celui du logiciel, rien n'est déduit.
+  // ---------------------------------------------------------------------------
+  const LABEL_STOP_RE = /^(?:a|m|m2|m²|hsp|h\.?\s*s\.?\s*p\.?|sp|ht|surface|s)\s*:?$/i;
+  const NUMBER_RE = /^\d+(?:[.,]\d+)?$/;
+
+  /** Une couleur de remplissage de pièce : ni blanc (fond, mobilier), ni encre (flèches, poteaux). */
+  function isRoomFillColor(rgb) {
+    if (!Array.isArray(rgb) || rgb.length < 3) return false;
+    const max = Math.max(...rgb), min = Math.min(...rgb);
+    if (min >= 245) return false;
+    if (max <= 70) return false;
+    return true;
+  }
+
+  function isDarkFill(rgb) {
+    return Array.isArray(rgb) && Math.max(...rgb) <= 110;
+  }
+
+  /** Aire d'un remplissage pair-impair (sous-chemins imbriqués = trous). */
+  function evenOddArea(subpaths) {
+    let total = 0;
+    subpaths.forEach((sp, i) => {
+      const depth = subpaths.reduce((acc, other, j) => (j !== i && pointInPoly(other, sp[0][0], sp[0][1]) ? acc + 1 : acc), 0);
+      total += (depth % 2 === 0 ? 1 : -1) * polygonAreaShoelace(sp);
+    });
+    return Math.abs(total);
+  }
+
+  function insideEvenOdd(subpaths, x, z) {
+    return subpaths.reduce((acc, sp) => (pointInPoly(sp, x, z) ? !acc : acc), false);
+  }
+
+  function cleanPolygon(poly) {
+    const out = [];
+    for (const p of poly) {
+      const q = [r3(p[0]), r3(p[1])];
+      const last = out[out.length - 1];
+      if (!last || Math.hypot(last[0] - q[0], last[1] - q[1]) > 1e-3) out.push(q);
+    }
+    if (out.length > 1 && Math.hypot(out[0][0] - out[out.length - 1][0], out[0][1] - out[out.length - 1][1]) <= 1e-3) out.pop();
+    // Retirer les sommets alignés (côtés découpés par le logiciel).
+    let changed = true;
+    while (changed && out.length > 3) {
+      changed = false;
+      for (let i = 0; i < out.length; i++) {
+        const a = out[(i - 1 + out.length) % out.length], b = out[i], c = out[(i + 1) % out.length];
+        const cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        if (Math.abs(cross) < 1e-4) { out.splice(i, 1); changed = true; break; }
+      }
+    }
+    return out;
+  }
+
+  function isRectilinear(poly) {
+    return poly.every((p, i) => {
+      const q = poly[(i + 1) % poly.length];
+      return Math.abs(p[0] - q[0]) < 2e-3 || Math.abs(p[1] - q[1]) < 2e-3;
+    });
+  }
+
+  /**
+   * Union de polygones orthogonaux par décomposition en cellules : sert à réunir une pièce que le
+   * logiciel a dessinée en plusieurs morceaux (ex. circulation + retour vers l'escalier).
+   * Renvoie null si le résultat n'est pas un contour unique.
+   */
+  function unionRectilinear(polys) {
+    const key = v => Math.round(v * 1000) / 1000;
+    const xs = [...new Set(polys.flatMap(p => p.map(q => key(q[0]))))].sort((a, b) => a - b);
+    const zs = [...new Set(polys.flatMap(p => p.map(q => key(q[1]))))].sort((a, b) => a - b);
+    const nx = xs.length - 1, nz = zs.length - 1;
+    if (nx < 1 || nz < 1 || nx * nz > 40000) return null;
+    const inside = (i, j) => i >= 0 && j >= 0 && i < nx && j < nz && polys.some(p => pointInPoly(p, (xs[i] + xs[i + 1]) / 2, (zs[j] + zs[j + 1]) / 2));
+    const cell = [];
+    for (let i = 0; i < nx; i++) { cell[i] = []; for (let j = 0; j < nz; j++) cell[i][j] = inside(i, j); }
+    const at = (i, j) => i >= 0 && j >= 0 && i < nx && j < nz && cell[i][j];
+    // Arêtes orientées du bord (intérieur à gauche), indexées par leur point de départ.
+    const edges = new Map();
+    const add = (a, b) => { const k = `${a[0]},${a[1]}`; if (!edges.has(k)) edges.set(k, []); edges.get(k).push(b); };
+    let count = 0;
+    for (let i = 0; i < nx; i++) {
+      for (let j = 0; j < nz; j++) {
+        if (!cell[i][j]) continue;
+        if (!at(i, j - 1)) { add([xs[i], zs[j]], [xs[i + 1], zs[j]]); count++; }
+        if (!at(i + 1, j)) { add([xs[i + 1], zs[j]], [xs[i + 1], zs[j + 1]]); count++; }
+        if (!at(i, j + 1)) { add([xs[i + 1], zs[j + 1]], [xs[i], zs[j + 1]]); count++; }
+        if (!at(i - 1, j)) { add([xs[i], zs[j + 1]], [xs[i], zs[j]]); count++; }
+      }
+    }
+    if (!count) return null;
+    const startKey = edges.keys().next().value;
+    let curKey = startKey;
+    const loop = [];
+    let walked = 0;
+    while (walked <= count) {
+      const list = edges.get(curKey);
+      if (!list || !list.length) break;
+      const next = list.shift();
+      loop.push(curKey.split(',').map(Number));
+      walked++;
+      curKey = `${next[0]},${next[1]}`;
+      if (curKey === startKey) break;
+    }
+    if (walked !== count) return null; // plusieurs contours : pièces non contiguës
+    return cleanPolygon(loop);
+  }
+
+  function edgesTouch(a, b, tol = 0.02) {
+    for (let i = 0; i < a.length; i++) {
+      const p1 = a[i], p2 = a[(i + 1) % a.length];
+      for (let j = 0; j < b.length; j++) {
+        const q1 = b[j], q2 = b[(j + 1) % b.length];
+        const horiz = Math.abs(p1[1] - p2[1]) < tol && Math.abs(q1[1] - q2[1]) < tol && Math.abs(p1[1] - q1[1]) < tol;
+        const vert = Math.abs(p1[0] - p2[0]) < tol && Math.abs(q1[0] - q2[0]) < tol && Math.abs(p1[0] - q1[0]) < tol;
+        if (horiz) {
+          const ov = Math.min(Math.max(p1[0], p2[0]), Math.max(q1[0], q2[0])) - Math.max(Math.min(p1[0], p2[0]), Math.min(q1[0], q2[0]));
+          if (ov > tol) return true;
+        } else if (vert) {
+          const ov = Math.min(Math.max(p1[1], p2[1]), Math.max(q1[1], q2[1])) - Math.max(Math.min(p1[1], p2[1]), Math.min(q1[1], q2[1]));
+          if (ov > tol) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  const parseNumber = s => Number(String(s).replace(/\s/g, '').replace(',', '.'));
+
+  /**
+   * Lit l'étiquette d'une zone : « Nom / A: 20,65 m2 / hsp: 3,44 m » (ArchiCAD), ou « Nom 20,65 m² ».
+   * `tokens` est la liste ordonnée (ordre du flux PDF) des textes situés dans la zone.
+   */
+  function readZoneLabel(tokens) {
+    let declaredArea = null, hsp = null, nameTok = null, areaIdx = -1;
+    for (let i = 0; i < tokens.length; i++) {
+      const s = tokens[i].str;
+      const inlineArea = s.match(/^(?:a|surface|s)\s*:\s*(\d+(?:[.,]\d+)?)/i) || (!/^hsp/i.test(s) && s.match(AREA_RE));
+      if (declaredArea === null && inlineArea) { declaredArea = parseNumber(inlineArea[1]); areaIdx = i; continue; }
+      if (declaredArea === null && /^(?:a|surface|s)\s*:$/i.test(s)) {
+        const n = tokens.slice(i + 1, i + 4).find(t => NUMBER_RE.test(t.str));
+        if (n) { declaredArea = parseNumber(n.str); areaIdx = i; }
+        continue;
+      }
+      if (hsp === null && /^h\.?\s*s\.?\s*p\.?\s*:?/i.test(s)) {
+        const inline = s.match(/(\d+(?:[.,]\d+)?)/);
+        const n = inline ? { str: inline[1] } : tokens.slice(i + 1, i + 4).find(t => NUMBER_RE.test(t.str));
+        if (n) hsp = parseNumber(n.str);
+      }
+    }
+    const isName = t => !NUMBER_RE.test(t.str) && !LABEL_STOP_RE.test(t.str)
+      && (t.str.match(/\p{L}/gu) || []).length >= 2 && !/^h\.?\s*s\.?\s*p/i.test(t.str);
+    if (areaIdx > 0) {
+      for (let i = areaIdx - 1; i >= 0; i--) { if (isName(tokens[i])) { nameTok = tokens[i]; break; } }
+    }
+    if (!nameTok) nameTok = tokens.find(isName) || null;
+    const name = nameTok ? nameTok.str.replace(AREA_RE, '').trim() : null;
+    return { name, nameTok, declaredArea, hsp };
+  }
+
+  /**
+   * Pièces depuis les remplissages colorés. Chaque zone garde le contour exact du PDF ; une zone sans
+   * étiquette est réunie à la pièce de même couleur qu'elle touche, sinon signalée (jamais inventée).
+   */
+  function extractRoomsFromFills(planFilledPolys, positionedTexts) {
+    const groups = new Map();
+    for (const poly of planFilledPolys) {
+      if (!isRoomFillColor(poly.rgb)) continue;
+      const gid = poly.fillGroup || `solo-${groups.size}`;
+      if (!groups.has(gid)) groups.set(gid, { rgb: poly.rgb, subpaths: [] });
+      const clean = cleanPolygon(poly);
+      if (clean.length >= 3) groups.get(gid).subpaths.push(clean);
+    }
+    const zones = [];
+    for (const g of groups.values()) {
+      if (!g.subpaths.length) continue;
+      const area = evenOddArea(g.subpaths);
+      if (area < 0.15 || area > 2000) continue;
+      const tokens = positionedTexts.filter(t => insideEvenOdd(g.subpaths, t.x, t.z));
+      zones.push({ ...g, area, tokens, label: readZoneLabel(tokens) });
+    }
+    const consumed = new Set();
+    const toVerify = [];
+    const rooms = [];
+    const labelled = zones.filter(z => z.label.name || z.label.declaredArea !== null);
+    const orphans = zones.filter(z => !labelled.includes(z));
+    for (const z of labelled) {
+      z.parts = [z];
+      z.tokens.forEach(t => consumed.add(t));
+    }
+    for (const o of orphans) {
+      const host = labelled.find(z => String(z.rgb) === String(o.rgb)
+        && z.parts.some(p => p.subpaths.some(a => o.subpaths.some(b => edgesTouch(a, b)))));
+      if (host) host.parts.push(o);
+      else {
+        const xs = o.subpaths[0].map(p => p[0]), zs = o.subpaths[0].map(p => p[1]);
+        toVerify.push({
+          kind: 'zone',
+          reason: `Zone colorée sans étiquette (${r2(o.area)} m²) : aucune pièce créée.`,
+          coords: { at: [r3((Math.min(...xs) + Math.max(...xs)) / 2), r3((Math.min(...zs) + Math.max(...zs)) / 2)] }
+        });
+      }
+    }
+    for (const z of labelled) {
+      const outer = p => p.subpaths.reduce((best, sp) => (polygonAreaShoelace(sp) > polygonAreaShoelace(best) ? sp : best));
+      let polygon = outer(z);
+      const extraParts = z.parts.slice(1);
+      const totalArea = z.parts.reduce((s, p) => s + p.area, 0);
+      if (extraParts.length) {
+        const all = z.parts.map(outer);
+        const merged = all.every(isRectilinear) ? unionRectilinear(all) : null;
+        if (merged && Math.abs(polygonAreaShoelace(merged) - totalArea) < 0.02) polygon = merged;
+        else {
+          toVerify.push({
+            kind: 'zone',
+            reason: `« ${z.label.name || 'Pièce'} » est dessinée en ${z.parts.length} morceaux non fusionnables : contour principal seul conservé, à vérifier.`,
+            coords: null
+          });
+        }
+      }
+      const xs = polygon.map(p => p[0]), zs = polygon.map(p => p[1]);
+      const bounds = { xMin: r3(Math.min(...xs)), xMax: r3(Math.max(...xs)), zMin: r3(Math.min(...zs)), zMax: r3(Math.max(...zs)) };
+      const at = z.label.nameTok ? [z.label.nameTok.x, z.label.nameTok.z] : [r3((bounds.xMin + bounds.xMax) / 2), r3((bounds.zMin + bounds.zMax) / 2)];
+      if (!z.label.name) {
+        toVerify.push({ kind: 'zone', reason: `Zone de ${r2(totalArea)} m² sans nom lisible : pièce non créée.`, coords: { at } });
+        continue;
+      }
+      const geomArea = r2(totalArea);
+      const declared = z.label.declaredArea;
+      if (declared !== null && Math.abs(geomArea - declared) > Math.max(0.05, declared * 0.02)) {
+        toVerify.push({
+          kind: 'area',
+          blocking: true,
+          reason: `« ${z.label.name} » : surface du contour ${geomArea} m² ≠ surface inscrite ${declared} m².`,
+          coords: { at }
+        });
+      }
+      rooms.push({
+        id: slugRoomId(z.label.name, rooms.length),
+        name: z.label.name,
+        level: 0,
+        center: at,
+        bounds,
+        polygon,
+        poly: polygon,
+        area: geomArea,
+        declaredArea: declared,
+        ...(Number.isFinite(z.label.hsp) ? { hsp: z.label.hsp } : {}),
+        floorType: guessFloorType(z.label.name),
+        habitable: !/terrasse|veranda|véranda|garage|balcon/i.test(z.label.name),
+        provenance: 'vector-zone'
+      });
+    }
+    return { rooms, toVerify, consumed, zoneCount: zones.length };
+  }
+
+  /**
+   * Stylo de coupe : en CAO, les murs coupés sont tracés avec le stylo le plus épais. On essaie les
+   * épaisseurs de la plus forte à la plus fine et l'on retient la première qui forme de vrais murs.
+   * Le cadre, le cartouche, les cotes et les hachures (stylos fins) ne peuvent plus devenir des murs.
+   */
+  function selectCutPen(planSegments) {
+    const strokedAll = planSegments.filter(s => s.stroked === true);
+    // Sans épaisseurs dans le flux (PDF minimal, tests synthétiques), on ne peut pas distinguer la coupe.
+    if (!strokedAll.length || strokedAll.filter(s => Number.isFinite(s.lw)).length < strokedAll.length * 0.5) return null;
+    const stroked = strokedAll.filter(s => Number.isFinite(s.lw) && s.lw > 0);
+    const classes = new Map();
+    for (const s of stroked) {
+      const k = Math.round(s.lw * 100) / 100;
+      if (!classes.has(k)) classes.set(k, []);
+      classes.get(k).push(s);
+    }
+    const ordered = [...classes.entries()]
+      .map(([lw, segs]) => ({ lw, segs, total: segs.reduce((a, s) => a + Math.hypot(s.x2 - s.x1, s.z2 - s.z1), 0) }))
+      .filter(c => c.segs.length >= 8 && c.total >= 8)
+      .sort((a, b) => b.lw - a.lw)
+      .slice(0, 4);
+    if (ordered.length < 2) return null; // une seule épaisseur : rien ne distingue la coupe
+    for (const c of ordered) {
+      const res = detectWalls(c.segs);
+      const wallLen = res.walls.reduce((a, w) => a + Math.hypot(w.to[0] - w.from[0], w.to[1] - w.from[1]), 0);
+      if (res.walls.length >= 4 && wallLen >= 8) return { lw: c.lw, segments: c.segs, wallRes: res };
+    }
+    return null;
+  }
+
+  function bboxOf(points) {
+    if (!points.length) return null;
+    const xs = points.map(p => p[0]), zs = points.map(p => p[1]);
+    return { xMin: Math.min(...xs), xMax: Math.max(...xs), zMin: Math.min(...zs), zMax: Math.max(...zs) };
+  }
+
+  const wallInfo = w => segInfo({ x1: w.from[0], z1: w.from[1], x2: w.to[0], z2: w.to[1] });
+
+  /**
+   * Épaisseur réelle : le stylo de coupe trace souvent le cœur (ex. bloc de 15 cm) et un trait fin
+   * l'enduit de chaque côté (18 cm cotés). On mesure ces traits fins parallèles, sans rien supposer.
+   */
+  function measureWallSkins(walls, thinSegs) {
+    for (const w of walls) {
+      const a = wallInfo(w);
+      if (!a) continue;
+      const axis = a.offset;
+      const half = w.thick / 2;
+      let left = null, right = null;
+      for (const s of thinSegs) {
+        if (Math.abs(a.ux * s.ux + a.uz * s.uz) < 0.999) continue;
+        const ov = Math.min(a.tMax, s.tMax) - Math.max(a.tMin, s.tMin);
+        if (ov < a.len * 0.5) continue;
+        const sOff = s.offset * (a.ux * s.ux + a.uz * s.uz >= 0 ? 1 : -1);
+        const d = sOff - axis;
+        const extra = Math.abs(d) - half;
+        if (extra < 0.003 || extra > 0.04) continue;
+        if (d < 0 && (left === null || d > left)) left = d;
+        if (d > 0 && (right === null || d < right)) right = d;
+      }
+      if (left === null && right === null) continue;
+      if (left === null) left = -(right);
+      if (right === null) right = -(left);
+      const shift = (left + right) / 2;
+      w.from = [r3(w.from[0] + a.nx * shift), r3(w.from[1] + a.nz * shift)];
+      w.to = [r3(w.to[0] + a.nx * shift), r3(w.to[1] + a.nz * shift)];
+      w.coreThick = w.thick;
+      w.thick = r3(right - left);
+    }
+  }
+
+  function bezierPoint(c, t) {
+    const u = 1 - t;
+    return [
+      u * u * u * c.p0[0] + 3 * u * u * t * c.p1[0] + 3 * u * t * t * c.p2[0] + t * t * t * c.p3[0],
+      u * u * u * c.p0[1] + 3 * u * u * t * c.p1[1] + 3 * u * t * t * c.p2[1] + t * t * t * c.p3[1]
+    ];
+  }
+
+  function circleThrough(p1, p2, p3) {
+    const [ax, ay] = p1, [bx, by] = p2, [cx, cy] = p3;
+    const d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+    if (Math.abs(d) < 1e-9) return null;
+    const a2 = ax * ax + ay * ay, b2 = bx * bx + by * by, c2 = cx * cx + cy * cy;
+    const center = [(a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d, (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d];
+    return { center, radius: Math.hypot(ax - center[0], ay - center[1]) };
+  }
+
+  /**
+   * Cote d'ouverture « largeur / hauteur » (ArchiCAD : 120 au-dessus du trait de cote, 120 dessous).
+   * Cherche, à l'extérieur du mur et au droit de l'ouverture, un nombre égal à la largeur (± 2 cm)
+   * immédiatement suivi d'un second nombre : la hauteur. Rien n'est lu si l'un des deux manque.
+   */
+  function readOpeningHeight(texts, centerPt, ux, uz, widthCm, minCm = 40) {
+    const nums = texts.filter(t => NUMBER_RE.test(t.str));
+    let best = null;
+    for (const t of nums) {
+      if (Math.abs(Number(t.str) - widthCm) > 2) continue;
+      const rx = t.x - centerPt[0], rz = t.z - centerPt[1];
+      const along = Math.abs(rx * ux + rz * uz);
+      const across = Math.abs(-rx * uz + rz * ux);
+      if (along > 0.35 || across > 3.5) continue;
+      // Cote empilée « largeur / hauteur » : le nombre qui suit dans l'ordre de lecture, juste à côté.
+      const below = nums.find(n => n.idx > t.idx && n.idx <= t.idx + 4 && Math.hypot(n.x - t.x, n.z - t.z) <= 0.4
+        && Number(n.str) >= minCm && Number(n.str) <= 350) || null;
+      if (!below) continue;
+      const score = along + across * 0.1;
+      if (!best || score < best.score) best = { score, h: Number(below.str) / 100 };
+    }
+    return best ? best.h : null;
+  }
+
+  /**
+   * Ouvertures = interruptions du mur coupé. Une interruption avec arc de battement est une porte
+   * (deux arcs : porte double), avec des traits de vitrage dans l'épaisseur une fenêtre, sinon un passage.
+   * Les tronçons d'un même alignement sont réunis en un mur portant ses ouvertures.
+   */
+  function buildWallsWithOpenings(pieces, { curves, thinSegs, texts, isInsideRoom }) {
+    const infos = pieces.map(w => ({ w, a: wallInfo(w) })).filter(p => p.a);
+    const groups = [];
+    for (const p of infos) {
+      const g = groups.find(gr => Math.abs(gr.a.ux * p.a.ux + gr.a.uz * p.a.uz) > 0.999
+        && Math.abs(gr.a.offset - p.a.offset) < 0.04 && Math.abs(gr.thick - p.w.thick) < 0.04);
+      if (g) g.items.push(p); else groups.push({ a: p.a, thick: p.w.thick, items: [p] });
+    }
+    const walls = [], doors = [], windows = [], toVerify = [], usedCurves = new Set();
+    const heightsRead = [];
+    const pending = [];
+    for (const g of groups) {
+      const { ux, uz, nx, nz } = g.a;
+      const off = g.items.reduce((s, p) => s + p.a.offset, 0) / g.items.length;
+      const thick = r3(g.items.reduce((s, p) => s + p.w.thick, 0) / g.items.length);
+      g.items.sort((p, q) => p.a.tMin - q.a.tMin);
+      const chains = [];
+      let cur = { t0: g.items[0].a.tMin, t1: g.items[0].a.tMax, gaps: [], coreThick: g.items[0].w.coreThick };
+      for (const p of g.items.slice(1)) {
+        const gap = p.a.tMin - cur.t1;
+        if (gap <= 0.40) { cur.t1 = Math.max(cur.t1, p.a.tMax); continue; }
+        if (gap <= 4.0) { cur.gaps.push([cur.t1, p.a.tMin]); cur.t1 = Math.max(cur.t1, p.a.tMax); continue; }
+        chains.push(cur);
+        cur = { t0: p.a.tMin, t1: p.a.tMax, gaps: [], coreThick: p.w.coreThick };
+      }
+      chains.push(cur);
+      for (const ch of chains) {
+        const P = t => [ux * t + nx * off, uz * t + nz * off];
+        const wall = {
+          from: P(ch.t0).map(r3), to: P(ch.t1).map(r3), thick, type: 'int', level: 0, openings: [], provenance: 'vector', locked: true,
+          ...(ch.coreThick ? { coreThick: ch.coreThick } : {})
+        };
+        // Extérieur si l'un des côtés, au milieu du mur, n'est dans aucune pièce habitable ou couverte.
+        const mid = P((ch.t0 + ch.t1) / 2);
+        const probe = thick / 2 + 0.3;
+        const sideA = isInsideRoom(mid[0] + nx * probe, mid[1] + nz * probe);
+        const sideB = isInsideRoom(mid[0] - nx * probe, mid[1] - nz * probe);
+        wall.type = sideA && sideB ? 'int' : 'ext';
+        const wallIndex = walls.length;
+        walls.push(wall);
+        for (const [g0, g1] of ch.gaps) {
+          const width = g1 - g0;
+          const atAbs = (g0 + g1) / 2;
+          const center = P(atAbs);
+          const at = r3(atAbs - ch.t0);
+          const toLocal = pt => ({ t: (pt[0] * ux + pt[1] * uz), o: (pt[0] * nx + pt[1] * nz) - off });
+          // Arcs de battement : pivot sur une face du mur, dans l'interruption ; l'extrémité d'arc posée
+          // sur le mur donne la position fermée du vantail, l'autre (hors du mur) le côté d'ouverture.
+          const arcs = [];
+          curves.forEach((c, ci) => {
+            if (usedCurves.has(ci)) return;
+            const circ = circleThrough(c.p0, bezierPoint(c, 0.5), c.p3);
+            if (!circ || circ.radius < 0.3 || circ.radius > 1.6) return;
+            const lc = toLocal(circ.center);
+            if (Math.abs(lc.o) > thick / 2 + 0.08) return;
+            if (lc.t < g0 - 0.2 || lc.t > g1 + 0.2) return;
+            const l0 = toLocal(c.p0), l3 = toLocal(c.p3);
+            const [closed, open] = Math.abs(l0.o - lc.o) <= Math.abs(l3.o - lc.o) ? [l0, l3] : [l3, l0];
+            // Quart de cercle : le vantail fermé est dans le plan du mur, le vantail ouvert perpendiculaire.
+            if (Math.abs(closed.o - lc.o) > 0.08 || Math.abs(Math.abs(open.o - lc.o) - circ.radius) > 0.1) return;
+            if (closed.t < g0 - 0.15 || closed.t > g1 + 0.15) return;
+            arcs.push({ ci, t0: Math.min(lc.t, closed.t), t1: Math.max(lc.t, closed.t), hingeT: lc.t, side: open.o - lc.o >= 0 ? 1 : -1 });
+          });
+          // Vantaux qui se rejoignent (porte double) groupés ; groupes disjoints = portes distinctes.
+          arcs.sort((p, q) => p.t0 - q.t0);
+          const leafGroups = [];
+          for (const a of arcs) {
+            const last = leafGroups[leafGroups.length - 1];
+            if (last && a.t0 <= last.t1 + 0.15) { last.arcs.push(a); last.t1 = Math.max(last.t1, a.t1); } else leafGroups.push({ t0: a.t0, t1: a.t1, arcs: [a] });
+          }
+          let opening;
+          if (leafGroups.length) {
+            const cuts = [g0];
+            for (let k = 1; k < leafGroups.length; k++) cuts.push((leafGroups[k - 1].t1 + leafGroups[k].t0) / 2);
+            cuts.push(g1);
+            leafGroups.forEach((lg, k) => {
+              lg.arcs.forEach(x => usedCurves.add(x.ci));
+              const s0 = cuts[k], s1 = cuts[k + 1];
+              const a0 = lg.arcs[0];
+              const door = {
+                type: 'door', at: r3((s0 + s1) / 2 - ch.t0), w: r3(s1 - s0), h: null, sill: 0,
+                hinge: Math.abs(a0.hingeT - s0) <= Math.abs(a0.hingeT - s1) ? 'start' : 'end', side: a0.side,
+                ...(lg.arcs.length >= 2 ? { leaves: 2 } : {}), provenance: 'vector'
+              };
+              const c = P((s0 + s1) / 2);
+              {
+                const h = readOpeningHeight(texts, c, ux, uz, Math.round((s1 - s0) * 100), 180);
+                if (h) { door.h = r2(h); door.heightSource = 'plan'; heightsRead.push({ type: 'door', h }); }
+              }
+              wall.openings.push(door);
+              pending.push({ opening: door, wallIndex, center: c });
+            });
+            if (leafGroups.length > 1) {
+              toVerify.push({
+                kind: 'opening',
+                reason: `Interruption de ${r2(width)} m portant ${leafGroups.length} portes : limite entre elles placée à mi-distance des vantaux, à confirmer.`,
+                coords: { at: center.map(r3) }
+              });
+            }
+            continue;
+          } else {
+            // Vitrage : au moins deux traits fins parallèles dans l'épaisseur, couvrant l'interruption.
+            const glass = thinSegs.filter(s => {
+              if (Math.abs(s.ux * ux + s.uz * uz) < 0.999) return false;
+              const sOff = s.offset * (s.ux * ux + s.uz * uz >= 0 ? 1 : -1) - off;
+              if (Math.abs(sOff) > thick / 2 + 0.02) return false;
+              const ov = Math.min(s.tMax, g1) - Math.max(s.tMin, g0);
+              return ov >= width * 0.7;
+            });
+            const offsets = [...new Set(glass.map(s => Math.round((s.offset * (s.ux * ux + s.uz * uz >= 0 ? 1 : -1)) * 200)))];
+            if (offsets.length >= 2 && wall.type === 'int') {
+              // Traits parallèles dans une cloison entre deux pièces : linteau ou seuil, pas un vitrage.
+              opening = { type: 'open', at, w: r3(width), h: null, sill: 0, provenance: 'vector' };
+              toVerify.push({
+                kind: 'opening',
+                reason: `Passage intérieur de ${r2(width)} m (traits de linteau ou de seuil, sans battant) : à confirmer.`,
+                coords: { at: center.map(r3) }
+              });
+            } else if (offsets.length >= 2) {
+              opening = { type: width >= 2.0 ? 'bay' : 'window', at, w: r3(width), h: null, sill: null, provenance: 'vector' };
+            } else {
+              opening = { type: 'open', at, w: r3(width), h: null, sill: 0, provenance: 'vector' };
+              toVerify.push({
+                kind: 'opening',
+                reason: `Interruption de ${r2(width)} m sans battant ni vitrage reconnu : passage libre retenu, à confirmer.`,
+                coords: { at: center.map(r3) }
+              });
+            }
+          }
+          if (wall.type === 'ext' || opening.type !== 'open') {
+            const h = readOpeningHeight(texts, center, ux, uz, Math.round(width * 100));
+            if (h) { opening.h = r2(h); opening.heightSource = 'plan'; heightsRead.push({ type: opening.type, h }); }
+          }
+          wall.openings.push(opening);
+          pending.push({ opening, wallIndex, center });
+        }
+      }
+    }
+    // Portes en bout de mur : pivot à l'extrémité d'un mur, vantail fermé dans le prolongement de son axe
+    // jusqu'au mur perpendiculaire. Le mur est prolongé jusqu'à ce mur (le dormant est dans son axe).
+    curves.forEach((c, ci) => {
+      if (usedCurves.has(ci)) return;
+      const circ = circleThrough(c.p0, bezierPoint(c, 0.5), c.p3);
+      if (!circ || circ.radius < 0.5 || circ.radius > 1.3) return;
+      for (let wi = 0; wi < walls.length; wi++) {
+        const wall = walls[wi];
+        const dx = wall.to[0] - wall.from[0], dz = wall.to[1] - wall.from[1], L = Math.hypot(dx, dz);
+        if (L < 0.2) continue;
+        const ux = dx / L, uz = dz / L, nx = -uz, nz = ux;
+        const loc = pt => ({ t: (pt[0] - wall.from[0]) * ux + (pt[1] - wall.from[1]) * uz, o: (pt[0] - wall.from[0]) * nx + (pt[1] - wall.from[1]) * nz });
+        const lc = loc(circ.center);
+        if (Math.abs(lc.o) > wall.thick / 2 + 0.08) continue;
+        const l0 = loc(c.p0), l3 = loc(c.p3);
+        const [closed, open] = Math.abs(l0.o - lc.o) <= Math.abs(l3.o - lc.o) ? [l0, l3] : [l3, l0];
+        if (Math.abs(closed.o - lc.o) > 0.08 || Math.abs(Math.abs(open.o - lc.o) - circ.radius) > 0.1) continue;
+        // Le vantail fermé (pivot → extrémité) occupe le prolongement du mur, au-delà d'un de ses bouts.
+        const lo = Math.min(lc.t, closed.t), hi = Math.max(lc.t, closed.t);
+        const atEnd = lo > L - 0.25 && lo < L + 0.35, atStart = hi < 0.25 && hi > -0.35;
+        if (!atEnd && !atStart) continue;
+        const far = atEnd ? hi : lo;
+        // Mur perpendiculaire qui reçoit le vantail.
+        let stop = null;
+        for (const other of walls) {
+          if (other === wall) continue;
+          const ox = other.to[0] - other.from[0], oz = other.to[1] - other.from[1], OL = Math.hypot(ox, oz);
+          if (OL < 0.2 || Math.abs((ox * ux + oz * uz) / OL) > 0.02) continue;
+          const tAxis = (other.from[0] - wall.from[0]) * ux + (other.from[1] - wall.from[1]) * uz;
+          const face = atEnd ? tAxis - other.thick / 2 : tAxis + other.thick / 2;
+          if (Math.abs(face - far) > 0.25) continue;
+          // Le mur perpendiculaire doit passer à hauteur de l'axe prolongé.
+          const s0 = (wall.from[0] + ux * tAxis - other.from[0]) * ox / OL + (wall.from[1] + uz * tAxis - other.from[1]) * oz / OL;
+          if (s0 < -0.1 || s0 > OL + 0.1) continue;
+          if (!stop || Math.abs(face - far) < Math.abs(stop.face - far)) stop = { tAxis, face };
+        }
+        if (!stop) continue;
+        usedCurves.add(ci);
+        const oldEnd = atEnd ? L : 0;
+        const w = Math.abs(stop.face - oldEnd);
+        const newEndPt = [wall.from[0] + ux * stop.tAxis, wall.from[1] + uz * stop.tAxis].map(r3);
+        const doorMid = (oldEnd + stop.face) / 2;
+        const center = [wall.from[0] + ux * doorMid, wall.from[1] + uz * doorMid];
+        if (atEnd) {
+          wall.to = newEndPt;
+        } else {
+          // Le départ recule : décaler les ouvertures déjà posées.
+          wall.from = newEndPt;
+          const shift = -stop.tAxis;
+          wall.openings.forEach(o => { o.at = r3(o.at + shift); });
+        }
+        const atNew = atEnd ? doorMid : doorMid - stop.tAxis;
+        const door = {
+          type: 'door', at: r3(atNew), w: r3(w), h: null, sill: 0,
+          hinge: Math.abs(lc.t - Math.min(oldEnd, stop.face)) <= Math.abs(lc.t - Math.max(oldEnd, stop.face)) ? 'start' : 'end',
+          side: open.o - lc.o >= 0 ? 1 : -1, provenance: 'vector'
+        };
+        const h = readOpeningHeight(texts, center, ux, uz, Math.round(w * 100), 180);
+        if (h) { door.h = r2(h); door.heightSource = 'plan'; heightsRead.push({ type: 'door', h }); }
+        wall.openings.push(door);
+        pending.push({ opening: door, wallIndex: wi, center: center.map(r3) });
+        break;
+      }
+    });
+    // Hauteurs non cotées : celle des portes cotées du même plan, sinon valeur courante signalée.
+    const doorH = heightsRead.filter(x => x.type === 'door').map(x => x.h);
+    const refDoorH = doorH.length ? doorH.sort((a, b) => a - b)[Math.floor(doorH.length / 2)] : null;
+    let defaulted = 0;
+    for (const { opening, wallIndex, center } of pending) {
+      if (opening.type === 'door') {
+        if (!opening.h) { opening.h = refDoorH || 2.1; opening.heightSource = refDoorH ? 'portes cotées du plan' : 'défaut'; defaulted++; }
+        doors.push({ wallIndex, ...opening, center: center.map(r3) });
+      } else if (opening.type === 'window' || opening.type === 'bay') {
+        const lintel = refDoorH || 2.1;
+        if (!opening.h) { opening.h = opening.type === 'bay' ? r2(lintel) : 1.2; opening.heightSource = 'défaut'; defaulted++; }
+        // Allège : linteau aligné sur la hauteur des portes cotées (pratique courante), signalé.
+        opening.sill = r2(Math.max(0, lintel - opening.h));
+        opening.sillSource = refDoorH ? 'linteau aligné sur les portes cotées' : 'défaut';
+        // Une baie dont la hauteur cotée laisse une allège est une fenêtre, pas une porte-fenêtre.
+        if (opening.type === 'bay' && opening.sill > 0.05) opening.type = 'window';
+        windows.push({ wallIndex, ...opening, center: center.map(r3) });
+      } else if (!opening.h) {
+        opening.h = refDoorH || 2.1;
+      }
+    }
+    if (windows.length) {
+      toVerify.push({
+        kind: 'opening',
+        reason: `Allèges des ${windows.length} fenêtre(s) déduites d'un linteau à ${r2(refDoorH || 2.1)} m${refDoorH ? ' (hauteur des portes cotées)' : ''} : le plan ne les cote pas, à confirmer sur la coupe.`,
+        coords: null
+      });
+    }
+    if (defaulted) {
+      toVerify.push({ kind: 'opening', reason: `${defaulted} ouverture(s) sans hauteur cotée : hauteur par défaut appliquée, à confirmer.`, coords: null });
+    }
+    return { walls, doors, windows, toVerify, usedCurves };
   }
 
   function slugRoomId(name, idx) {
@@ -991,7 +1668,9 @@ const PdfVectorExtract = (() => {
           [rectBounds.xMin, rectBounds.zMax]
         ];
       }
-      if (ROOM_HINT_RE.test(tok.str) || bounds) {
+      // Une pièce naît d'un nom de pièce reconnu, jamais d'un texte quelconque enfermé par des traits
+      // (cotes, numéros de marches, cartouche) : le reste part en « À vérifier ».
+      if (ROOM_HINT_RE.test(tok.str)) {
         const areaMatch = tok.str.match(AREA_RE);
         const cleanName = tok.str.replace(AREA_RE, '').trim() || tok.str;
         const declaredArea = areaMatch ? Number(areaMatch[1].replace(',', '.')) : null;
@@ -1096,30 +1775,130 @@ const PdfVectorExtract = (() => {
     const planSegments = parsed.segments.map(s => {
       const [x1, z1] = toPlanCoords(s.x1, s.y1);
       const [x2, z2] = toPlanCoords(s.x2, s.y2);
-      return { x1, z1, x2, z2 };
+      return { x1, z1, x2, z2, lw: s.lw, rgb: s.rgb, stroked: s.stroked };
     });
-    const planCurves = parsed.curves.map(c => ({
+    const allPlanCurves = parsed.curves.map(c => ({
       p0: toPlanCoords(c.p0[0], c.p0[1]),
       p1: toPlanCoords(c.p1[0], c.p1[1]),
       p2: toPlanCoords(c.p2[0], c.p2[1]),
       p3: toPlanCoords(c.p3[0], c.p3[1])
     }));
-    const planFilledPolys = (parsed.filledPolys || []).map(poly => poly.map(pt => toPlanCoords(pt[0], pt[1])));
+    const planFilledPolys = (parsed.filledPolys || []).map(poly => {
+      const p = poly.map(pt => toPlanCoords(pt[0], pt[1]));
+      if (poly.rgb) p.rgb = poly.rgb;
+      if (poly.fillGroup) p.fillGroup = poly.fillGroup;
+      return p;
+    });
+    const positionedTexts = textItems.map((item, idx) => {
+      const str = String(item?.str || '').trim();
+      const tr = Array.isArray(item?.transform) && item.transform.length >= 6 ? item.transform : [1, 0, 0, 1, 0, 0];
+      // Centre du texte (l'origine PDF est le coin bas-gauche), utile pour les cotes empilées.
+      const norm = Math.hypot(tr[0], tr[1]) || 1;
+      const dx = tr[0] / norm, dy = tr[1] / norm;
+      const w = Number(item?.width) || 0, h = Number(item?.height) || 0;
+      const [x, z] = toPlanCoords(tr[4] + dx * w / 2 - dy * h / 2, tr[5] + dy * w / 2 + dx * h / 2);
+      return { str, x: r3(x), z: r3(z), idx };
+    }).filter(t => t.str);
 
-    const columns = detectColumns(planFilledPolys);
-    // Exclure les 4 côtés des poteaux carrés déjà extraits afin qu'ils ne créent pas de mini-murs croisés
-    const wallCandidateSegments = columns.length
-      ? planSegments.filter(s => {
-        const len = Math.hypot(s.x2 - s.x1, s.z2 - s.z1);
-        const mx = (s.x1 + s.x2) * 0.5, mz = (s.z1 + s.z2) * 0.5;
-        return !columns.some(c => len <= c.size * 1.18 && Math.hypot(mx - c.x, mz - c.z) <= c.size * 0.72);
-      })
-      : planSegments;
-    const wallRes = detectWalls(wallCandidateSegments);
-    const winRes = detectWindows(wallRes.remaining, wallRes.walls);
-    const doorRes = detectDoors(planCurves, wallRes.walls, winRes.remaining);
-    const annotRes = applyTextAnnotations(textItems, wallRes.walls, winRes.windows, doorRes.doors, toPlanCoords);
-    const roomRes = extractRoomsFromText(textItems, wallRes.walls, toPlanCoords);
+    // 1. Murs : stylo de coupe si le PDF porte les épaisseurs de trait (CAO), sinon toutes les paires.
+    const colorAware = planFilledPolys.some(p => Array.isArray(p.rgb));
+    const columns = detectColumns(colorAware ? planFilledPolys.filter(p => isDarkFill(p.rgb)) : planFilledPolys);
+    const notColumnSide = s => {
+      const len = Math.hypot(s.x2 - s.x1, s.z2 - s.z1);
+      const mx = (s.x1 + s.x2) * 0.5, mz = (s.z1 + s.z2) * 0.5;
+      return !columns.some(c => len <= c.size * 1.18 && Math.hypot(mx - c.x, mz - c.z) <= c.size * 0.72);
+    };
+    const cutPen = selectCutPen(columns.length ? planSegments.filter(notColumnSide) : planSegments);
+    const wallRes = cutPen ? cutPen.wallRes : detectWalls(columns.length ? planSegments.filter(notColumnSide) : planSegments);
+
+    // 2. Pièces : zones colorées du logiciel en priorité.
+    const fillRooms = extractRoomsFromFills(planFilledPolys, positionedTexts);
+
+    // 3. Zone de dessin = murs ∪ pièces (+ 0,6 m) : cadre, cartouche, tableaux et cotes extérieures en sont exclus.
+    const zonePts = [
+      ...wallRes.walls.flatMap(w => [w.from, w.to]),
+      ...fillRooms.rooms.flatMap(r => r.polygon)
+    ];
+    const zoneBox = cutPen || fillRooms.rooms.length ? bboxOf(zonePts) : null;
+    const MARGIN = 0.6;
+    const inZone = (x, z) => !zoneBox || (x >= zoneBox.xMin - MARGIN && x <= zoneBox.xMax + MARGIN && z >= zoneBox.zMin - MARGIN && z <= zoneBox.zMax + MARGIN);
+    const segInZone = s => inZone((s.x1 + s.x2) / 2, (s.z1 + s.z2) / 2);
+    let outsideZone = 0;
+    let thinLinesIgnored = 0;
+    const planCurves = zoneBox ? allPlanCurves.filter(c => inZone((c.p0[0] + c.p3[0]) / 2, (c.p0[1] + c.p3[1]) / 2)) : allPlanCurves;
+    let winRes, doorRes, annotRes;
+    if (cutPen) {
+      // Traits fins de la zone de dessin : enduits, vitrages, battants (les autres sont hors dessin).
+      const penSet = new Set(cutPen.segments);
+      const thinInfo = [];
+      for (const s of planSegments) {
+        if (penSet.has(s)) continue;
+        if (!segInZone(s)) { outsideZone++; continue; }
+        const si = segInfo(s);
+        if (si && si.len >= 0.05) thinInfo.push(si);
+      }
+      measureWallSkins(wallRes.walls, thinInfo);
+      const enclosed = fillRooms.rooms.filter(r => r.habitable !== false && Array.isArray(r.polygon));
+      const isInsideRoom = enclosed.length
+        ? (x, z) => enclosed.some(r => pointInPoly(r.polygon, x, z))
+        : () => true;
+      const built = buildWallsWithOpenings(wallRes.walls, { curves: planCurves, thinSegs: thinInfo, texts: positionedTexts, isInsideRoom });
+      if (!enclosed.length) built.walls.forEach(w => { w.type = w.thick >= 0.18 ? 'ext' : 'int'; });
+      wallRes.walls = built.walls;
+      toVerify.push(...built.toVerify);
+      winRes = { windows: built.windows, remaining: [] };
+      // Arcs restants : seuls ceux qui ont la taille d'un battement de porte sont suspects (le reste est du mobilier).
+      const unmatchedCurves = [];
+      planCurves.forEach((c, ci) => {
+        if (built.usedCurves.has(ci)) return;
+        const circ = circleThrough(c.p0, bezierPoint(c, 0.5), c.p3);
+        if (!circ || circ.radius < DOOR_MIN_RADIUS || circ.radius > DOOR_MAX_RADIUS) return;
+        // Seuls les quarts de cercle (vantail fermé ⟂ vantail ouvert) ressemblent à un battement de porte.
+        const v0 = [c.p0[0] - circ.center[0], c.p0[1] - circ.center[1]], v3 = [c.p3[0] - circ.center[0], c.p3[1] - circ.center[1]];
+        if (Math.abs(v0[0] * v3[0] + v0[1] * v3[1]) > 0.2 * circ.radius * circ.radius) return;
+        const host = findHostWall(wallRes.walls, circ.center[0], circ.center[1], null, null, 0.2);
+        if (host) unmatchedCurves.push({ curve: c, reason: `Arc de ${r2(circ.radius)} m contre un mur, sans interruption du mur correspondante : porte à vérifier.` });
+      });
+      doorRes = { doors: built.doors, remaining: wallRes.remaining, unmatchedCurves };
+      // Hauteur sous plafond la plus fréquente lue dans les étiquettes de pièces (« hsp: 3,44 m »).
+      const hsps = fillRooms.rooms.map(r => r.hsp).filter(Number.isFinite);
+      const freq = new Map();
+      hsps.forEach(h => freq.set(h, (freq.get(h) || 0) + 1));
+      const topHsp = [...freq.entries()].sort((a, b) => b[1] - a[1])[0];
+      annotRes = { detectedWallHeight: topHsp ? topHsp[0] : null };
+    } else {
+      const openingSegments = zoneBox
+        ? wallRes.remaining.filter(s => { const ok = segInZone(s); if (!ok) outsideZone++; return ok; })
+        : wallRes.remaining;
+      winRes = detectWindows(openingSegments, wallRes.walls);
+      doorRes = detectDoors(planCurves, wallRes.walls, winRes.remaining);
+      annotRes = applyTextAnnotations(textItems, wallRes.walls, winRes.windows, doorRes.doors, toPlanCoords);
+    }
+    let roomRes;
+    let textsOutside = 0, dimensionTexts = 0;
+    if (fillRooms.rooms.length) {
+      const unmatchedTexts = [];
+      for (const t of positionedTexts) {
+        if (fillRooms.consumed.has(t)) continue;
+        if (!inZone(t.x, t.z)) { textsOutside++; continue; }
+        if (NUMBER_RE.test(t.str.replace(/\s/g, '')) || LABEL_STOP_RE.test(t.str)) { dimensionTexts++; continue; }
+        unmatchedTexts.push(t);
+      }
+      roomRes = { rooms: fillRooms.rooms, unmatchedTexts };
+      toVerify.push(...fillRooms.toVerify);
+    } else {
+      const zoneTexts = zoneBox
+        ? textItems.filter(item => {
+          const tr = Array.isArray(item?.transform) ? item.transform : [1, 0, 0, 1, 0, 0];
+          const [x, z] = toPlanCoords(tr[4], tr[5]);
+          const ok = inZone(x, z);
+          if (!ok) textsOutside++;
+          return ok;
+        })
+        : textItems;
+      roomRes = extractRoomsFromText(zoneTexts, wallRes.walls, toPlanCoords);
+      toVerify.push(...fillRooms.toVerify);
+    }
 
     // Trier les ouvertures par position `at` sur chaque mur
     for (const w of wallRes.walls) {
@@ -1129,6 +1908,9 @@ const PdfVectorExtract = (() => {
     // Tout élément non interprété est signalé dans « À vérifier » (jamais supprimé en silence)
     for (const seg of doorRes.remaining) {
       if (seg.len < 0.20) continue; // micro-traits de hachure ou jonction
+      // Avec un stylo de coupe identifié, seuls ses reliquats sont suspects ; les traits fins
+      // (cotes, mobilier, hachures) sont comptés, pas listés un par un.
+      if (cutPen && !(Number.isFinite(seg.lw) && Math.abs(seg.lw - cutPen.lw) < 0.006)) { thinLinesIgnored++; continue; }
       // Ignorer les arêtes déjà consommées comme poteaux carrés
       const mx = (seg.x1 + seg.x2) * 0.5, mz = (seg.z1 + seg.z2) * 0.5;
       if (columns.some(c => Math.hypot(mx - c.x, mz - c.z) <= c.size * 0.85)) continue;
@@ -1153,6 +1935,27 @@ const PdfVectorExtract = (() => {
       });
     }
 
+    // Garde-fou : un résultat manifestement incohérent ne doit pas pouvoir être appliqué d'un clic.
+    const coherence = [];
+    if (!cutPen && !fillRooms.rooms.length && wallRes.walls.length > 80) {
+      coherence.push(`${wallRes.walls.length} murs sans stylo de coupe identifiable : le cadre, le cartouche ou les cotes ont pu être pris pour des murs.`);
+    }
+    if (roomRes.rooms.length > 40) {
+      coherence.push(`${roomRes.rooms.length} pièces lues : des textes du plan (cotes, cartouche) ont probablement été pris pour des pièces.`);
+    }
+    const wallBox = bboxOf(wallRes.walls.flatMap(w => [w.from, w.to]));
+    const roomBox = bboxOf(roomRes.rooms.filter(r => Array.isArray(r.polygon)).flatMap(r => r.polygon));
+    if (wallBox && roomBox) {
+      const wArea = (wallBox.xMax - wallBox.xMin) * (wallBox.zMax - wallBox.zMin);
+      const rArea = (roomBox.xMax - roomBox.xMin) * (roomBox.zMax - roomBox.zMin);
+      if (rArea > 0 && wArea > rArea * 2.2) {
+        coherence.push(`Emprise des murs (${r2(wallBox.xMax - wallBox.xMin)} × ${r2(wallBox.zMax - wallBox.zMin)} m) très supérieure à celle des pièces (${r2(roomBox.xMax - roomBox.xMin)} × ${r2(roomBox.zMax - roomBox.zMin)} m).`);
+      }
+    }
+    for (const reason of coherence) {
+      toVerify.unshift({ kind: 'coherence', blocking: true, reason: `Lecture incohérente : ${reason}`, coords: null });
+    }
+
     return {
       ok: true,
       needsScaleConfirmation: !scaleConfirmed,
@@ -1174,8 +1977,15 @@ const PdfVectorExtract = (() => {
         windows: winRes.windows.length,
         columns: columns.length,
         rooms: roomRes.rooms.length,
-        toVerify: toVerify.length
-      }
+        toVerify: toVerify.length,
+        wallSource: cutPen ? `stylo de coupe ${cutPen.lw} pt` : 'toutes les paires de traits',
+        roomSource: fillRooms.rooms.length ? 'zones colorées du PDF' : 'textes de pièces',
+        outsideDrawingSegments: outsideZone,
+        thinLinesIgnored,
+        textsOutsideDrawing: textsOutside,
+        dimensionTexts
+      },
+      ...(zoneBox ? { drawingBox: { xMin: r3(zoneBox.xMin), xMax: r3(zoneBox.xMax), zMin: r3(zoneBox.zMin), zMax: r3(zoneBox.zMax) } } : {})
     };
   }
 
