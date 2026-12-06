@@ -573,6 +573,7 @@ Rules:
       ptsPerMeter: vectorResult?.ptsPerMeter || null,
       reference: vectorResult?.scaleProposal?.label || (vectorResult?.ptsPerMeter ? `${r2(vectorResult.ptsPerMeter)} pt/m` : null),
       topology: null,
+      originOffset: [ox, oz],
       toVerify
     };
     const syntheticInput = {
@@ -906,9 +907,28 @@ Rules:
       try {
         const pageNum = Math.max(1, Number(vecPageSelect.value) || 1);
         const page = await cachedPdfDoc.getPage(pageNum);
-        const textContent = await page.getTextContent().catch(() => ({ items: [] }));
+        const [textContent, operatorList] = await Promise.all([
+          page.getTextContent().catch(() => ({ items: [] })),
+          page.getOperatorList().catch(() => null)
+        ]);
         detectedProposal = PdfVectorExtract.detectScaleProposal(textContent.items || []);
-        if (detectedProposal) {
+        // Échelle réelle mesurée sur les cotes : elle déjoue un PDF réduit à l'impression (« 1/50 » au cartouche, 1/80 en vrai).
+        const measured = operatorList && typeof PdfVectorExtract.measureScaleFromDimensions === 'function'
+          ? PdfVectorExtract.measureScaleFromDimensions(PdfVectorExtract.parseOperatorList(operatorList, window.pdfjsLib?.OPS).segments, textContent.items || [])
+          : null;
+        const desaccord = measured && detectedProposal && Math.abs(detectedProposal.denominator / measured.denominator - 1) > 0.04;
+        if (measured) {
+          vecDetected.textContent = desaccord
+            ? `Échelle mesurée sur ${measured.votes} cotes du plan : ${measured.label}. Le cartouche annonce ${detectedProposal.label} : le PDF a sans doute été réduit à l’impression. L’échelle mesurée est proposée (à vérifier).`
+            : `Échelle mesurée sur ${measured.votes} cotes du plan : ${measured.label}${detectedProposal ? ` (concorde avec le cartouche ${detectedProposal.label})` : ''} — à vérifier sur une longueur réelle.`;
+          // Un même dossier est imprimé à une seule échelle : à 2 % près, on reprend celle du niveau déjà extrait.
+          const prev = E.S.vectorOrigin;
+          const memeEchelle = prev && Math.abs(measured.ptsPerMeter / prev.ptsPerMeter - 1) < 0.02;
+          const denom = memeEchelle ? Math.round(PdfVectorExtract.PT_PER_METER_1_1 / prev.ptsPerMeter) : measured.denominator;
+          if (memeEchelle && denom !== measured.denominator) vecDetected.textContent += ` Même échelle que le niveau déjà extrait : 1/${denom}.`;
+          if (vecDenom) vecDenom.value = String(denom);
+          if (vecScaleMode.value !== 'calibrated') { vecScaleMode.value = 'cartouche'; syncScaleUi(); }
+        } else if (detectedProposal) {
           vecDetected.textContent = `Proposition lue dans le cartouche : ${detectedProposal.label} (non confirmée — vérifiez sur une cote témoin).`;
           if (vecDenom && !vecDenom.value) vecDenom.value = String(detectedProposal.denominator);
         } else {
@@ -924,6 +944,28 @@ Rules:
       if (vecWitnessWrap) vecWitnessWrap.hidden = m !== 'witness';
       if (vecCartoucheWrap) vecCartoucheWrap.hidden = m !== 'cartouche';
     }
+
+    /**
+     * Cale le fond de plan (la page du PDF affichée) sous la géométrie extraite : même échelle, même origine.
+     * Sans ce calage, la proposition « flotte » à côté du plan et l'architecte ne peut pas la contrôler.
+     * Un calibrage fait par l'architecte (touche K) n'est jamais écrasé.
+     */
+    function alignPlanImageToVector(pageNum, pageWidthPt, ptsPerMeter, offset) {
+      const pi = E.S.p?.config?.planImage;
+      const img = E.S.planImg;
+      if (!pi || !img || !img.width || !Array.isArray(offset) || !(ptsPerMeter > 0) || pi.calibrated) return false;
+      if (Number.isInteger(pi.sourcePage) && pi.sourcePage !== pageNum) return false;
+      const k = ptsPerMeter * img.width / Math.max(1, pageWidthPt);
+      pi.pxPerMeter = k;
+      pi.originPx = [offset[0] * k, offset[1] * k];
+      pi.alignedFromVector = true;
+      const key = String(E.S.activeLevel || 0);
+      if (E.S.p.config.planImages && E.S.p.config.planImages[key]) Object.assign(E.S.p.config.planImages[key], { pxPerMeter: pi.pxPerMeter, originPx: pi.originPx, alignedFromVector: true });
+      if (typeof E.fitView === 'function') E.fitView();
+      E.draw();
+      return true;
+    }
+    api.alignPlanImageToVector = alignPlanImageToVector;
 
     async function openVectorDialog(preferredPage = null) {
       vecMode.value = E.S.p.walls.length ? 'merge' : 'replace';
@@ -1016,7 +1058,7 @@ Rules:
         if (!vecRes.ok) {
           throw new Error(vecRes.toVerify?.[0]?.reason || 'Échelle non confirmée.');
         }
-        if (vecScaleMode.value === 'cartouche') {
+        if (vecScaleMode.value === 'cartouche' && vecRes.scaleSource !== 'cotes' && !vecRes.measuredScale) {
           vecRes.scaleConfirmed = false;
           vecRes.toVerify.unshift({
             kind: 'scale',
@@ -1024,8 +1066,16 @@ Rules:
             coords: null
           });
         }
+        if (vecScaleMode.value === 'cartouche' && vecRes.measuredScale && vecRes.scaleSource !== 'cotes') {
+          vecRes.scaleConfirmed = false;
+          vecRes.toVerify.unshift({ kind: 'scale', reason: `Échelle ${vecRes.measuredScale.label} mesurée sur ${vecRes.measuredScale.votes} cotes du plan, sans cote témoin de l’architecte — vérifiez une longueur réelle dans l’éditeur.`, coords: null });
+        }
         dlgVec.close();
-        openVectorProposalReview(vecRes, { mode: vecMode.value, level: E.S.activeLevel || 0 });
+        // Les niveaux d'un même dossier partagent la même origine : l'étage se pose sur le RDC.
+        const sameScale = E.S.vectorOrigin && Math.abs(E.S.vectorOrigin.ptsPerMeter / vecRes.ptsPerMeter - 1) < 0.02;
+        const { out } = openVectorProposalReview(vecRes, { mode: vecMode.value, level: E.S.activeLevel || 0, originOffset: sameScale ? E.S.vectorOrigin.offset : undefined });
+        if (!sameScale && out.originOffset) E.S.vectorOrigin = { offset: out.originOffset, ptsPerMeter: vecRes.ptsPerMeter };
+        alignPlanImageToVector(pageNum, baseVp.width, vecRes.ptsPerMeter, out.originOffset);
       } catch (err) {
         vecStatus.textContent = `✗ ${err.message}`;
         vecRun.disabled = false;

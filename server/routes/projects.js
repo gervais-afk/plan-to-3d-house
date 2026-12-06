@@ -202,7 +202,8 @@ function planchesApi(req, res, url, urlPath, access) {
     if (req.headers['content-type']?.split(';')[0] !== 'application/json') {
       return sendJson(res, 415, { error: 'JSON requis.' });
     }
-    return readBody(req, res, 60 * 1024 * 1024, body => {
+    // PDF jusqu'à 60 Mo, transmis en base64 (+ 33 %) avec un premier paquet de pages.
+    return readBody(req, res, 100 * 1024 * 1024, body => {
       try {
         const items = planchesStore.save(PROJECTS, slug, body);
         return sendJson(res, 201, { slug: slug.toLowerCase(), items });

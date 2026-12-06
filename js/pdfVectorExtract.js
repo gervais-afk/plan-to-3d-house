@@ -102,6 +102,59 @@ const PdfVectorExtract = (() => {
   }
 
   /**
+   * Mesure l'échelle RÉELLE de la page à partir de ses cotes : chaque cote en mètres (« 5,45 ») posée le long
+   * d'un trait parallèle donne une mesure en points PDF par mètre. Un PDF imprimé « ajusté à la page » garde
+   * le « 1/50 » du cartouche alors que le dessin est réduit : les cotes, elles, ne mentent pas.
+   * On garde le groupe de mesures le plus dense (± 1 %) ; il faut au moins 5 cotes concordantes.
+   * @param {{x1,y1,x2,y2}[]} segments  traits en points PDF (sortie de parseOperatorList)
+   * @param {object[]} textItems         textContent.items de PDF.js
+   * @returns {{ ptsPerMeter, denominator, label, votes, cotes } | null}
+   */
+  function measureScaleFromDimensions(segments = [], textItems = []) {
+    const segs = [];
+    for (const s of segments) {
+      const dx = s.x2 - s.x1, dy = s.y2 - s.y1, len = Math.hypot(dx, dy);
+      if (len > 3) segs.push({ len, ux: dx / len, uy: dy / len, mx: (s.x1 + s.x2) / 2, my: (s.y1 + s.y2) / 2 });
+    }
+    const mesures = [];
+    for (const it of textItems) {
+      const m = String(it?.str || '').trim().match(/^(\d{1,2})[,.](\d{2})$/);
+      if (!m) continue;
+      const v = Number(`${m[1]}.${m[2]}`);
+      if (v < 0.3) continue;
+      const tr = Array.isArray(it.transform) && it.transform.length >= 6 ? it.transform : null;
+      if (!tr) continue;
+      const nrm = Math.hypot(tr[0], tr[1]) || 1, dx = tr[0] / nrm, dy = tr[1] / nrm;
+      const h = Number(it.height) || nrm, w = Number(it.width) || 0;
+      const cx = tr[4] + dx * w / 2 - dy * h / 2, cy = tr[5] + dy * w / 2 + dx * h / 2;
+      // Ligne de cote : parallèle au texte, juste à côté de lui, et centrée sur lui.
+      let best = null;
+      for (const s of segs) {
+        if (Math.abs(s.ux * dx + s.uy * dy) < 0.995) continue;
+        const rx = cx - s.mx, ry = cy - s.my;
+        const along = Math.abs(rx * s.ux + ry * s.uy), perp = Math.abs(-rx * s.uy + ry * s.ux);
+        if (perp > h * 2.2 || along > Math.max(h, s.len * 0.15)) continue;
+        if (!best || perp < best.perp) best = { perp, len: s.len };
+      }
+      if (best) mesures.push(best.len / v);
+    }
+    if (mesures.length < 5) return null;
+    mesures.sort((a, b) => a - b);
+    let top = null;
+    for (let i = 0; i < mesures.length; i++) {
+      let j = i;
+      while (j + 1 < mesures.length && mesures[j + 1] <= mesures[i] * 1.02) j++;
+      const n = j - i + 1;
+      if (!top || n > top.n) top = { i, j, n };
+    }
+    if (!top || top.n < 5 || top.n < mesures.length * 0.2) return null;
+    const groupe = mesures.slice(top.i, top.j + 1);
+    const ptsPerMeter = groupe[Math.floor(groupe.length / 2)];
+    const denominator = Math.round(PT_PER_METER_1_1 / ptsPerMeter);
+    return { ptsPerMeter, denominator, label: `1/${denominator}`, votes: top.n, cotes: mesures.length };
+  }
+
+  /**
    * Confirme une échelle proposée contre une cote témoin mesurée sur le PDF.
    * Si l'écart dépasse 2 %, l'échelle du cartouche est signalée incohérente et la cote témoin prévaut
    * (avec avertissement explicite).
@@ -1078,6 +1131,29 @@ const PdfVectorExtract = (() => {
     return null;
   }
 
+  /**
+   * Test « à l'intérieur de l'enveloppe des murs » : depuis le point, chacune des quatre directions doit
+   * rencontrer un mur dans une bande de ± 1,2 m (une baie ou une porte ne laisse pas « fuir » le test).
+   * Sert quand le PDF n'a pas de zones de pièces : murs extérieurs et fenêtres restent reconnus.
+   */
+  function insideWallEnvelope(walls, band = 1.2) {
+    const segs = (walls || []).map(w => [w.from[0], w.from[1], w.to[0], w.to[1]]);
+    // Plus grande avancée du segment dans la direction (dx, dz), sur la portion comprise dans la bande latérale.
+    const reach = (x, z, [ax, az, bx, bz], dx, dz) => {
+      const lat = (px, pz) => -(px - x) * dz + (pz - z) * dx, fwd = (px, pz) => (px - x) * dx + (pz - z) * dz;
+      const la = lat(ax, az), lb = lat(bx, bz);
+      let t0 = 0, t1 = 1;
+      if (Math.abs(lb - la) < 1e-9) { if (Math.abs(la) > band) return -Infinity; }
+      else {
+        const ta = (-band - la) / (lb - la), tb = (band - la) / (lb - la);
+        t0 = Math.max(0, Math.min(ta, tb)); t1 = Math.min(1, Math.max(ta, tb));
+        if (t0 > t1) return -Infinity;
+      }
+      return Math.max(fwd(ax + (bx - ax) * t0, az + (bz - az) * t0), fwd(ax + (bx - ax) * t1, az + (bz - az) * t1));
+    };
+    return (x, z) => [[1, 0], [-1, 0], [0, 1], [0, -1]].every(([dx, dz]) => segs.some(sg => reach(x, z, sg, dx, dz) > 0.05));
+  }
+
   function bboxOf(points) {
     if (!points.length) return null;
     const xs = points.map(p => p[0]), zs = points.map(p => p[1]);
@@ -1825,20 +1901,45 @@ const PdfVectorExtract = (() => {
     const textItems = Array.isArray(textContent) ? textContent : (textContent?.items || []);
     const scaleProposal = detectScaleProposal(textItems);
     const toVerify = [];
+    const parsed = parseOperatorList(operatorList, ops);
+    // Échelle réelle mesurée sur les cotes du dessin (indépendante du cartouche).
+    const measuredScale = measureScaleFromDimensions(parsed.segments, textItems);
+    const ecart = ppm => measuredScale ? Math.abs(ppm / measuredScale.ptsPerMeter - 1) : 0;
+    const raisonMesure = (annoncee) => `Échelle mesurée sur ${measuredScale.votes} cotes du plan : ${measuredScale.label}${annoncee ? `, au lieu de ${annoncee} annoncé (PDF probablement réduit ou agrandi à l'impression)` : ''} — vérifiez une longueur réelle dans l'éditeur.`;
 
     let activePtsPerMeter = null;
     let scaleConfirmed = false;
+    let scaleSource = null;
 
     if (confirmedScale && confirmedScale.confirmed && Number.isFinite(confirmedScale.ptsPerMeter) && confirmedScale.ptsPerMeter > 0) {
+      // Cote témoin ou calibrage de l'architecte : son choix prime, on signale seulement un désaccord avec les cotes.
       activePtsPerMeter = confirmedScale.ptsPerMeter;
       scaleConfirmed = true;
+      scaleSource = 'confirmée';
       if (confirmedScale.consistent === false && confirmedScale.warning) {
         toVerify.push({ kind: 'scale', reason: confirmedScale.warning, coords: null });
+      }
+      if (ecart(activePtsPerMeter) > 0.04) {
+        toVerify.push({ kind: 'scale', reason: `L'échelle confirmée ne concorde pas avec les ${measuredScale.votes} cotes du plan (${measuredScale.label}) : vérifiez la cote témoin.`, coords: null });
       }
     } else if (Number.isFinite(Number(ptsPerMeter)) && Number(ptsPerMeter) > 0) {
       activePtsPerMeter = Number(ptsPerMeter);
       scaleConfirmed = true;
+      scaleSource = 'indiquée';
+      if (ecart(activePtsPerMeter) > 0.04) {
+        // Une échelle saisie (souvent celle du cartouche) contredite par les cotes : les cotes l'emportent.
+        toVerify.push({ kind: 'scale', reason: raisonMesure(`1/${Math.round(PT_PER_METER_1_1 / activePtsPerMeter)}`), coords: null });
+        activePtsPerMeter = measuredScale.ptsPerMeter;
+        scaleConfirmed = false;
+        scaleSource = 'cotes';
+      }
+    } else if (measuredScale) {
+      activePtsPerMeter = measuredScale.ptsPerMeter;
+      scaleConfirmed = false;
+      scaleSource = 'cotes';
+      toVerify.push({ kind: 'scale', reason: raisonMesure(scaleProposal && ecart(scaleProposal.ptsPerMeter) > 0.04 ? scaleProposal.label : ''), coords: null });
     } else if (scaleProposal) {
+      scaleSource = 'cartouche';
       activePtsPerMeter = scaleProposal.ptsPerMeter;
       scaleConfirmed = false;
       toVerify.push({
@@ -1867,7 +1968,6 @@ const PdfVectorExtract = (() => {
       };
     }
 
-    const parsed = parseOperatorList(operatorList, ops);
     const hPt = Number.isFinite(Number(pageHeightPt)) ? Number(pageHeightPt) : 0;
     const toPlanCoords = (xPt, yPt) => [
       xPt / activePtsPerMeter,
@@ -1914,7 +2014,18 @@ const PdfVectorExtract = (() => {
     const wallRes = cutPen ? cutPen.wallRes : detectWalls(columns.length ? planSegments.filter(notColumnSide) : planSegments);
 
     // 2. Pièces : zones colorées du logiciel en priorité.
-    const fillRooms = extractRoomsFromFills(planFilledPolys, positionedTexts);
+    let fillRooms = extractRoomsFromFills(planFilledPolys, positionedTexts);
+    // Quelques zones colorées seulement (ex. les seules toilettes hachurées) ne décrivent pas le logement :
+    // on lit alors les pièces dans les textes du plan, comme pour un dessin sans zones.
+    const footprint = bboxOf(wallRes.walls.flatMap(w => [w.from, w.to]));
+    if (fillRooms.rooms.length && footprint) {
+      const boxArea = (footprint.xMax - footprint.xMin) * (footprint.zMax - footprint.zMin);
+      const zonesArea = fillRooms.rooms.reduce((a, r) => a + (Array.isArray(r.polygon) ? polygonAreaShoelace(r.polygon) : 0), 0);
+      if (boxArea > 4 && zonesArea < boxArea * 0.3) {
+        toVerify.push({ kind: 'zone', reason: `${fillRooms.rooms.length} zone(s) colorée(s) seulement (${r2(zonesArea)} m² sur une emprise de ${r2(boxArea)} m²) : pièces lues dans les textes du plan, à vérifier.`, coords: null });
+        fillRooms = { rooms: [], toVerify: [], consumed: new Set(), zoneCount: fillRooms.zoneCount };
+      }
+    }
 
     // 3. Zone de dessin = murs ∪ pièces (+ 0,6 m) : cadre, cartouche, tableaux et cotes extérieures en sont exclus.
     const zonePts = [
@@ -1941,11 +2052,11 @@ const PdfVectorExtract = (() => {
       }
       measureWallSkins(wallRes.walls, thinInfo);
       const enclosed = fillRooms.rooms.filter(r => r.habitable !== false && Array.isArray(r.polygon));
+      // Sans zones de pièces, « dans la maison » = entouré de murs dans les quatre directions.
       const isInsideRoom = enclosed.length
         ? (x, z) => enclosed.some(r => pointInPoly(r.polygon, x, z))
-        : () => true;
+        : insideWallEnvelope(wallRes.walls);
       const built = buildWallsWithOpenings(wallRes.walls, { curves: planCurves, thinSegs: thinInfo, texts: positionedTexts, isInsideRoom });
-      if (!enclosed.length) built.walls.forEach(w => { w.type = w.thick >= 0.18 ? 'ext' : 'int'; });
       wallRes.walls = built.walls;
       toVerify.push(...built.toVerify);
       winRes = { windows: built.windows, remaining: [] };
@@ -1977,6 +2088,17 @@ const PdfVectorExtract = (() => {
       const topHsp = [...freq.entries()].sort((a, b) => b[1] - a[1])[0];
       annotRes = { detectedWallHeight: topHsp ? topHsp[0] : null };
     } else {
+      // Sans zones de pièces : extérieur = un côté du mur hors de l'enveloppe des murs (pas seulement « épais »).
+      if (!fillRooms.rooms.length && wallRes.walls.length >= 4) {
+        const inside = insideWallEnvelope(wallRes.walls);
+        for (const w of wallRes.walls) {
+          const dx = w.to[0] - w.from[0], dz = w.to[1] - w.from[1], len = Math.hypot(dx, dz);
+          if (len < 0.3) continue;
+          const nx = -dz / len, nz = dx / len, probe = (w.thick || 0.15) / 2 + 0.3;
+          const mx = (w.from[0] + w.to[0]) / 2, mz = (w.from[1] + w.to[1]) / 2;
+          w.type = inside(mx + nx * probe, mz + nz * probe) && inside(mx - nx * probe, mz - nz * probe) ? 'int' : 'ext';
+        }
+      }
       const openingSegments = zoneBox
         ? wallRes.remaining.filter(s => { const ok = segInZone(s); if (!ok) outsideZone++; return ok; })
         : wallRes.remaining;
@@ -2071,6 +2193,8 @@ const PdfVectorExtract = (() => {
       needsScaleConfirmation: !scaleConfirmed,
       scaleConfirmed,
       scaleProposal,
+      scaleSource,
+      ...(measuredScale ? { measuredScale } : {}),
       ptsPerMeter: activePtsPerMeter,
       walls: wallRes.walls,
       doors: doorRes.doors,
@@ -2153,6 +2277,7 @@ const PdfVectorExtract = (() => {
     PT_PER_METER_1_1,
     ptsPerMeterForDenominator,
     detectScaleProposal,
+    measureScaleFromDimensions,
     confirmScale,
     parseOperatorList,
     extract,

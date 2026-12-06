@@ -265,3 +265,80 @@ test('Lot 4 — Page de distribution sans niveau explicite signalée « À véri
   assert.equal(planned[0].needsVerification, true);
   assert.equal(planned[0].action, 'reference');
 });
+
+test('Dossier complet — la page la plus sûre de chaque niveau l’emporte sur la page de garde', () => {
+  const api = loadEditorSandbox();
+  const page = (n, text) => ({ name: 'Cahier.pdf', page: n, total: 4, width: 1200, height: 800, data: VALID_PNG_DATA_URL, thumb: VALID_PNG_DATA_URL, text });
+  const planned = api.planPdfImport([
+    // Page de garde : plans en miniature, pièces et surfaces citées, sans cartouche ni échelle.
+    page(1, 'RESIDENCE R+1 RDC SEJOUR 30,0 m2 CUISINE 12,0 m2 CHAMBRE 14,0 m2 DOUCHE 4,0 m2 VERANDA 9,0 m2'),
+    page(2, 'ETAGE CHAMBRE'),
+    page(3, 'TITRE DU PLAN : RDC ECHELLE 1/50 SEJOUR 30,0 m2 CUISINE 12,0 m2'),
+    page(4, 'TITRE DU PLAN : ETAGE ECHELLE 1/50 CHAMBRE 14,0 m2 DRESSING 5,0 m2')
+  ]);
+  assert.deepEqual(planned.map(p => [p.page, p.action, p.targetLevel]), [[1, 'reference', null], [2, 'reference', null], [3, 'level', 0], [4, 'level', 1]]);
+  assert.match(planned[0].verifyReason, /page 3, plus sûre/);
+  assert.equal(planned[0].needsVerification, true);
+});
+
+test('Dossier de 23 pages archivé en plusieurs envois, le PDF n’est envoyé qu’une fois', async () => {
+  const api = loadEditorSandbox();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'archicam-paquets-'));
+  const projects = path.join(dir, 'projects');
+  const slug = 'dossier-vingt-trois';
+  fs.mkdirSync(path.join(projects, slug), { recursive: true });
+  const project = { meta: { name: 'Dossier', slug }, config: { wallHeight: 2.8, floorHeight: 3 }, walls: [], rooms: [] };
+  fs.writeFileSync(path.join(projects, slug, 'project.json'), JSON.stringify(project));
+  try {
+    api.loadProject(JSON.parse(JSON.stringify(project)));
+    const pages = Array.from({ length: 23 }, (_, i) => ({
+      name: 'Cahier.pdf', page: i + 1, total: 23, width: 10, height: 10, data: VALID_PNG_DATA_URL, thumb: VALID_PNG_DATA_URL,
+      text: i === 0 ? 'TITRE DU PLAN : RDC ECHELLE 1/50 SEJOUR 20,0 m2' : 'TITRE DU PLAN : FACADE AVANT'
+    }));
+    const envois = [];
+    const mockFetch = async (url, init) => {
+      const body = JSON.parse(init.body);
+      envois.push({ pdf: !!body.pdf, sourcePdf: body.sourcePdf || null, n: body.pages.length });
+      return { ok: true, status: 201, json: async () => ({ slug, items: planchesStore.save(projects, slug, body) }) };
+    };
+    const result = await api.applyPdfImportSelection(api.planPdfImport(pages), { pdfDataUrl: VALID_PDF_DATA_URL, fetchFn: mockFetch });
+    assert.ok(envois.length >= 3, `${envois.length} envois`);
+    assert.equal(envois.filter(e => e.pdf).length, 1);
+    assert.ok(envois.slice(1).every(e => e.sourcePdf && !e.pdf));
+    assert.equal(envois.reduce((a, e) => a + e.n, 0), 23);
+    assert.equal(result.savedPlanches.length, 23);
+    assert.match(result.levels[0].url, new RegExp(`^projects/${slug}/planches/page-`));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Projet neuf pas encore enregistré : les planches attendent le premier enregistrement', async () => {
+  const api = loadEditorSandbox();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'archicam-attente-'));
+  const projects = path.join(dir, 'projects');
+  const slug = 'projet-neuf';
+  try {
+    api.loadProject({ meta: { name: 'Projet neuf', slug }, config: { wallHeight: 2.8, floorHeight: 3 }, walls: [], rooms: [] });
+    const pages = [1, 2].map(n => ({ name: 'Cahier.pdf', page: n, total: 2, width: 10, height: 10, data: VALID_PNG_DATA_URL, thumb: VALID_PNG_DATA_URL, text: n === 1 ? 'TITRE DU PLAN : RDC ECHELLE 1/50 SEJOUR 20,0 m2' : 'TITRE DU PLAN : FACADE AVANT' }));
+    // Le dossier du projet n'existe pas encore : le serveur répond 404.
+    const absent = async () => ({ ok: false, status: 404, json: async () => ({ error: 'Projet introuvable.' }) });
+    const result = await api.applyPdfImportSelection(api.planPdfImport(pages), { pdfDataUrl: VALID_PDF_DATA_URL, fetchFn: absent });
+    assert.match(result.archiveWarning, /premier enregistrement/);
+    assert.equal(api.S.pendingPlanchesArchive.pages.length, 2);
+    // Premier enregistrement : le dossier existe, les planches partent.
+    fs.mkdirSync(path.join(projects, slug), { recursive: true });
+    fs.writeFileSync(path.join(projects, slug, 'project.json'), JSON.stringify({ meta: { name: 'Projet neuf', slug }, config: {}, walls: [], rooms: [] }));
+    const store = async (url, init) => ({ ok: true, status: 201, json: async () => ({ slug, items: planchesStore.save(projects, slug, JSON.parse(init.body)) }) });
+    const res = await api.flushPendingPlanches(slug, store);
+    assert.ok(res, 'archivage lancé');
+    assert.equal(res.savedPlanches.length, 2);
+    assert.equal(api.S.pendingPlanchesArchive, null);
+    // Ouvrir un autre projet efface toute attente.
+    api.S.pendingPlanchesArchive = { pages: [], pdfPayload: '', name: 'x' };
+    api.loadProject({ meta: { name: 'Autre', slug: 'autre' }, config: {}, walls: [], rooms: [] });
+    assert.equal(api.S.pendingPlanchesArchive, null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

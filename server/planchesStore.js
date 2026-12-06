@@ -16,7 +16,8 @@ const SheetClassifier = require('../js/sheetClassifier');
 const SLUG_RE = /^[a-z0-9-]{1,60}$/i;
 const ID_RE = /^pl-[0-9a-f-]{8,64}$/i;
 const SAFE_FILE_RE = /^(?:doc|page)-[0-9a-f-]{8,64}\.(?:pdf|jpe?g|png|webp)$/i;
-const MAX_PDF_BYTES = 25 * 1024 * 1024;
+// Un dossier d'architecte complet (30 planches vectorielles) pèse souvent 30 à 60 Mo.
+const MAX_PDF_BYTES = 60 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_PAGES_PER_UPLOAD = 40;
 const MAX_TOTAL_SHEETS = 120;
@@ -203,7 +204,13 @@ function save(projectsRoot, slug, payload) {
   if (!payload || typeof payload !== 'object') throw httpError(400, 'Corps JSON requis.');
   const ctx = resolvePlanchesDir(projectsRoot, slug);
   const manifest = readManifest(ctx.manifestPath);
-  const pdfBuf = decodePdfBuffer(payload.pdf);
+  // Envoi en plusieurs paquets : le premier porte le PDF, les suivants citent le même PDF (sourcePdf)
+  // sans le renvoyer. Seul un PDF déjà enregistré pour ce projet peut être cité.
+  const reuse = !payload.pdf && typeof payload.sourcePdf === 'string' && payload.sourcePdf;
+  if (reuse && !(SAFE_FILE_RE.test(reuse) && manifest.items.some(item => item && item.sourcePdf === reuse))) {
+    throw httpError(400, 'PDF source inconnu pour ce projet.');
+  }
+  const pdfBuf = reuse ? null : decodePdfBuffer(payload.pdf);
   const pages = payload.pages;
   if (!Array.isArray(pages) || !pages.length) throw httpError(400, 'Au moins une page rendue est requise.');
   if (pages.length > MAX_PAGES_PER_UPLOAD) throw httpError(413, `Trop de pages par envoi (limite ${MAX_PAGES_PER_UPLOAD}).`);
@@ -212,7 +219,7 @@ function save(projectsRoot, slug, payload) {
   }
 
   const originalName = sanitizeDisplayName(payload.name || payload.originalName, 'planche.pdf');
-  const sourcePdf = `doc-${randomUUID()}.pdf`;
+  const sourcePdf = reuse || `doc-${randomUUID()}.pdf`;
   const pdfTarget = confineFile(ctx.planchesDir, sourcePdf);
   const nowIso = new Date().toISOString();
 
@@ -268,8 +275,10 @@ function save(projectsRoot, slug, payload) {
 
   try {
     fs.mkdirSync(ctx.planchesDir, { recursive: true });
-    fs.writeFileSync(pdfTarget, pdfBuf, { flag: 'wx' });
-    writtenFiles.push(pdfTarget);
+    if (pdfBuf) {
+      fs.writeFileSync(pdfTarget, pdfBuf, { flag: 'wx' });
+      writtenFiles.push(pdfTarget);
+    }
 
     for (const item of prepared) {
       fs.writeFileSync(item.imageTarget, item.decoded.buf, { flag: 'wx' });
