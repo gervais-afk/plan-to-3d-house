@@ -75,7 +75,9 @@ const BioclimaticAudit = (() => {
     const walls = Array.isArray(project?.walls) ? project.walls : [];
     const rooms = Array.isArray(project?.rooms) ? project.rooms : [];
     const canopies = Array.isArray(project?.canopies) ? project.canopies : [];
-    const wallHeight = Number(project?.config?.wallHeight) || 3.0;
+    const LH = typeof LevelHeights !== 'undefined' ? LevelHeights : typeof require === 'function' ? require('./levelHeights.js') : null;
+    const heights = { ...project?.config, wallHeight: Number(project?.config?.wallHeight) || 3.0 };
+    const wallHeight = LH.lowest({ ...project, config: heights }); // le niveau le plus bas, pour le confort
     const overhang = Number(project?.config?.roof?.overhang) || 0;
     const northAngle = Number.isFinite(options.northAngle) ? options.northAngle : (Number(project?.config?.northAngle) || 0);
     const cityKey = options.city && CITIES[options.city] ? options.city : detectCityKey(project);
@@ -107,7 +109,7 @@ const BioclimaticAudit = (() => {
       const dir = outwardCardinal(w, centroid, northAngle);
       const bucket = facades[dir];
       bucket.wallLen += len;
-      bucket.wallArea += len * wallHeight;
+      bucket.wallArea += len * LH.wallHeight(heights, w.level);
       for (const op of (w.openings || [])) {
         const wOp = Number(op.w) || 1.2;
         const hOp = Number(op.h) || (op.type === 'door' ? 2.1 : 1.3);

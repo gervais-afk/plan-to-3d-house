@@ -23,6 +23,26 @@ const AiPrompt = (() => {
     roof2d: 'Render standing-seam / corrugated matte charcoal-slate roof sheets with subtle directional sun shading, warm timber structure in the cutaway zone, and restrained tropical landscaping strictly outside the building footprint. Strictly 2D flat top-down orthographic view, no text, logos or watermarks added.'
   };
 
+  /**
+   * Mise en scène « vitrine » (o.styling = 'showcase') : le bâtiment reste intouchable, le décor est dessiné.
+   * Sans elle, l'IA se contentait de refaire la maquette en plus net.
+   */
+  const SHOWCASE_LOCK = 'ABSOLUTE LOCK: the walls, openings, columns, arches, balconies, stairs, roof shape and camera come from the reference and never move, appear, disappear or change size. Everything below is styling placed on or around that locked architecture.';
+  const SHOWCASE_INTERIOR = {
+    common: 'Go far beyond a simple re-render: deliver a finished, art-directed interior worthy of a luxury magazine cover. Design the ceiling as a feature: a shallow gypsum tray or floating panel with concealed warm LED cove, slim timber slats or a fine wood inlay, recessed spots and one sculptural pendant suited to the room, all inside the existing ceiling outline and above every lintel. Give every existing piece of furniture a premium version at the same place and the same footprint: real upholstery weave, stitched leather, solid iroko and walnut, honed stone, brushed brass. Layer the light: cove, wall washers, lamps and daylight with soft believable shadows. Wall finishes may be upgraded on existing walls only: textured lime plaster, fluted wood panel, travertine or book-matched stone. Add curtains at existing windows, art inspired by Cameroonian craft (Bamileke ndop textile, Bamoun bronze, raffia, carved wood), books, plants and tableware at true scale, never in front of an opening or a circulation path.',
+    living: 'Dress the main blank wall as a media wall with a large slim television, a floating walnut console, vertical slats and hidden LED light.',
+    dining: 'Set the table for guests, with a long sculptural pendant centred above the existing table.',
+    kitchen: 'Premium cabinet fronts, stone backsplash, integrated appliances, under-cabinet light and fresh local produce on the worktop.',
+    suite: 'Upholstered headboard wall, layered hotel-grade bed linen, bedside pendants and a slim wall television.',
+    bedroom: 'Upholstered headboard, layered bed linen, bedside lights and a slim wall television when a blank wall faces the bed.',
+    bathroom: 'Large-format stone, backlit mirror, brushed brass fittings, folded towels and a small plant.',
+    office: 'Bespoke shelving on a blank wall, task lamp and a large monitor.',
+    circulation: 'Warm wall lights, a slim console if width allows, and one artwork.'
+  };
+  const SHOWCASE_EXTERIOR = 'Go far beyond a simple re-render: deliver a hero marketing photograph with instant wow effect. You may enrich the facade skin with premium materials on existing wall surfaces only, keeping every edge and opening: partial natural stone or travertine cladding, fluted or vertical timber-look panels, textured mineral render, crisp mouldings around arches, slim bronze-black window frames, glass or fine metal balustrades inside the existing railing outline, quality roof tiles in the existing roof shape. Add architectural lighting: wall washers, veranda downlights and path lights. Design the grounds around the building: clean paved driveway, lawn, layered tropical planting (royal palms, bougainvillea, frangipani, strelitzia) kept low and clear of the facade, a subtle neighbourhood skyline far behind, dramatic but natural sky. Place one or two modern premium cars (no readable plate or logo) on the driveway, at true scale and never hiding an opening.';
+  const SHOWCASE_PEOPLE = 'Include one to three real Black African people, Cameroonian, with natural deep brown skin, authentic hair (braids, natural afro, short fade) and elegant contemporary clothing, some with tasteful local wax or ndop details. Candid natural gestures, correct anatomy and hands, true human scale (about 1.70 m against a 2.10 m door), mid-ground, never hiding a door, window, column or arch.';
+  const SHOWCASE_CLOSING = 'No text, captions, logos or watermarks. Photorealistic architectural photography, straight verticals, real camera exposure, rich but believable contrast.';
+
   // Identifiants des finitions (sélecteurs client, ClientFinishes) et des sols du modèle (room.floorType).
   const FLOORS = {
     oak: 'light natural oak parquet with fine matte oil finish',
@@ -212,6 +232,8 @@ const AiPrompt = (() => {
    * @param {boolean} [o.hasStructuralGuide] si une 2e référence d'arêtes/profondeur géométriques est jointe
    * @param {boolean} [o.hasStyleAnchor] si une référence de cohérence matériaux/lumière du projet est jointe
    * @param {number} [o.anchorIndex] index 1-based de l'image ancre dans input_references
+   * @param {string} [o.styling] 'showcase' : plafond dessiné, lumières, TV, décor, voitures, jardin, personnes ; sinon rendu sobre
+   * @param {boolean} [o.people] false : pas de personne dans la mise en scène
    * @param {string} [o.retryHint] consigne ciblée en cas de ré-essai après écart FidelityCheck
    */
   function build(o = {}) {
@@ -223,6 +245,8 @@ const AiPrompt = (() => {
     const climate = CLIMATES[o.city] || null;
     const parts = [FIDELITY[kind]];
 
+    const showcase = o.styling === 'showcase' && (kind === 'interior' || kind === 'exterior');
+    if (showcase) parts[0] = parts[0].replace(/ Upgrade [^.]*\.$/, '');
     const is2dPlate = kind === 'plan2d' || kind === 'section2d' || kind === 'roof2d';
     if (o.hasStructuralGuide && !is2dPlate) {
       parts.push('Reference image 1 provides the exact framing, camera perspective, and material zones; reference image 2 is a pure geometric architectural line/depth blueprint locking every wall edge, ceiling line, lintel, sill, column, and opening boundary—align all architecture strictly to reference image 2 with zero drift.');
@@ -244,8 +268,8 @@ const AiPrompt = (() => {
       if (use) parts.push(`The space is ${use.phrase}${o.room?.name ? ` (« ${o.room.name} »)` : ''}.`);
       // Sans finition choisie, la façade garde sa couleur : un essai réel avait viré un enduit blanc au beige.
       const materials = kind === 'interior'
-        ? [floorId ? `floor in ${FLOORS[floorId]}` : null, 'walls in light warm mineral lime plaster', 'clean flat matte off-white ceiling', 'matte black aluminium window frames']
-        : [facadeId ? `facade in ${FACADES[facadeId]}` : 'facade colour and finish exactly as in the reference', 'matte black aluminium window frames', 'restrained natural stone details'];
+        ? [floorId ? `floor in ${FLOORS[floorId]}` : null, 'walls in light warm mineral lime plaster', showcase ? 'designed ceiling in warm off-white with timber accents' : 'clean flat matte off-white ceiling', 'matte black aluminium window frames']
+        : [facadeId ? `facade in ${FACADES[facadeId]}` : showcase ? 'main facade colour as in the reference, enriched with premium accents' : 'facade colour and finish exactly as in the reference', 'matte black aluminium window frames', 'restrained natural stone details'];
       parts.push(`Materials, exactly as specified by the project: ${materials.filter(Boolean).join(', ')}.`);
       if (bibleLine) parts.push(bibleLine);
       parts.push(lightPhrase(o.sun, o.night, kind));
@@ -258,7 +282,14 @@ const AiPrompt = (() => {
     if (typeof o.retryHint === 'string' && o.retryHint.trim()) {
       parts.push(o.retryHint.trim());
     }
-    parts.push(CLOSING[kind]);
+    if (showcase) {
+      parts.push(SHOWCASE_LOCK);
+      if (kind === 'interior') parts.push(SHOWCASE_INTERIOR.common, SHOWCASE_INTERIOR[use?.use] || '');
+      else parts.push(SHOWCASE_EXTERIOR, 'Each opening stays what it is: an open bay stays open, a door stays a door, a window stays a window. Do not place furniture, beds, rugs, lamps or curtains outdoors, except weatherproof seating on an existing terrace or veranda.');
+      // Une salle d'eau se montre sans personne.
+      if (o.people !== false && use?.use !== 'bathroom') parts.push(SHOWCASE_PEOPLE);
+      parts.push(SHOWCASE_CLOSING);
+    } else parts.push(CLOSING[kind]);
 
     const tags = {
       kind,
@@ -272,9 +303,10 @@ const AiPrompt = (() => {
       planVersion: o.planVersion || null,
       ...(bibleVer ? { styleBibleVersion: bibleVer } : {}),
       ...(o.hasStructuralGuide ? { multiPass: true } : {}),
-      ...(o.hasStyleAnchor ? { styleAnchor: true } : {})
+      ...(o.hasStyleAnchor ? { styleAnchor: true } : {}),
+      ...(showcase ? { styling: 'showcase' } : {})
     };
-    return { prompt: parts.join(' '), tags };
+    return { prompt: parts.filter(Boolean).join(' '), tags };
   }
 
   const FLOOR_LABELS_FR = {
@@ -346,8 +378,8 @@ const AiPrompt = (() => {
     }
     if (livingPeople) {
       parts.push(inside
-        ? 'Natural human presence: one or two stylishly dressed residents appear naturally in the background — relaxing calmly in the seating area or strolling unhurriedly toward the veranda with subtle, lifelike posture and head movement, never obstructing the architecture.'
-        : 'Natural human presence: two or three residents dressed in understated contemporary attire bring authentic human scale — strolling calmly along the garden path, stepping onto the shaded veranda, or conversing softly on the terrace with fluid, realistic motion.');
+        ? 'Natural human presence: one or two stylishly dressed Black African (Cameroonian) residents appear naturally in the background — relaxing calmly in the seating area or strolling unhurriedly toward the veranda with subtle, lifelike posture and head movement, never obstructing the architecture.'
+        : 'Natural human presence: two or three Black African (Cameroonian) residents dressed in understated contemporary attire bring authentic human scale — strolling calmly along the garden path, stepping onto the shaded veranda, or conversing softly on the terrace with fluid, realistic motion.');
     }
     parts.push('Photorealistic architectural film color grading, natural filmic dynamic range, crisp textures, no text, no watermarks, no morphing walls.');
     return parts.join(' ');

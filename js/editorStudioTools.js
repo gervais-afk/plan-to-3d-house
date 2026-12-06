@@ -384,8 +384,7 @@
       try { localStorage.setItem(channelStorageKey(), annState.channel); } catch { /* ignore */ }
     }
     const lv = Number(E.S.activeLevel) || 0;
-    const floorH = Number(E.S.p?.config?.floorHeight) || 3;
-    const y = Math.round((lv * floorH + 1.4) * 100) / 100;
+    const y = Math.round((LevelHeights.floorElevation(E.S.p?.config, lv) + 1.4) * 100) / 100;
     const room = roomAtWorld(P.world.x, P.world.z, lv);
     const nw = E.nearestWall(P.world, 0.55);
     let wallId = '', wallLabel = '';

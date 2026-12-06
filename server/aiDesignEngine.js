@@ -7,6 +7,8 @@
  * 5. Génération de Variantes A / B chiffrées (Éco / Standard vs Standing Bioclimatique)
  */
 
+const LevelHeights = require('../js/levelHeights.js');
+
 const round2 = n => Math.round(Number(n || 0) * 100) / 100;
 const clamp = (n, min, max) => Math.max(min, Math.min(max, Number(n) || 0));
 
@@ -348,6 +350,7 @@ function applyPatchOperations(project, ops) {
         const h = round2(clamp(op.value, 2.2, 5.5));
         const prev = Number(next.config.wallHeight) || 2.8;
         next.config.wallHeight = h;
+        delete next.config.levelHeights; // la demande porte sur tout le projet
         next.config.floorHeight = round2(Math.max(h + 0.2, Number(next.config.floorHeight) || (h + 0.25)));
         changes.push(`Hauteur sous plafond ajustée : ${prev.toFixed(2)} m → ${h.toFixed(2)} m.`);
         break;
@@ -592,6 +595,12 @@ function computeComplianceAutoFix(project) {
     fixes.push(`Habitabilité : hauteur sous plafond relevée de ${oldH.toFixed(2)} m à 2,50 m (minimum légal 2,20 m).`);
   }
 
+  for (const [level, height] of Object.entries(LevelHeights.normalize(next.config.levelHeights) || {})) {
+    if (height >= 2.2) continue;
+    LevelHeights.setLevel(next.config, level, 2.5);
+    fixes.push(`Habitabilité : hauteur sous plafond du niveau ${level} relevée de ${height.toFixed(2)} m à 2,50 m (minimum légal 2,20 m).`);
+  }
+
   // 2) PMR : toutes les portes < 0.90 m élargies à 0.90 m (dans la limite physique du mur hôte)
   let fixedDoors = 0;
   let unfixableDoors = 0;
@@ -744,10 +753,13 @@ function buildABVariants(project, { costEstimate = null } = {}) {
   }
 
   const baseCopy = JSON.parse(JSON.stringify(project));
+  const clampLevels = (config, clampHeight) => Object.entries(LevelHeights.normalize(config.levelHeights) || {})
+    .forEach(([level, height]) => LevelHeights.setLevel(config, level, round2(clampHeight(height))));
   // Variante A : Optimisation économique / Essentiel
   const snapA = JSON.parse(JSON.stringify(baseCopy));
   if (!snapA.config) snapA.config = {};
   snapA.config.wallHeight = round2(Math.min(Number(snapA.config.wallHeight) || 2.8, 2.8));
+  clampLevels(snapA.config, h => Math.min(h, 2.8));
   if (!snapA.estimate || typeof snapA.estimate !== 'object') snapA.estimate = {};
   snapA.estimate.standing = STANDING_A;
 
@@ -755,6 +767,7 @@ function buildABVariants(project, { costEstimate = null } = {}) {
   const snapB = JSON.parse(JSON.stringify(baseCopy));
   if (!snapB.config) snapB.config = {};
   snapB.config.wallHeight = round2(Math.max(Number(snapB.config.wallHeight) || 2.8, 3.05));
+  clampLevels(snapB.config, h => Math.max(h, 3.05));
   snapB.config.floorHeight = round2(Math.max(snapB.config.wallHeight + 0.25, Number(snapB.config.floorHeight) || 3.3));
   const patchedB = applyPatchOperations(snapB, [{ type: 'enlarge_windows', factor: 1.2 }, { type: 'widen_doors', value: 0.9 }]).patchedProject;
   if (!(patchedB.canopies || []).length) {

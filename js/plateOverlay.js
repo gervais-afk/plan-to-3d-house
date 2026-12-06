@@ -38,7 +38,10 @@ const PlateOverlay = (() => {
     const walls = Array.isArray(project?.walls) ? project.walls : [];
     const levels = [...new Set([...rooms, ...walls].map(item => Number(item?.level) || 0))].sort((a, b) => a - b);
     const maxLevel = levels.length ? Math.max(...levels) : 0;
+    const LH = typeof LevelHeights !== 'undefined' ? LevelHeights : typeof require === 'function' ? require('./levelHeights.js') : null;
     const floorH = Number(cfg.floorHeight) || ((Number(cfg.wallHeight) || 2.8) + (Number(cfg.slabThick) || 0.2));
+
+    const floorY = lv => LH.floorElevation({ ...cfg, floorHeight: floorH }, lv);
 
     const spec = {
       kind,
@@ -58,7 +61,7 @@ const PlateOverlay = (() => {
       ];
       for (let lv = 1; lv <= maxLevel + 1; lv++) {
         altitudes.push({
-          meters: Math.round(lv * floorH * 100) / 100,
+          meters: Math.round(floorY(lv) * 100) / 100,
           label: lv <= maxLevel ? `Étage R+${lv}` : 'Dalle terrasse / Acrotère'
         });
       }
@@ -68,7 +71,7 @@ const PlateOverlay = (() => {
         const span = xs.length ? Math.max(...xs) - Math.min(...xs) : 10;
         const pitchRad = ((Number(cfg.roofPitchDeg) || 24) * Math.PI) / 180;
         const ridgeRise = Math.min(3.5, Math.max(1.4, (span * 0.5) * Math.tan(pitchRad)));
-        const topSlab = (maxLevel + 1) * floorH;
+        const topSlab = floorY(maxLevel + 1);
         altitudes.push({ meters: Math.round((topSlab + ridgeRise) * 100) / 100, label: 'Faîtage' });
       }
       // Position Y normalisée [0..1] de haut (faîtage) en bas (fondations) dans la fenêtre utile [0.16..0.82]

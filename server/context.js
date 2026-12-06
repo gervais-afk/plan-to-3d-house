@@ -142,9 +142,10 @@ function projectProblem(project) {
   if ((project.meta.clientVisible !== undefined && typeof project.meta.clientVisible !== 'boolean') ||
       (project.meta.budgetShared !== undefined && typeof project.meta.budgetShared !== 'boolean') ||
       !cabinetStore.projectSheetsValid(project.meta.sheets)) return 'Vérifiez la visibilité client, le partage du budget et les métadonnées des feuilles.';
-  const { elevationEnd, wallHeight, floorHeight } = project.config;
+  const { elevationEnd, wallHeight, floorHeight, levelHeights } = project.config;
   if ((elevationEnd !== undefined && (!Number.isFinite(elevationEnd) || elevationEnd <= 0 || elevationEnd > 1)) ||
-      [wallHeight, floorHeight].some(value => value !== undefined && (!Number.isFinite(value) || value <= 0))) {
+      [wallHeight, floorHeight].some(value => value !== undefined && (!Number.isFinite(value) || value <= 0)) ||
+      (levelHeights !== undefined && (!isRecord(levelHeights) || !Object.entries(levelHeights).every(([level, value]) => /^\d{1,2}$/.test(level) && Number.isFinite(value) && value > 0)))) {
     return 'Vérifiez les hauteurs et le seuil d’élévation du projet.';
   }
   if (project.tourWaypoints !== undefined && (!Array.isArray(project.tourWaypoints) || project.tourWaypoints.length < 2 ||
@@ -160,7 +161,7 @@ function projectProblem(project) {
     const bounds = room.bounds;
     return isRecord(bounds) && [bounds.xMin, bounds.xMax, bounds.zMin, bounds.zMax].every(coordinate) && bounds.xMin < bounds.xMax && bounds.zMin < bounds.zMax;
   })) return 'Vérifiez les contours des pièces du projet.';
-  for (const key of ['furniture', 'columns', 'canopies', 'stairwells']) {
+  for (const key of ['furniture', 'columns', 'canopies', 'stairwells', 'facade']) {
     if (project[key] !== undefined && (!Array.isArray(project[key]) || !project[key].every(isRecord))) return `La liste « ${key} » est invalide.`;
   }
   if (project.estimate !== undefined && !estimateSettingsValid(project.estimate)) return 'Les réglages de l’estimation sont invalides.';

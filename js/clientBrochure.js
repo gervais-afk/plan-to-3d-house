@@ -1,5 +1,6 @@
 /** Brochure locale, sans écriture serveur ni recours aux médias d'un autre projet. */
 const ClientBrochure = (() => {
+  const LH = typeof LevelHeights !== 'undefined' ? LevelHeights : typeof require === 'function' ? require('./levelHeights.js') : null;
   const margin = 20, width = 170;
   const C = {
     dark: '#1d2620', panel: '#202a23', ink: '#1b2320', muted: '#5f6a63',
@@ -71,7 +72,7 @@ const ClientBrochure = (() => {
     const { out } = HouseAuto.findEntry(data, bb);
     const span = Math.max(3, bb.max);
     const top = Math.max(0, ...data.rooms.map(r => r.level || 0), ...data.walls.map(w => w.level || 0));
-    const height = hs.levelOffset(top) + data.config.wallHeight;
+    const height = hs.levelOffset(top) + LH.wallHeight(data.config, top);
     const distance = 1.6 * Math.max(span, height);
     const facade = {
       label: 'Façade principale', fov: 47, interior: false,
@@ -89,7 +90,7 @@ const ClientBrochure = (() => {
       const y = hs.levelOffset(r.level);
       return {
         label: r.name, room: r.id, interior: true, fov: 65,
-        pos: [cam.x, y + Math.min(1.45, data.config.wallHeight * 0.63), cam.z], look: [look.x, y + 1.08, look.z]
+        pos: [cam.x, y + Math.min(1.45, LH.wallHeight(data.config, r.level) * 0.63), cam.z], look: [look.x, y + 1.08, look.z]
       };
     });
     if (interior.length === 1 && typeof roomContains === 'function') {

@@ -33,7 +33,6 @@ class WalkController {
     this.stepTimer = 0;
     this.currentFloorY = 0;
     this.targetFloorY = 0;
-    this.walkFloorHeight = Number(HOUSE_DATA.config.floorHeight) || 3;
     this.lastTime = performance.now();
 
     this.initEvents();
@@ -61,8 +60,7 @@ class WalkController {
 
   start(initialPosition = null, level = 0) {
     this.walkLevel = level;
-    this.walkFloorHeight = Number(HOUSE_DATA.config.floorHeight) || 3;
-    this.currentFloorY = this.targetFloorY = level * this.walkFloorHeight;
+    this.currentFloorY = this.targetFloorY = LevelHeights.floorElevation(HOUSE_DATA.config, level);
     this.eyeHeight = 1.59;
     this.enabled = true;
     this.houseScene.setElevation(1.0); // Murs levés à 100%
@@ -181,10 +179,10 @@ class WalkController {
     // Même géométrie que la 3D et le parcours (HouseAuto.stairGeometry) : droit, à retour ou quart tournant.
     const auto = typeof HouseAuto !== 'undefined' ? HouseAuto : window.HouseAuto;
     if (!auto) return null;
-    const fh = this.walkFloorHeight;
     for (const stair of (HOUSE_DATA.stairwells || []).filter(auto.stairFits)) {
-      const hit = auto.stairFloorAt(stair, x, z, fh, this.playerRadius * 0.35);
-      if (hit) return { y: (hit.upperLevel - 1) * fh + hit.y, upperLevel: hit.upperLevel, onStair: true };
+      const lower = Math.max(1, Number(stair.level) || 1) - 1;
+      const hit = auto.stairFloorAt(stair, x, z, LevelHeights.storeyHeight(HOUSE_DATA.config, lower), this.playerRadius * 0.35);
+      if (hit) return { y: LevelHeights.floorElevation(HOUSE_DATA.config, lower) + hit.y, upperLevel: hit.upperLevel, onStair: true };
     }
     return null;
   }
@@ -237,14 +235,17 @@ class WalkController {
       }
     }
 
-    const stairSurface = this.stairFloorAt(this.camera.position.x, this.camera.position.z);
+    let stairSurface = this.stairFloorAt(this.camera.position.x, this.camera.position.z);
+    // Sous l'escalier (toilettes, placard) on reste au sol : une marche au-dessus de la tête ne compte pas.
+    if (stairSurface && Math.abs(stairSurface.y - this.currentFloorY) > 0.75) stairSurface = null;
     if (stairSurface) {
       this.targetFloorY = stairSurface.y;
-      if (this.targetFloorY >= stairSurface.upperLevel * this.walkFloorHeight * 0.98) this.walkLevel = stairSurface.upperLevel;
+      if (this.targetFloorY >= LevelHeights.floorElevation(HOUSE_DATA.config, stairSurface.upperLevel) * 0.98) this.walkLevel = stairSurface.upperLevel;
     } else {
-      if (this.currentFloorY < this.walkFloorHeight * 0.5) this.walkLevel = 0;
-      else if (this.currentFloorY > this.walkFloorHeight * 0.5) this.walkLevel = 1;
-      this.targetFloorY = this.walkLevel * this.walkFloorHeight;
+      const half = LevelHeights.storeyHeight(HOUSE_DATA.config, 0) * 0.5;
+      if (this.currentFloorY < half) this.walkLevel = 0;
+      else if (this.currentFloorY > half) this.walkLevel = 1;
+      this.targetFloorY = LevelHeights.floorElevation(HOUSE_DATA.config, this.walkLevel);
     }
     this.currentFloorY += (this.targetFloorY - this.currentFloorY) * (1 - Math.exp(-delta * 13));
 

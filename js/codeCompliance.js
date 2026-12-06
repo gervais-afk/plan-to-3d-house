@@ -583,7 +583,8 @@ const CodeCompliance = (() => {
     }
 
     // 2. Hauteur sous plafond en climat chaud
-    const ceilingHeight = Number(project?.config?.wallHeight || project?.config?.height) || 2.8;
+    const LH = typeof LevelHeights !== 'undefined' ? LevelHeights : typeof require === 'function' ? require('./levelHeights.js') : null;
+    const ceilingHeight = LH.lowest({ ...project, config: { ...project?.config, wallHeight: project?.config?.wallHeight || project?.config?.height } });
     if (ceilingHeight < rules.minCeilingM) {
       violations.push({
         rule: 'Hauteur sous plafond',

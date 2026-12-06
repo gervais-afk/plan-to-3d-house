@@ -63,7 +63,7 @@ Tests automatisés : `node --test tests/*.cjs`.
 
 ## Projets à étage (R+1)
 
-Les projets peuvent déclarer `level: 0` (RDC) ou `level: 1` (étage) sur les murs, ouvertures, pièces et meubles. `config.floorHeight` définit la hauteur entre niveaux ; `stairwells` décrit les trémies. Une dalle intermédiaire est produite sous les pièces de l'étage. L'éditeur propose les onglets **RDC / Étage 1** et l'outil **Trémie**. La coupe C tient compte de la hauteur totale, et X sépare la dalle et les éléments de toiture compatibles.
+Les projets peuvent déclarer `level: 0` (RDC) ou `level: 1` (étage) sur les murs, ouvertures, pièces et meubles. `config.floorHeight` définit la hauteur entre niveaux (un niveau listé dans `config.levelHeights` vaut sa hauteur propre + la dalle) ; `stairwells` décrit les trémies. Une dalle intermédiaire est produite sous les pièces de l'étage. L'éditeur propose les onglets **RDC / Étage 1** et l'outil **Trémie**. La coupe C tient compte de la hauteur totale, et X sépare la dalle et les éléments de toiture compatibles.
 
 ## Exporter une visite en vidéo (local et sans IA)
 
@@ -95,3 +95,9 @@ Avec `node serve.js`, `/?project=<dossier>` ouvre la couverture du projet. **Dé
 Les liens directs `index.html?project=<dossier>` et les liens d’étape, de variante ou de validation existants ouvrent toujours la visite. En mode privé, le projet et les médias restent limités au périmètre de la session.
 
 La couverture lit le nom, la description et la géométrie de `project.json`. Elle utilise les premières images publiées dans le manifeste de la galerie, ou les captures de maquette disponibles. Sans rendu, elle dessine un aperçu du plan en SVG sans lancer Three.js. Pour optimiser un rendu de couverture, placez un WebP facultatif à côté du fichier publié : `facade.jpg` → `facade-apercu.webp` dans `generated/images/`. Les polices locales Manrope et Source Serif 4 sont fournies sous leurs licences OFL respectives dans `assets/fonts/`.
+
+## Arcs et éléments de façade
+
+La liste `facade` du projet contient les arcs (`kind: "arch"`) et les volumes libres (`kind: "solid"` : pignon, colonnes, balcon). `js/facadeElements.js` les dessine dans la visite et dans la vue 3D de l’éditeur, et les conserve à l’enregistrement.
+
+À l’import d’une façade PDF vectorielle, les arcs sont comptés. Le contrôle des livrables signale un arc absent de la maquette, et toute façade scannée à vérifier à l’œil. Les arcs ne sont pas placés automatiquement.

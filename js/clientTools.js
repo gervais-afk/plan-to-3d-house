@@ -143,7 +143,7 @@ class ClientTools {
     const details = document.createElement('span');
     details.textContent = `${clientLevel(room.level)} · ${clientNumber.format(room.area)} m²`;
     const height = document.createElement('span');
-    height.textContent = room.habitable ? `Sous plafond : ${clientNumber.format(HOUSE_DATA.config.wallHeight)} m` : 'Sans plafond modélisé';
+    height.textContent = room.habitable ? `Sous plafond : ${clientNumber.format(LevelHeights.wallHeight(HOUSE_DATA.config, room.level))} m` : 'Sans plafond modélisé';
     card.append(title, details, height);
     el.append(button, card);
     button.addEventListener('click', () => {
@@ -155,7 +155,7 @@ class ClientTools {
         this.openHotspot = { el, button };
       } else button.blur();
     });
-    const anchorY = Math.min(1.25, HOUSE_DATA.config.wallHeight * 0.55);
+    const anchorY = Math.min(1.25, LevelHeights.wallHeight(HOUSE_DATA.config, room.level) * 0.55);
     const { x, z } = room.center;
     const y = this.hs.levelOffset(room.level) + anchorY;
     const roofY = (HOUSE_DATA.canopies || []).filter(roof => (Number(roof.level) || 0) === room.level &&

@@ -314,7 +314,8 @@ const AIEnhance = (() => {
 
   function roomInventoryFromProject(project, room, exterior) {
     if (!project || !Array.isArray(project.walls)) return null;
-    const wallHeight = Number(project.config?.wallHeight) || 2.8;
+    const LH = typeof LevelHeights !== 'undefined' ? LevelHeights : typeof require === 'function' ? require('./levelHeights.js') : null;
+    const wallHeight = LH.wallHeight(project.config, exterior ? 0 : room?.level);
     if (exterior) {
       let windows = 0, bays = 0, doors = 0;
       for (const w of project.walls) {
@@ -359,6 +360,7 @@ const AIEnhance = (() => {
     const { prompt, tags } = AP.build({
       kind,
       room,
+      styling: project?.config?.aiStyling === 'sober' ? 'sober' : 'showcase',
       city: project?.estimate?.city || 'douala',
       planVersion: project ? AP.planVersion(project) : null,
       styleBible: extra.styleBible || project?.styleBible || null,
@@ -371,11 +373,13 @@ const AIEnhance = (() => {
     return { prompt, tags, room };
   }
 
-  function semanticRetryHint(semantic) {
+  function semanticRetryHint(semantic, styling) {
     if (!semantic || semantic.passed !== false) return '';
     const notes = [];
     const c = semantic.checks || {};
-    if (c.noPeople === false) notes.push('Remove ALL people, silhouettes, and mannequins completely.');
+    if (c.noPeople === false) notes.push(styling === 'showcase'
+      ? 'Fix every person: correct anatomy, true scale, never hiding a door, window, column or arch; otherwise remove that person.'
+      : 'Remove ALL people, silhouettes, and mannequins completely.');
     if (c.openingsPreserved === false) notes.push('Strictly restore every door, window, and glazed bay from reference image 1 without walling over or adding new openings.');
     if (c.roofConform === false) notes.push('Keep the exact roof shape, overhang, and parapet height from reference image 1 with zero invented gables or sloping walls.');
     if (c.roomCoherent === false) notes.push('Use only restrained furniture appropriate for this room type; never place indoor furniture outdoors.');
@@ -506,6 +510,7 @@ const AIEnhance = (() => {
               body: JSON.stringify({
                 project: slug,
                 kind: kindKey,
+                styling: tags?.styling || 'sober',
                 roomLabel: room?.name || item.label,
                 sourceImage: source,
                 aiImage: image
@@ -534,7 +539,7 @@ const AIEnhance = (() => {
 
         const hints = [];
         if (!geomOk && FC?.retryGuidance) hints.push(FC.retryGuidance(fidelity));
-        if (!semOk) hints.push(semanticRetryHint(semantic));
+        if (!semOk) hints.push(semanticRetryHint(semantic, tags?.styling));
         retryHint = hints.filter(Boolean).join(' ');
         if (!retryHint) break;
       }

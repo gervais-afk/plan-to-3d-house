@@ -59,6 +59,48 @@ const EditorInput = (() => {
       }
     }
 
+    /**
+     * Bords de pièces posés sur un mur droit : ils suivent le mur quand on le déplace, donc les surfaces et
+     * l'estimation aussi. Un bord n'est lié que si le mur en couvre au moins la moitié.
+     */
+    function roomsOnWall(w) {
+      const vertical = Math.abs(w.from[0] - w.to[0]) < 0.01, horizontal = Math.abs(w.from[1] - w.to[1]) < 0.01;
+      if (vertical === horizontal) return [];
+      const k = vertical ? 0 : 1, line = w.from[k], tol = (Number(w.thick) || 0.15) / 2 + 0.05;
+      const a0 = Math.min(w.from[1 - k], w.to[1 - k]), a1 = Math.max(w.from[1 - k], w.to[1 - k]);
+      const level = Number(w.level ?? S.activeLevel) || 0;
+      const covered = (p, q) => Math.abs(p - q) > 0.05 && (Math.min(a1, Math.max(p, q)) - Math.max(a0, Math.min(p, q))) >= Math.abs(p - q) / 2;
+      const [lo, hi, alo, ahi] = vertical ? ['xMin', 'xMax', 'zMin', 'zMax'] : ['zMin', 'zMax', 'xMin', 'xMax'];
+      const links = [];
+      (S.p.rooms || []).filter(room => (Number(room.level) || 0) === level).forEach(room => {
+        if (Array.isArray(room.poly) && room.poly.length >= 3) {
+          const points = new Set();
+          room.poly.forEach((p, i) => {
+            const j = (i + 1) % room.poly.length, q = room.poly[j];
+            if (Math.abs(p[k] - line) <= tol && Math.abs(q[k] - line) <= tol && covered(p[1 - k], q[1 - k])) { points.add(i); points.add(j); }
+          });
+          if (points.size) links.push({ room, k, points: [...points], poly: room.poly.map(p => p.slice()) });
+        } else if (room.bounds && covered(room.bounds[alo], room.bounds[ahi])) {
+          const b = { ...room.bounds };
+          [lo, hi].filter(side => Math.abs(b[side] - line) <= tol).forEach(side => links.push({ room, k, side, value: b[side], other: b[side === lo ? hi : lo] }));
+        }
+      });
+      return links;
+    }
+    function moveLinkedRooms(links, dx, dz) {
+      links.forEach(l => {
+        const d = l.k === 0 ? dx : dz;
+        if (l.points) {
+          l.room.poly = l.poly.map((p, i) => l.points.includes(i) ? (l.k === 0 ? [r2(p[0] + d), p[1]] : [p[0], r2(p[1] + d)]) : p.slice());
+          const xs = l.room.poly.map(p => p[0]), zs = l.room.poly.map(p => p[1]);
+          l.room.bounds = { xMin: Math.min(...xs), xMax: Math.max(...xs), zMin: Math.min(...zs), zMax: Math.max(...zs) };
+          return;
+        }
+        const keepSide = Math.sign(l.value - l.other), moved = r2(l.value + d);
+        if ((moved - l.other) * keepSide >= 0.2) l.room.bounds[l.side] = moved; // une pièce ne se retourne jamais
+      });
+    }
+
     canvas.addEventListener('contextmenu', e => e.preventDefault());
 
     canvas.addEventListener('mousedown', e => {
@@ -94,7 +136,8 @@ const EditorInput = (() => {
           const hit = hitTest(P.world);
           select(hit);
           if (hit) {
-            S.drag = { kind: 'move', hit, start: P.world, orig: JSON.parse(JSON.stringify(hit.obj)), moved: false };
+            S.drag = { kind: 'move', hit, start: P.world, orig: JSON.parse(JSON.stringify(hit.obj)), moved: false,
+              links: hit.kind === 'wall' && !e.altKey ? roomsOnWall(hit.obj) : [] }; // Alt : déplacer le mur seul
           } else {
             S.drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, ox: S.view.ox, oy: S.view.oy };
           }
@@ -242,7 +285,7 @@ const EditorInput = (() => {
           if (o.poly) obj.poly = o.poly.map(p => [r2(p[0] + dx), r2(p[1] + dz)]);
         }
         else if (d.hit.kind === 'canopy' || d.hit.kind === 'stairwell') { Object.assign(obj, { xMin: r2(o.xMin + dx), xMax: r2(o.xMax + dx), zMin: r2(o.zMin + dz), zMax: r2(o.zMax + dz) }); }
-        else if (d.hit.kind === 'wall') { obj.from = [r2(o.from[0] + dx), r2(o.from[1] + dz)]; obj.to = [r2(o.to[0] + dx), r2(o.to[1] + dz)]; }
+        else if (d.hit.kind === 'wall') { obj.from = [r2(o.from[0] + dx), r2(o.from[1] + dz)]; obj.to = [r2(o.to[0] + dx), r2(o.to[1] + dz)]; moveLinkedRooms(d.links, dx, dz); }
         else if (d.hit.kind === 'opening') {
           const w = d.hit.wall, L = wallLen(w);
           obj.at = r2(Math.max(obj.w / 2, Math.min(L - obj.w / 2, round(projectOnWall(w, P.world).at, step))));

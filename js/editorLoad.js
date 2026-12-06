@@ -13,8 +13,9 @@
  * Extrait de js/editor.js ; testé par tests/editor-load.test.cjs (projets anciens ou incomplets).
  */
 const EditorLoad = (() => {
+  const LH = typeof LevelHeights !== 'undefined' ? LevelHeights : typeof require === 'function' ? require('./levelHeights.js') : null;
   /** Clés gérées par l'éditeur ; les autres sont des « extras » conservés tels quels. */
-  const EDITABLE = ['meta', 'config', 'walls', 'rooms', 'columns', 'canopies', 'furniture', 'stairwells', 'levels', 'tourWaypoints', 'tourPlanVersion', 'estimate'];
+  const EDITABLE = ['meta', 'config', 'walls', 'rooms', 'columns', 'canopies', 'furniture', 'stairwells', 'facade', 'levels', 'tourWaypoints', 'tourPlanVersion', 'estimate'];
 
   /**
    * @param {object} data            project.json brut
@@ -42,6 +43,8 @@ const EditorLoad = (() => {
       planImage: src.config && src.config.planImage || null,
       ...(src.config && src.config.planImages && typeof src.config.planImages === 'object' ? { planImages: JSON.parse(JSON.stringify(src.config.planImages)) } : {})
     });
+    const levelHeights = LH.normalize(src.config?.levelHeights);
+    if (levelHeights) p.config.levelHeights = levelHeights;
     if (['hip', 'flat', 'none'].includes(src.config?.roofStyle)) p.config.roofStyle = src.config.roofStyle;
     if (src.config && src.config.elevationEnd) p.config.elevationEnd = src.config.elevationEnd;
     p.walls = (src.walls || []).map(w => {
@@ -78,6 +81,8 @@ const EditorLoad = (() => {
       return c;
     });
 
+    // Façade (arcs, pignons…) : gardée même si « Garder caméras & abords » est décoché.
+    if (Array.isArray(src.facade) && src.facade.length) p.facade = src.facade;
     if (Array.isArray(src.tourWaypoints)) p.tourWaypoints = JSON.parse(JSON.stringify(src.tourWaypoints));
     if (typeof src.tourPlanVersion === 'string' && /^[0-9a-f]{8}$/.test(src.tourPlanVersion)) p.tourPlanVersion = src.tourPlanVersion;
     if (src.estimate && typeof src.estimate === 'object' && !Array.isArray(src.estimate)) p.estimate = src.estimate;

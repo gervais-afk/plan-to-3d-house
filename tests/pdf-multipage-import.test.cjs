@@ -108,6 +108,7 @@ function loadEditorSandbox() {
     Blob,
     Uint8Array
   });
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', 'levelHeights.js'), 'utf8'), ctx, { filename: 'levelHeights.js' });
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', 'houseDataCore.js'), 'utf8'), ctx, { filename: 'houseDataCore.js' });
   for (const src of require('./helpers/editorHarness.cjs').editorModules()) vm.runInContext(fs.readFileSync(path.join(ROOT, src), 'utf8'), ctx, { filename: src });
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', 'editor.js'), 'utf8'), ctx, { filename: 'editor.js' });

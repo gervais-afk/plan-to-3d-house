@@ -8,6 +8,7 @@
  * et couverte par l'aller-retour de tests/editor-behaviour.test.cjs.
  */
 const EditorExport = (() => {
+  const LH = typeof LevelHeights !== 'undefined' ? LevelHeights : typeof require === 'function' ? require('./levelHeights.js') : null;
   /**
    * @param {object} deps
    * @param deps.S              état de l'éditeur (S.p, S.extras, S.keepExtras)
@@ -55,13 +56,17 @@ const EditorExport = (() => {
           return c;
         })
       };
+      const levelHeights = LH.normalize(p.config.levelHeights);
+      if (levelHeights) out.config.levelHeights = levelHeights;
       if (p.config.elevationEnd) out.config.elevationEnd = p.config.elevationEnd;
+      if (p.config.aiStyling === 'sober') out.config.aiStyling = 'sober';
       if (['hip', 'flat', 'none'].includes(p.config.roofStyle)) out.config.roofStyle = p.config.roofStyle;
       if (Array.isArray(p.tourWaypoints) && p.tourWaypoints.length >= 2) {
         out.tourWaypoints = p.tourWaypoints;
         if (p.tourPlanVersion) out.tourPlanVersion = p.tourPlanVersion;
       }
-      if (p.estimate && typeof CostEstimate !== 'undefined') out.estimate = CostEstimate.settings(p.estimate);
+      if (Array.isArray(p.facade) && p.facade.length) out.facade = p.facade;
+      if (p.estimate && typeof CostEstimate !== 'undefined') out.estimate = CostEstimate.projectSettings(out, p.estimate);
       const pi = p.config.planImage;
       if (pi && pi.url) out.config.planImage = { url: pi.url.startsWith('data:') ? '' : pi.url, pxPerMeter: pi.pxPerMeter, originPx: pi.originPx, calibrated: !!pi.calibrated };
       if (p.config.planImages && typeof p.config.planImages === 'object') {

@@ -98,7 +98,7 @@
 
   const LEVEL_ARRAYS = ['walls', 'rooms', 'columns', 'canopies', 'furniture', 'stairwells'];
   function levelMeta(level) {
-    return { id: level, name: level === 0 ? 'Rez-de-chaussée' : `Étage ${level}`, elevation: level * (S.p && S.p.config.floorHeight || 3) };
+    return { id: level, name: level === 0 ? 'Rez-de-chaussée' : `Étage ${level}`, elevation: LevelHeights.floorElevation(S.p && S.p.config, level) };
   }
   function switchLevel(level, markDirty = false) {
     level = Number(level) || 0;
@@ -299,7 +299,9 @@
         const guess = typeof SheetClassifier !== 'undefined'
           ? SheetClassifier.classify({ text, fileName: file.name })
           : { type: 'autre', level: null, label: file.name, discipline: 'annexe', confidence: 'none', reasons: [], scale: '' };
+        const facadeArches = guess.type === 'facade' && typeof FacadeElements !== 'undefined' ? await FacadeElements.readFacadePage(page, window.pdfjsLib.OPS) : null;
         pages.push({
+          ...(facadeArches ? { facadeArches } : {}),
           name: file.name, page: n, total: pdf.numPages, width: raster.width, height: raster.height,
           paperMm: { w: base.width * 25.4 / 72, h: base.height * 25.4 / 72 },
           data, thumb: data, text, guess, type: guess.type, level: guess.level, label: guess.label,
@@ -810,11 +812,11 @@
       S.p.stairwells.push(opening);
       select({ kind: 'stairwell', obj: opening });
     } else if (S.tool === 'slab') {
-      const c = { name: 'Auvent', type: 'slab', level: S.activeLevel, xMin, xMax, zMin, zMax, y: S.p.config.wallHeight, thick: 0.18, color: '#f1eee8' };
+      const c = { name: 'Auvent', type: 'slab', level: S.activeLevel, xMin, xMax, zMin, zMax, y: LevelHeights.wallHeight(S.p.config, S.activeLevel), thick: 0.18, color: '#f1eee8' };
       S.p.canopies.push(c);
       select({ kind: 'canopy', obj: c });
     } else {
-      const c = { name: 'Pergola', type: 'pergola', level: S.activeLevel, xMin, xMax, zMin, zMax, y: S.p.config.wallHeight, slat: 0.08, gap: 0.3, color: '#5a4a3a' };
+      const c = { name: 'Pergola', type: 'pergola', level: S.activeLevel, xMin, xMax, zMin, zMax, y: LevelHeights.wallHeight(S.p.config, S.activeLevel), slat: 0.08, gap: 0.3, color: '#5a4a3a' };
       S.p.canopies.push(c);
       select({ kind: 'canopy', obj: c });
     }

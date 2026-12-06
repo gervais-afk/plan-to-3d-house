@@ -297,9 +297,9 @@ const HouseAuto = (() => {
     return edges;
   }
   /** Étapes caméra pour franchir l'escalier, à hauteur d'yeux : pied, palier, arrivée (ou l'inverse). */
-  function stairWaypoints(s, floorHeight, goingUp, label) {
+  function stairWaypoints(s, floorHeight, goingUp, label, baseY) {
     const g = stairGeometry(s, floorHeight);
-    const y0 = g.lower * floorHeight, H = floorHeight, eye = 1.65;
+    const y0 = baseY ?? g.lower * floorHeight, H = floorHeight, eye = 1.65;
     // Point de la trajectoire situé à mi-hauteur (palier ou marche du milieu), et cibles du regard.
     const half = g.path.reduce((best, p) => Math.abs(p.y - H / 2) < Math.abs(best.y - H / 2) ? p : best, g.path[0]);
     // Au pied, le regard suit la volée : il vise la 5e marche (et non le haut d'une volée unique, à l'étage).
@@ -498,7 +498,7 @@ const HouseAuto = (() => {
     if (style === 'none') return [];
     const fp = roofFootprint(data);
     if (!fp || hasDrawnRoof(data, fp.level)) return [];
-    const y = Number(data.config?.wallHeight) || 2.8;
+    const y = LevelHeights.wallHeight(data.config, fp.level);
     // Par défaut, toit-terrasse : il suit exactement l'emprise dessinée sans inventer de volume.
     // Une toiture à pentes change la silhouette du projet : elle reste un choix explicite (« 4 pans »).
     if (style === 'hip') {
@@ -705,7 +705,7 @@ const HouseAuto = (() => {
       const entryEdge = edges.find(e => Math.hypot(e.p.x - entry.p.x, e.p.z - entry.p.z) < 0.05);
       let lastDoor = entryEdge || null;
       if (startRoom) at = startRoom.id;
-      const fh = Number(cfg.floorHeight) || 3;
+      const floorYOf = level => LevelHeights.floorElevation(cfg, level);
       // Niveau d'un nœud du graphe : pièce, ou extérieur d'un étage (« outside-1 » = terrasse, balcon).
       const levelOf = id => /^outside-\d+$/.test(id) ? Number(id.slice(8)) : Number(graphRooms.find(x => x.id === id)?.level) || 0;
       // Dernière pièce reliée au graphe : point de départ des chemins quand la pièce courante est isolée
@@ -714,7 +714,7 @@ const HouseAuto = (() => {
       let anchor = at;
       const fromEntry = id => !startRoom || doorPath(edges, startRoom.id, id) !== null;
       order.forEach(r => {
-        const floorY = (Number(r.level) || 0) * fh;
+        const floorY = floorYOf(r.level);
         let path = doorPath(edges, at, r.id);
         if (!path && anchor !== at) path = doorPath(edges, anchor, r.id);
         if (path && fromEntry(r.id)) anchor = r.id;
@@ -723,14 +723,15 @@ const HouseAuto = (() => {
           if (step.edge.stair) {
             // Montée (ou descente) réelle par l'escalier : pied, palier, arrivée.
             const goingUp = levelOf(step.into) > levelOf(from);
-            wp.push(...stairWaypoints(step.edge.stair, fh, goingUp, goingUp ? 'MONTÉE À L’ÉTAGE' : 'DESCENTE'));
+            const lower = Math.max(1, Number(step.edge.stair.level) || 1) - 1;
+            wp.push(...stairWaypoints(step.edge.stair, LevelHeights.storeyHeight(cfg, lower), goingUp, goingUp ? 'MONTÉE À L’ÉTAGE' : 'DESCENTE', floorYOf(lower)));
             lastDoor = null;
             return;
           }
           const into = graphRooms.find(x => x.id === step.into);
           const target = (into || r).center;
           // Une porte appartient au niveau de la pièce dans laquelle elle fait entrer.
-          const doorY = levelOf(step.into) * fh;
+          const doorY = floorYOf(levelOf(step.into));
           wp.push({ pos: [step.edge.p.x, doorY + 1.65, step.edge.p.z], look: [target.x, doorY + 1.4, target.z], fov: 60, label: r.name });
           lastDoor = step.edge;
         });
@@ -754,7 +755,7 @@ const HouseAuto = (() => {
       order.forEach(r => {
         const p = roomPose(data, r);
         const slug = r.id.replace(/[^a-z0-9-]/gi, '-').toLowerCase();
-        const floorY = (Number(r.level) || 0) * (Number(cfg.floorHeight) || 3);
+        const floorY = LevelHeights.floorElevation(cfg, r.level);
         shots.push({ id: slug, label: r.name.charAt(0) + r.name.slice(1).toLowerCase(), pos: [p.cam.x, floorY + 1.4, p.cam.z], look: [p.look.x, floorY + 1.0, p.look.z], fov: 68, room: r.id });
       });
       shots.push(Object.assign({ id: 'soir-aerien', label: 'Vue aérienne — soir', night: true }, aerial));
@@ -778,6 +779,8 @@ const HouseAuto = (() => {
     const pt = p => Array.isArray(p) ? p.map(cm) : [];
     const source = JSON.stringify({
       h: cm(data?.config?.floorHeight || 3),
+      // Absent des projets à hauteur unique : leur empreinte enregistrée reste valable.
+      ...(LevelHeights.normalize(data?.config?.levelHeights) ? { lh: LevelHeights.usedLevels(data).map(lv => [lv, cm(LevelHeights.floorElevation(data.config, lv))]) } : {}),
       w: (data?.walls || []).map(w => [pt(w.from), pt(w.to), Number(w.level) || 0, cm(w.thick),
         (w.openings || []).map(o => [o.type, cm(o.at), cm(o.w), o.entry ? 1 : 0])]),
       r: (data?.rooms || []).map(r => [r.id, Number(r.level) || 0, r.habitable === false ? 0 : 1,

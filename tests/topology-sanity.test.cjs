@@ -376,7 +376,7 @@ test('Compatibilité navigateur : aiTopology.js et sanityChecks sans module.expo
   assert.equal(typeof topoCtx.AITopology.validate, 'function');
 
   // costEstimate.js avec sanityChecks
-  const costCode = fs.readFileSync(require.resolve('../js/costEstimate.js'), 'utf8')
+  const costCode = fs.readFileSync(require.resolve('../js/levelHeights.js'), 'utf8') + fs.readFileSync(require.resolve('../js/costEstimate.js'), 'utf8')
     + '\nglobalThis.CostEstimate = CostEstimate;';
   const costCtx = vm.createContext({});
   vm.runInContext(costCode, costCtx);

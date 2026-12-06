@@ -177,7 +177,7 @@ class ScrollTour {
 
     for (let r of HOUSE_DATA.rooms) {
       const aboveFloor = pos.y - this.houseScene.levelOffset(r.level);
-      if (aboveFloor >= 0 && aboveFloor <= HOUSE_DATA.config.wallHeight && roomContains(r, pos.x, pos.z)) {
+      if (aboveFloor >= 0 && aboveFloor <= LevelHeights.wallHeight(HOUSE_DATA.config, r.level) && roomContains(r, pos.x, pos.z)) {
         current = r;
         break;
       }

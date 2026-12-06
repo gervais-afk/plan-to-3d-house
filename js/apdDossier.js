@@ -10,6 +10,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (root) {
   'use strict';
 
+  const LH = typeof LevelHeights !== 'undefined' ? LevelHeights : typeof require === 'function' ? require('./levelHeights.js') : null;
   const nf = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const fmtMoney = n => `${new Intl.NumberFormat('fr-FR').format(Math.round(Number(n) || 0)).replace(/\u202f/g, ' ')} FCFA`;
   const pdfSafe = value => String(value ?? '')
@@ -17,15 +18,33 @@
     .replace(/[\u201C\u201D]/g, '"')
     .replace(/[\u2013\u2014]/g, '-')
     .replace(/\u00A0|\u202F/g, ' ')
+    .replace(/œ/g, 'oe').replace(/Œ/g, 'Oe')
     .replace(/[^\x00-\xFF]/g, '');
 
   function resolveDep(overrides, key, globalName, relPath) {
     if (overrides && overrides[key]) return overrides[key];
     if (root && root[globalName]) return root[globalName];
+    // Les modules « const X = … » ne sont pas sur window : on les lit par leur nom.
+    const lexical = {
+      TechnicalDrawings: () => (typeof TechnicalDrawings !== 'undefined' ? TechnicalDrawings : null),
+      CostEstimate: () => (typeof CostEstimate !== 'undefined' ? CostEstimate : null),
+      CodeCompliance: () => (typeof CodeCompliance !== 'undefined' ? CodeCompliance : null)
+    }[globalName]?.();
+    if (lexical) return lexical;
     if (typeof require === 'function' && relPath) {
       try { return require(relPath); } catch { return null; }
     }
     return null;
+  }
+
+  /** Surface d'une pièce : valeur saisie, sinon calculée sur son contour. */
+  function areaOf(room) {
+    if (Number(room?.area) > 0) return Number(room.area);
+    if (Array.isArray(room?.poly) && room.poly.length >= 3) {
+      return Math.abs(room.poly.reduce((s, [x, z], i, p) => { const n = p[(i + 1) % p.length]; return s + x * n[1] - n[0] * z; }, 0)) / 2;
+    }
+    const b = room?.bounds;
+    return b ? Math.max(0, b.xMax - b.xMin) * Math.max(0, b.zMax - b.zMin) : 0;
   }
 
   function allRooms(project) {
@@ -130,7 +149,7 @@
         title: 'Notice descriptive & tableau des surfaces',
         status: rooms.length > 0 ? 'ready' : 'missing',
         detail: rooms.length
-          ? `Habitable ${nf.format(rooms.filter(r => r.habitable !== false).reduce((s, r) => s + (Number(r.area) || 0), 0))} m² · Hauteur sous plafond ${nf.format(cfg.wallHeight || 2.8)} m.`
+          ? `Habitable ${nf.format(rooms.filter(r => r.habitable !== false).reduce((s, r) => s + areaOf(r), 0))} m² · Hauteur sous plafond ${LH.label(project)}.`
           : 'Définir le programme des pièces.'
       },
       {
@@ -293,15 +312,15 @@
     doc.setFont('times', 'bold'); doc.setFontSize(15); doc.setTextColor(...INK);
     doc.text('Notice architecturale et descriptive', 14, y);
     y += 8;
-    const habArea = rooms.filter(r => r.habitable !== false).reduce((s, r) => s + (Number(r.area) || 0), 0);
-    const annArea = rooms.filter(r => r.habitable === false).reduce((s, r) => s + (Number(r.area) || 0), 0);
+    const habArea = rooms.filter(r => r.habitable !== false).reduce((s, r) => s + areaOf(r), 0);
+    const annArea = rooms.filter(r => r.habitable === false).reduce((s, r) => s + areaOf(r), 0);
     const maxLevel = rooms.reduce((m, r) => Math.max(m, Number(r.level) || 0), 0);
     const walls = allWalls(project);
     const doors = walls.reduce((s, w) => s + (w.openings || []).filter(o => o.type === 'door').length, 0);
     const windows = walls.reduce((s, w) => s + (w.openings || []).filter(o => o.type === 'window').length, 0);
     const noticeLines = [
       `Le présent projet porte sur la réalisation de « ${projectName} » (${maxLevel === 0 ? 'plain-pied RDC' : `R+${maxLevel}`}), développant ${nf.format(habArea)} m² de surface habitable et ${nf.format(annArea)} m² d’espaces annexes (vérandas, terrasses, circulations extérieures).`,
-      `La hauteur libre sous plafond est fixée à ${nf.format(cfg.wallHeight || 2.8)} m. L’enveloppe intègre ${doors} porte(s) et ${windows} fenêtre(s) ou baie(s) assurant la ventilation traversante et l’éclairement naturel des pièces principales.`,
+      `La hauteur libre sous plafond est fixée à ${LH.label(project)}. L’enveloppe intègre ${doors} porte(s) et ${windows} fenêtre(s) ou baie(s) assurant la ventilation traversante et l’éclairement naturel des pièces principales.`,
       evaluation.roof.valid
         ? `Couverture : ${evaluation.roof.typeLabel.toLowerCase()}, pente ${nf.format(evaluation.roof.slopePercent)} %, faîtage à +${nf.format(evaluation.roof.ridgeY)} m, surface développée de ${nf.format(evaluation.roof.roofArea)} m².`
         : 'Couverture à préciser en phase d’exécution.'
@@ -341,7 +360,7 @@
       doc.text(String(r.name || 'Pièce').slice(0, 44), 17, y);
       doc.text((Number(r.level) || 0) === 0 ? 'RDC' : `R+${r.level}`, 112, y);
       doc.text(r.habitable === false ? 'Annexe' : 'Habitable', 142, y);
-      doc.text(`${nf.format(Number(r.area) || 0)} m²`, W - 17, y, { align: 'right' });
+      doc.text(`${nf.format(areaOf(r))} m²`, W - 17, y, { align: 'right' });
       y += 6.2;
     });
 

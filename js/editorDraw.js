@@ -129,7 +129,7 @@ const EditorDraw = (() => {
         ctx.strokeRect(p1.x, p1.y, p2.x - p1.x, p2.y - p1.y); ctx.setLineDash([]);
         if (HouseAuto.stairFits(s)) {
           // Marches et ligne de foulée avec flèche de montée, comme sur un plan d'architecte.
-          const g = HouseAuto.stairGeometry(s, Number(S.p.config.floorHeight) || 3);
+          const g = HouseAuto.stairGeometry(s, LevelHeights.storeyHeight(S.p.config, (Number(s.level) || 1) - 1));
           ctx.strokeStyle = 'rgba(180,83,9,0.55)'; ctx.lineWidth = 1;
           [...g.flights.flatMap(f => f.treads), ...g.landings].forEach(r => {
             if (r.poly) { // marche tournante (balancée, hélicoïdale)

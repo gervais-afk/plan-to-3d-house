@@ -6,7 +6,7 @@
  * - gbXML (Green Building XML) : format pour l'analyse énergétique
  * 
  * Limites documentées :
- * - IFC simplifié (murs, dalles, ouvertures uniquement)
+ * - IFC2X3 : niveaux, murs percés, portes, fenêtres, dalles, pièces, colonnes, toitures (pas d'escalier ni de mobilier)
  * - gbXML basique (zones thermiques, surfaces)
  * - Ne gère pas les attributs avancés (phases, propriétés personnalisées)
  * 
@@ -19,151 +19,178 @@ const BIMExport = (() => {
   // EXPORT IFC
   // =====================================================================
 
+  const GUID_CHARS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$';
+  /** Identifiant IFC : 128 bits écrits sur 22 caractères (le premier vaut 0 à 3). */
+  function ifcGuid() {
+    let s = GUID_CHARS[Math.floor(Math.random() * 4)];
+    while (s.length < 22) s += GUID_CHARS[Math.floor(Math.random() * 64)];
+    return s;
+  }
+  /** Texte STEP : apostrophes doublées, caractères accentués en \X2\…\X0\. */
+  function stepText(value) {
+    return String(value ?? '').replace(/\\/g, '\\\\').replace(/'/g, "''")
+      .replace(/[^\x20-\x7e]+/g, run => `\\X2\\${[...Array(run.length).keys()].map(i => run.charCodeAt(i).toString(16).toUpperCase().padStart(4, '0')).join('')}\\X0\\`);
+  }
+  /** Nombre réel STEP : toujours un point décimal, jamais d'exposant. */
+  function real(n) {
+    const s = (Math.round((Number(n) || 0) * 1e5) / 1e5).toFixed(5).replace(/0+$/, '');
+    return s === '-0.' ? '0.' : s;
+  }
+  const levelOf = item => Math.max(0, Math.floor(Number(item?.level) || 0));
+  /** Hauteurs du projet (HSP et altitude par niveau). Sans configuration : 2,50 m. */
+  function heights(project) {
+    const LH = typeof LevelHeights !== 'undefined' ? LevelHeights
+      : (typeof require === 'function' ? require('./levelHeights.js') : null);
+    const config = project?.config;
+    if (LH && config && Number(config.wallHeight) > 0) {
+      return { wall: level => LH.wallHeight(config, level), floor: level => LH.floorElevation(config, level) };
+    }
+    return { wall: () => 2.5, floor: level => level * 2.7 };
+  }
+  function roomOutline(room) {
+    if (Array.isArray(room?.poly) && room.poly.length >= 3) return room.poly;
+    const b = room?.bounds || { xMin: 0, xMax: 10, zMin: 0, zMax: 10 };
+    return [[b.xMin, b.zMin], [b.xMax, b.zMin], [b.xMax, b.zMax], [b.xMin, b.zMax]];
+  }
+
   /**
-   * Exporte le projet au format IFC (STEP Physical File).
+   * Exporte le projet au format IFC2X3 (STEP) : niveaux, murs percés, portes, fenêtres, dalles avec trémies,
+   * pièces, colonnes et toitures. Repère IFC : X = x du plan, Y = −z, Z = altitude.
    * @param {object} project
    * @param {object} options
    * @returns {string} — contenu IFC
    */
   function exportToIFC(project, options = {}) {
-    const opts = {
-      projectName: project.name || 'Projet',
-      siteName: 'Site',
-      buildingName: 'Bâtiment',
-      ...options
+    const opts = { projectName: project.name || project.meta?.name || 'Projet', siteName: 'Site', buildingName: 'Bâtiment', ...options };
+    const H = heights(project);
+    const data = [];
+    const add = entity => { data.push(`#${data.length + 1}=${entity};`); return `#${data.length}`; };
+    const list = refs => `(${refs.join(',')})`;
+    const t = value => `'${stepText(value)}'`;
+    const pt2 = (x, y) => add(`IFCCARTESIANPOINT((${real(x)},${real(y)}))`);
+    const pt3 = (x, y, z) => add(`IFCCARTESIANPOINT((${real(x)},${real(y)},${real(z)}))`);
+    const dir3 = (x, y, z) => add(`IFCDIRECTION((${real(x)},${real(y)},${real(z)}))`);
+
+    // Auteur, unités et contexte géométrique
+    const person = add(`IFCPERSON($,$,'ArchiCam',$,$,$,$,$)`);
+    const org = add(`IFCORGANIZATION($,'ArchiCam',$,$,$)`);
+    const pao = add(`IFCPERSONANDORGANIZATION(${person},${org},$)`);
+    const appli = add(`IFCAPPLICATION(${org},'1.0','ArchiCam','ArchiCam')`);
+    const now = Math.floor(Date.now() / 1000);
+    const owner = add(`IFCOWNERHISTORY(${pao},${appli},$,.ADDED.,$,$,$,${now})`);
+    const head = name => `'${ifcGuid()}',${owner},${name === null ? '$' : t(name)},$`;
+    const units = add(`IFCUNITASSIGNMENT(${list([
+      add('IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)'), add('IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)'),
+      add('IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.)'), add('IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.)')])})`);
+    const origin = pt3(0, 0, 0), up = dir3(0, 0, 1), east = dir3(1, 0, 0);
+    const axis0 = add(`IFCAXIS2PLACEMENT3D(${origin},${up},${east})`);
+    const context = add(`IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,${axis0},$)`);
+    const projectRef = add(`IFCPROJECT(${head(opts.projectName)},$,$,$,${list([context])},${units})`);
+
+    const place = (parent, x = 0, y = 0, z = 0, ux = 1, uy = 0) => add(`IFCLOCALPLACEMENT(${parent || '$'},${
+      add(`IFCAXIS2PLACEMENT3D(${pt3(x, y, z)},${up},${ux === 1 && !uy ? east : dir3(ux, uy, 0)})`)})`);
+    const shape = (kind, items) => add(`IFCPRODUCTDEFINITIONSHAPE($,$,${list([
+      add(`IFCSHAPEREPRESENTATION(${context},'Body','${kind}',${list(items)})`)])})`);
+    const extrude = (profile, depth, z = 0) => add(`IFCEXTRUDEDAREASOLID(${profile},${
+      z ? add(`IFCAXIS2PLACEMENT3D(${pt3(0, 0, z)},${up},${east})`) : axis0},${up},${real(depth)})`);
+    const rectProfile = (cx, cy, w, d) => add(`IFCRECTANGLEPROFILEDEF(.AREA.,$,${
+      add(`IFCAXIS2PLACEMENT2D(${pt2(cx, cy)},$)`)},${real(w)},${real(d)})`);
+    const polyProfile = outline => {
+      const pts = outline.map(([x, z]) => pt2(x, -z));
+      return add(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${add(`IFCPOLYLINE(${list([...pts, pts[0]])})`)})`);
+    };
+    const boxShape = (cx, cy, w, d, h) => shape('SweptSolid', [extrude(rectProfile(cx, cy, w, d), h)]);
+
+    // Site, bâtiment et niveaux
+    const site = add(`IFCSITE(${head(opts.siteName)},$,${place(null)},$,$,.ELEMENT.,$,$,$,$,$)`);
+    const sitePlace = `#${Number(site.slice(1)) - 1}`;
+    const buildingPlace = place(sitePlace);
+    const building = add(`IFCBUILDING(${head(opts.buildingName)},$,${buildingPlace},$,$,.ELEMENT.,$,$,$)`);
+    const walls = project.walls || [], rooms = project.rooms || [], columns = project.columns || [], canopies = project.canopies || [];
+    const levels = [...new Set([0, ...walls.map(levelOf), ...rooms.map(levelOf), ...canopies.map(levelOf)])].sort((a, b) => a - b);
+    const storeys = new Map(levels.map(level => {
+      const elevation = H.floor(level), placement = place(buildingPlace, 0, 0, elevation);
+      const ref = add(`IFCBUILDINGSTOREY(${head(level ? `Niveau ${level}` : 'Rez-de-chaussée')},$,${placement},$,$,.ELEMENT.,${real(elevation)})`);
+      return [level, { ref, placement, elevation, items: [], spaces: [] }];
+    }));
+    const aggregate = (parent, children) => children.length && add(`IFCRELAGGREGATES(${head(null)},${parent},${list(children)})`);
+    aggregate(projectRef, [site]);
+    aggregate(site, [building]);
+    aggregate(building, [...storeys.values()].map(s => s.ref));
+
+    // Percement d'un mur ou d'une dalle : boîte (centre cx,cy ; base z) retranchée à l'élément.
+    const voidIn = (hostRef, hostPlace, name, cx, cy, z, w, d, h) => {
+      const placement = place(hostPlace, cx, cy, z);
+      const ref = add(`IFCOPENINGELEMENT(${head(name)},$,${placement},${boxShape(0, 0, w, d, h)},$)`);
+      add(`IFCRELVOIDSELEMENT(${head(null)},${hostRef},${ref})`);
+      return { ref, placement };
     };
 
-    const lines = [];
-    let idCounter = 1;
+    walls.forEach((wall, i) => {
+      const dx = wall.to[0] - wall.from[0], dy = -(wall.to[1] - wall.from[1]);
+      const length = Math.hypot(dx, dy);
+      if (!(length > 0.001)) return;
+      const storey = storeys.get(levelOf(wall)), thick = wall.thick || 0.2, height = H.wall(levelOf(wall));
+      const placement = place(storey.placement, wall.from[0], -wall.from[1], 0, dx / length, dy / length);
+      // Prolongé d'une demi-épaisseur à chaque bout : les angles se ferment comme dans la maquette.
+      const ref = add(`IFCWALLSTANDARDCASE(${head(`${wall.type === 'ext' ? 'Mur extérieur' : 'Cloison'} ${i + 1}`)},$,${placement},${
+        boxShape(length / 2, 0, length + thick, thick, height)},$)`);
+      storey.items.push(ref);
+      (wall.openings || []).forEach(op => {
+        const w = Number(op.w) || 1, sill = Number(op.sill) || 0;
+        const h = Number(op.h) || (op.type === 'door' ? 2.1 : 1.2);
+        const at = Number.isFinite(op.at) ? op.at : length / 2;
+        const hole = voidIn(ref, placement, 'Ouverture', at, 0, sill, w, thick + 0.1, Math.min(h, height - sill));
+        if (!['door', 'window', 'bay'].includes(op.type)) return;
+        const label = op.type === 'door' ? 'Porte' : op.type === 'bay' ? 'Baie' : 'Fenêtre';
+        const filled = add(`${op.type === 'door' ? 'IFCDOOR' : 'IFCWINDOW'}(${head(`${label} ${Math.round(w * 100)} × ${Math.round(h * 100)}`)},$,${
+          place(hole.placement)},${boxShape(0, 0, w, 0.05, h)},$,${real(h)},${real(w)})`);
+        add(`IFCRELFILLSELEMENT(${head(null)},${hole.ref},${filled})`);
+        storey.items.push(filled);
+      });
+    });
 
-    // En-tête IFC
-    lines.push('ISO-10303-21;');
-    lines.push('HEADER;');
-    lines.push('FILE_DESCRIPTION((\'ViewDefinition [CoordinationView]\'), \'2;1\');');
-    lines.push(`FILE_NAME('${opts.projectName}.ifc','2026-01-01',('Author'),('Organization'),'PreProcessor','PlanTo3DHouse','');`);
-    lines.push("FILE_SCHEMA(('IFC2X3'));");
-    lines.push('ENDSEC;');
-    lines.push('DATA;');
+    rooms.forEach(room => {
+      const level = levelOf(room), storey = storeys.get(level), outline = roomOutline(room);
+      const placement = place(storey.placement);
+      const slab = add(`IFCSLAB(${head(`Dalle ${room.name || ''}`.trim())},$,${placement},${shape('SweptSolid', [extrude(polyProfile(outline), 0.2, -0.2)])},$,.FLOOR.)`);
+      storey.items.push(slab);
+      const xs = outline.map(p => p[0]), zs = outline.map(p => p[1]);
+      (project.stairwells || []).filter(s => (Number(s.level) || 1) === level).forEach(s => {
+        const x0 = Math.max(s.xMin, Math.min(...xs)), x1 = Math.min(s.xMax, Math.max(...xs));
+        const z0 = Math.max(s.zMin, Math.min(...zs)), z1 = Math.min(s.zMax, Math.max(...zs));
+        if (x1 - x0 > 0.05 && z1 - z0 > 0.05) voidIn(slab, placement, 'Trémie', (x0 + x1) / 2, -(z0 + z1) / 2, -0.25, x1 - x0, z1 - z0, 0.3);
+      });
+      storey.spaces.push(add(`IFCSPACE(${head(room.name || 'Pièce')},$,${place(storey.placement)},${
+        shape('SweptSolid', [extrude(polyProfile(outline), H.wall(level))])},${t(room.name || 'Pièce')},.ELEMENT.,.INTERNAL.,$)`));
+    });
 
-    // Projet
-    const projectId = idCounter++;
-    lines.push(`#${projectId}=IFCPROJECT('${generateGUID()}',$,'${opts.projectName}',$,$,$,$,(#${idCounter}),$);`);
+    columns.forEach((c, i) => {
+      const storey = storeys.get(levelOf(c)) || storeys.get(0), size = Number(c.size) || 0.3;
+      storey.items.push(add(`IFCCOLUMN(${head(`Colonne ${i + 1}`)},$,${place(storey.placement, c.x, -c.z, 0)},${
+        boxShape(0, 0, size, size, Number(c.h) || H.wall(levelOf(c)))},$)`));
+    });
 
-    // Unités
-    const unitId = idCounter++;
-    lines.push(`#${unitId}=IFCUNITASSIGNMENT((#${idCounter}));`);
-    const lengthUnitId = idCounter++;
-    lines.push(`#${lengthUnitId}=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);`);
+    canopies.forEach((c, i) => {
+      if (!Array.isArray(c.vertices) || !Array.isArray(c.faces) || !c.faces.length) return;
+      const storey = storeys.get(levelOf(c)) || storeys.get(0);
+      const pts = c.vertices.map(([x, y, z]) => pt3(x, -z, y - storey.elevation));
+      const faces = c.faces.map(face => add(`IFCFACE(${list([add(`IFCFACEOUTERBOUND(${add(`IFCPOLYLOOP(${list(face.map(k => pts[k]))})`)},.T.)`)])})`));
+      const model = add(`IFCSHELLBASEDSURFACEMODEL(${list([add(`IFCOPENSHELL(${list(faces)})`)])})`);
+      storey.items.push(add(`IFCROOF(${head(c.name || `Toiture ${i + 1}`)},$,${place(storey.placement)},${shape('SurfaceModel', [model])},$,.NOTDEFINED.)`));
+    });
 
-    // Site
-    const siteId = idCounter++;
-    lines.push(`#${siteId}=IFCSITE('${generateGUID()}',$,'${opts.siteName}',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);`);
+    storeys.forEach(s => {
+      if (s.items.length) add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${head(null)},${list(s.items)},${s.ref})`);
+      aggregate(s.ref, s.spaces);
+    });
 
-    // Bâtiment
-    const buildingId = idCounter++;
-    lines.push(`#${buildingId}=IFCBUILDING('${generateGUID()}',$,'${opts.buildingName}',$,$,$,$,$,.ELEMENT.,$,$,$);`);
-
-    // Étage
-    const storeyId = idCounter++;
-    lines.push(`#${storeyId}=IFCBUILDINGSTOREY('${generateGUID()}',$,'Niveau 0',$,$,$,$,$,.ELEMENT.,0.0);`);
-
-    // Murs
-    const walls = project.walls || [];
-    const wallIds = [];
-    for (const wall of walls) {
-      const wallId = idCounter++;
-      wallIds.push(wallId);
-      
-      const length = Math.hypot(wall.to[0] - wall.from[0], wall.to[1] - wall.from[1]);
-      const height = 2.5; // Hauteur standard
-      const thickness = wall.thick || 0.2;
-      
-      // Direction du mur
-      const dx = wall.to[0] - wall.from[0];
-      const dy = wall.to[1] - wall.from[1];
-      const angle = Math.atan2(dy, dx);
-      
-      const dirId = idCounter++;
-      lines.push(`#${dirId}=IFCDIRECTION((${Math.cos(angle)},${Math.sin(angle)},0.0));`);
-      
-      const pointId = idCounter++;
-      lines.push(`#${pointId}=IFCCARTESIANPOINT((${wall.from[0]},${wall.from[1]},0.0));`);
-      
-      const placementId = idCounter++;
-      lines.push(`#${placementId}=IFCLOCALPLACEMENT($,#${pointId},#${dirId});`);
-      
-      // Géométrie simplifiée (boîte)
-      const shapeId = idCounter++;
-      lines.push(`#${shapeId}=IFCPRODUCTDEFINITIONSHAPE($,$,(#${idCounter}));`);
-      
-      const repId = idCounter++;
-      lines.push(`#${repId}=IFCSHAPEREPRESENTATION('Body','Body','SweptSolid',(#${idCounter}));`);
-      
-      const solidId = idCounter++;
-      lines.push(`#${solidId}=IFCEXTRUDEDAREASOLID(#${idCounter},#${dirId},#${pointId},${height});`);
-      
-      const areaId = idCounter++;
-      lines.push(`#${areaId}=IFCRECTANGLEPROFILEDEF(.AREA.,${thickness},${length});`);
-      
-      // Mur IFC
-      const wallType = wall.type === 'ext' ? 'STANDARD' : 'PARTITIONING';
-      lines.push(`#${wallId}=IFCWALLSTANDARDCASE('${generateGUID()}',$,'Mur ${wallIds.length}',$,$,#${placementId},#${shapeId},$,'${wallType}');`);
-    }
-
-    // Dalles (planchers)
-    const rooms = project.rooms || [];
-    const slabIds = [];
-    for (const room of rooms) {
-      const slabId = idCounter++;
-      slabIds.push(slabId);
-      
-      const bounds = room.bounds || { xMin: 0, xMax: 10, zMin: 0, zMax: 10 };
-      const width = bounds.xMax - bounds.xMin;
-      const depth = bounds.zMax - bounds.zMin;
-      const thickness = 0.2;
-      
-      const pointId = idCounter++;
-      lines.push(`#${pointId}=IFCCARTESIANPOINT((${bounds.xMin},${bounds.zMin},0.0));`);
-      
-      const placementId = idCounter++;
-      lines.push(`#${placementId}=IFCLOCALPLACEMENT($,#${pointId});`);
-      
-      const shapeId = idCounter++;
-      lines.push(`#${shapeId}=IFCPRODUCTDEFINITIONSHAPE($,$,(#${idCounter}));`);
-      
-      const repId = idCounter++;
-      lines.push(`#${repId}=IFCSHAPEREPRESENTATION('Body','Body','SweptSolid',(#${idCounter}));`);
-      
-      const solidId = idCounter++;
-      lines.push(`#${solidId}=IFCEXTRUDEDAREASOLID(#${idCounter},#1,#${pointId},${thickness});`);
-      
-      const areaId = idCounter++;
-      lines.push(`#${areaId}=IFCRECTANGLEPROFILEDEF(.AREA.,${width},${depth});`);
-      
-      lines.push(`#${slabId}=IFCSLAB('${generateGUID()}',$,'${room.name || 'Dalle'}',$,$,#${placementId},#${shapeId},$,'FLOOR');`);
-    }
-
-    // Ouvertures (portes/fenêtres)
-    const openingIds = [];
-    for (const wall of walls) {
-      const openings = wall.openings || [];
-      for (const opening of openings) {
-        const openingId = idCounter++;
-        openingIds.push(openingId);
-        
-        const type = opening.type === 'door' ? 'IFCDOOR' : 'IFCWINDOW';
-        const width = opening.w || 1.0;
-        const height = opening.type === 'door' ? 2.1 : 1.2;
-        
-        lines.push(`#${openingId}=${type}('${generateGUID()}',$,'${opening.type}',$,$,$,$,$,${width},${height});`);
-      }
-    }
-
-    // Pied de page
-    lines.push('ENDSEC;');
-    lines.push('END-ISO-10303-21;');
-
-    return lines.join('\n');
+    return [
+      'ISO-10303-21;', 'HEADER;',
+      "FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');",
+      `FILE_NAME(${t(`${opts.projectName}.ifc`)},'${new Date(now * 1000).toISOString().slice(0, 19)}',('ArchiCam'),('ArchiCam'),'ArchiCam','ArchiCam','');`,
+      "FILE_SCHEMA(('IFC2X3'));", 'ENDSEC;', 'DATA;', ...data, 'ENDSEC;', 'END-ISO-10303-21;'
+    ].join('\n');
   }
 
   /**
@@ -192,6 +219,7 @@ const BIMExport = (() => {
     };
 
     const lines = [];
+    const H = heights(project);
     
     // En-tête XML
     lines.push('<?xml version="1.0" encoding="UTF-8"?>');
@@ -209,9 +237,8 @@ const BIMExport = (() => {
       lines.push(`      <Name>${escapeXML(room.name || 'Pièce')}</Name>`);
       
       // Volume
-      const bounds = room.bounds || { xMin: 0, xMax: 10, zMin: 0, zMax: 10 };
-      const area = room.area || (bounds.xMax - bounds.xMin) * (bounds.zMax - bounds.zMin);
-      const volume = area * 2.5; // Hauteur standard 2.5m
+      const area = room.area || Math.abs(roomOutline(room).reduce((s, [x, z], i, p) => { const n = p[(i + 1) % p.length]; return s + x * n[1] - n[0] * z; }, 0)) / 2;
+      const volume = area * H.wall(levelOf(room));
       
       lines.push(`      <Area>${area.toFixed(2)}</Area>`);
       lines.push(`      <Volume>${volume.toFixed(2)}</Volume>`);
@@ -232,8 +259,9 @@ const BIMExport = (() => {
     const walls = project.walls || [];
     for (const wall of walls) {
       const length = Math.hypot(wall.to[0] - wall.from[0], wall.to[1] - wall.from[1]);
-      const height = 2.5;
-      const area = length * height;
+      const base = H.floor(levelOf(wall));
+      const height = base + H.wall(levelOf(wall));
+      const area = length * (height - base);
       
       lines.push(`    <Surface id="Wall_${walls.indexOf(wall)}">`);
       lines.push(`      <Area>${area.toFixed(2)}</Area>`);
@@ -245,8 +273,8 @@ const BIMExport = (() => {
       // Construire le polygone
       lines.push('      <PlanarGeometry>');
       lines.push('        <PolyLoop>');
-      lines.push(`          <CartesianPoint>${wall.from[0]} ${wall.from[1]} 0</CartesianPoint>`);
-      lines.push(`          <CartesianPoint>${wall.to[0]} ${wall.to[1]} 0</CartesianPoint>`);
+      lines.push(`          <CartesianPoint>${wall.from[0]} ${wall.from[1]} ${base}</CartesianPoint>`);
+      lines.push(`          <CartesianPoint>${wall.to[0]} ${wall.to[1]} ${base}</CartesianPoint>`);
       lines.push(`          <CartesianPoint>${wall.to[0]} ${wall.to[1]} ${height}</CartesianPoint>`);
       lines.push(`          <CartesianPoint>${wall.from[0]} ${wall.from[1]} ${height}</CartesianPoint>`);
       lines.push('        </PolyLoop>');
@@ -256,7 +284,7 @@ const BIMExport = (() => {
       const openings = wall.openings || [];
       for (const opening of openings) {
         lines.push(`      <Opening type="${opening.type}">`);
-        lines.push(`        <Area>${(opening.w * 1.2).toFixed(2)}</Area>`); // Approximation
+        lines.push(`        <Area>${(opening.w * (Number(opening.h) || 1.2)).toFixed(2)}</Area>`);
         lines.push('      </Opening>');
       }
       

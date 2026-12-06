@@ -13,6 +13,7 @@
     || (typeof require === 'function' ? require('./aiTopology.js') : null);
   const Review = (isBrowser && window.PlanProposalReview)
     || (typeof require === 'function' ? require('./planProposalReview.js') : null);
+  const LH = typeof LevelHeights !== 'undefined' ? LevelHeights : typeof require === 'function' ? require('./levelHeights.js') : null;
 
   // Modèles vision recommandés (prix OpenRouter du 18/11/2026, par million de tokens)
   const MODELS = [
@@ -805,19 +806,21 @@ Rules:
     S.p.rooms.push(...out.rooms);
     S.p.columns.push(...out.columns);
     S.p.furniture.push(...out.furniture);
-    // Hauteur sous plafond lue sur le plan d'architecte (« hsp: 3,44 m ») : elle remplace la valeur par
-    // défaut au rez-de-chaussée ; le modèle n'a qu'une hauteur de mur, un autre niveau différent est signalé.
+    // Hauteur sous plafond lue sur le plan d'architecte (« hsp: 2,80 m ») : celle du rez-de-chaussée devient
+    // la référence du projet, celle d'un étage est enregistrée pour ce niveau seulement.
     const hsp = Number(out.detectedWallHeight);
     if (out.source === 'pdf-vector' && Number.isFinite(hsp) && hsp >= 2 && hsp <= 6 && S.p.config) {
       const level = out.walls[0]?.level ?? S.activeLevel ?? 0;
       if (level === 0) {
+        LH.setLevel(S.p.config, 0, null);
         S.p.config.wallHeight = hsp;
         if (!(Number(S.p.config.floorHeight) >= hsp + 0.15)) {
           S.p.config.floorHeight = Math.round((hsp + 0.2) * 100) / 100;
           if (typeof E.toast === 'function') E.toast(`Hauteur sous plafond du plan : ${hsp} m. Hauteur d’étage portée à ${S.p.config.floorHeight} m (dalle de 20 cm supposée, à confirmer sur la coupe).`);
         }
-      } else if (Math.abs(hsp - Number(S.p.config.wallHeight)) > 0.01 && typeof E.toast === 'function') {
-        E.toast(`Hauteur sous plafond de ce niveau : ${hsp} m, différente de celle du projet (${S.p.config.wallHeight} m) : non reportée, le projet n’a qu’une hauteur de mur.`, true);
+      } else {
+        LH.setLevel(S.p.config, level, hsp);
+        if (typeof E.toast === 'function') E.toast(`Hauteur sous plafond du plan : ${hsp} m, enregistrée pour l’étage ${level}.`);
       }
     }
     S.sel = null;

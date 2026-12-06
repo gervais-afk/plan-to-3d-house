@@ -8,7 +8,7 @@ function engine() {
   const context = { console, Math, JSON };
   context.window = context;
   vm.createContext(context);
-  for (const file of ['houseDataCore.js', 'projectLoader.js']) {
+  for (const file of ['levelHeights.js', 'houseDataCore.js', 'projectLoader.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', file), 'utf8'), context, { filename: file });
   }
   return context;
@@ -133,8 +133,8 @@ test('Les Vérandas gardent leur toiture dessinée', () => {
 });
 
 // ---------------------------------------------------------------------------------------------- circulation
-test('Vérandas : le dégagement non dessiné relie salle d’eau et chambre invités à l’entrée', () => {
-  const data = plain(require('../projects/residence-verandas/project.json'));
+test('Un dégagement non dessiné relie salle d’eau et chambre invités à l’entrée', () => {
+  const data = plain(require('./fixtures/degagement-non-dessine.json'));
   const d = plain(HouseAuto.diagnose(data));
   assert.deepEqual(d.unreachable, [], 'plus aucune pièce isolée');
   const ground = d.voids.filter(v => v.level === 0);

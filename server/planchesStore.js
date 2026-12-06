@@ -263,6 +263,11 @@ function save(projectsRoot, slug, payload) {
         label: sanitizeDisplayName(p.label, SheetClassifier.label(type, level)),
         include: p.include !== false,
         replaceGenerated: p.replaceGenerated !== false,
+        // Arcs lus sur une façade vectorielle (js/facadeElements.js) ; le contrôle des livrables s'en sert.
+        ...(type === 'facade' && p.facadeArches && typeof p.facadeArches === 'object' ? { facadeArches: {
+          readable: p.facadeArches.readable === true,
+          count: Math.max(0, Math.min(500, Math.floor(Number(p.facadeArches.count)) || 0))
+        } } : {}),
         guess,
         createdAt: nowIso,
         updatedAt: nowIso

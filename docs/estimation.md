@@ -65,7 +65,7 @@ console.log(result.structure.warnings);
 
 - Semelles : 0,60 × 0,25 m sous les murs extérieurs au niveau de fondation
   uniquement (`type: 'ext'`, ou épaisseur ≥ 20 cm en l'absence de type).
-- Poteaux : 20 × 20 cm, hauteur `config.wallHeight` (2,8 m par défaut), aux
+- Poteaux : 20 × 20 cm, hauteur du niveau (`config.levelHeights`, sinon `config.wallHeight`, 2,8 m par défaut), aux
   jonctions non colinéaires de chaque niveau, T/X compris. Pas de poteau ajouté
   sur une simple subdivision droite ni de raidisseur intermédiaire automatique.
 - Chaînages : deux lignes de 20 × 20 cm sur tous les murs, à chaque niveau.

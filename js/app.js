@@ -46,7 +46,7 @@ window.startProjectViewer = () => {
   const minimapCanvas = document.getElementById('minimap-canvas');
 
   // Éléments du HUD
-  document.getElementById('hud-wall-height').textContent = `${clientNumber.format(HOUSE_DATA.config.wallHeight)} m`;
+  document.getElementById('hud-wall-height').textContent = LevelHeights.label(HOUSE_DATA, v => clientNumber.format(v));
   const roomNameEl = document.getElementById('hud-room-name');
   const roomSurfaceEl = document.getElementById('hud-room-surface');
   const roomDescEl = document.getElementById('hud-room-desc');
@@ -403,6 +403,7 @@ window.startProjectViewer = () => {
     const hour = night ? SolarStudy.evening : houseScene.solarTarget;
     return AiPrompt.build({
       kind: is2DPlan ? 'plan2d' : roomData ? 'interior' : 'exterior',
+      styling: HOUSE_DATA.config?.aiStyling === 'sober' ? 'sober' : 'showcase',
       room: roomData,
       finishes: { floor: document.getElementById('client-floor')?.value, facade: document.getElementById('client-facade')?.value },
       sun: AiPrompt.sunAt(hour, houseScene.solarGeo, SolarStudy),
@@ -1323,7 +1324,7 @@ window.startProjectViewer = () => {
   function updatePresentationEstimate() {
     if (typeof CostEstimate === 'undefined') return;
     HOUSE_DATA.estimate = { ...HOUSE_DATA.estimate, profile: 'lefisk', standing: estimateStanding.value };
-    const result = CostEstimate.estimate(HOUSE_DATA, CostEstimate.settings(HOUSE_DATA.estimate));
+    const result = CostEstimate.estimate(HOUSE_DATA, CostEstimate.projectSettings(HOUSE_DATA, HOUSE_DATA.estimate));
     const quantities = result.quantities;
     const format = value => new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 }).format(value);
     estimateData.replaceChildren();
@@ -1382,7 +1383,7 @@ window.startProjectViewer = () => {
         return;
       }
       HOUSE_DATA.estimate={...HOUSE_DATA.estimate,profile:'lefisk',standing:standing.value};
-      const settings=CostEstimate.settings(HOUSE_DATA.estimate);
+      const settings=CostEstimate.projectSettings(HOUSE_DATA, HOUSE_DATA.estimate);
       const result=CostEstimate.estimate(HOUSE_DATA,settings),q=result.quantities,fmt=n=>new Intl.NumberFormat('fr-FR',{maximumFractionDigits:1}).format(n);
       estimateOutput.replaceChildren();
       const rows=[['Surface habitable',`${fmt(q.habitable)} m²`],['Annexes',`${fmt(q.annexes)} m²`],['Parpaings 15 / 20',`${fmt(result.materials.find(x=>x.id==='parpaing-15')?.quantity||0)} / ${fmt(result.materials.find(x=>x.id==='parpaing-20')?.quantity||0)} unités`],['Toiture estimée',`${fmt(q.roofArea)} m²`],['Carrelages',`${fmt(q.tiledArea)} m²`],['Budget indicatif',`${CostEstimate.formatXAF(result.total.low)} – ${CostEstimate.formatXAF(result.total.high)}`]];
@@ -1426,8 +1427,21 @@ window.startProjectViewer = () => {
     zone.querySelector('strong').textContent = room.name;
     zone.querySelector('span').textContent = Number.isFinite(room.area) ? `${clientLevel(room.level)} · env. ${clientNumber.format(room.area)} m²` : 'Approche extérieure';
     zone.querySelector('[data-zone="plan"]').textContent = room.id === 'outside' ? 'Plan de masse' : 'Plan du niveau';
-    zone.querySelector('[data-zone="photo"]').textContent = `Voir la perspective · ${photo.title}`;
+    // Le titre de la vue est dans un span : sur téléphone, le CSS le masque pour garder un bouton court.
+    const photoBtn = zone.querySelector('[data-zone="photo"]');
+    photoBtn.textContent = 'Voir la perspective';
+    photoBtn.append(Object.assign(document.createElement('span'), { className: 'zone-photo-title', textContent: ` · ${photo.title}` }));
+    photoBtn.setAttribute('aria-label', `Voir la perspective : ${photo.title}`);
+    placeZone();
   }
+  // Sur téléphone, la fiche se pose juste sous l'en-tête au lieu de passer dessous.
+  function placeZone() {
+    if (zone.hidden || !matchMedia('(max-width: 640px)').matches) { zone.style.removeProperty('top'); return; }
+    const bars = [...document.querySelectorAll('.masthead, .top-bar')].map(e => e.getBoundingClientRect())
+      .filter(r => r.height > 0 && r.top < innerHeight / 2);
+    zone.style.top = `${Math.round(Math.max(0, ...bars.map(r => r.bottom)) + 6)}px`;
+  }
+  addEventListener('resize', placeZone);
   levelPicker.hidden = !HOUSE_DATA.edition || Boolean(portalContext?.decision);
   const ceiling = new THREE.Plane(new THREE.Vector3(0, -1, 0), 12);
   const base = new THREE.Plane(new THREE.Vector3(0, 1, 0), 2);
@@ -1436,8 +1450,8 @@ window.startProjectViewer = () => {
     hidePhotoOverlay();
     if (houseScene.sectionEnabled) toggleSectionCut();
     houseScene.setElevation(1);
-    const h = HOUSE_DATA.config.floorHeight;
-    sliceTarget = levelPicker.value === 'all' ? [12, 2] : levelPicker.value === '0' ? [h - .7, 2] : [2*h - .7, -h + .2];
+    const floorY = level => LevelHeights.floorElevation(HOUSE_DATA.config, level);
+    sliceTarget = levelPicker.value === 'all' ? [12, 2] : levelPicker.value === '0' ? [floorY(1) - .7, 2] : [floorY(2) - .7, -floorY(1) + .2];
     houseScene.renderer.clippingPlanes = [ceiling, base];
   });
   const pdfButton = document.getElementById('client-pdf');
@@ -2047,6 +2061,9 @@ window.startProjectViewer = () => {
   let cinemaAutoPlay = false; // lecture cinématique lente continue sans les mains
   let targetScrollProgress = 0;
   let internalScrollSync = false;
+  // Le navigateur signale le défilement au cadre suivant, quand le drapeau ci-dessus est déjà retombé :
+  // on retient la position voulue pour ne pas prendre notre propre défilement pour celui du visiteur.
+  let syncedScrollTop = null;
 
   function setMode(newMode) {
     climb = null;
@@ -2567,7 +2584,8 @@ window.startProjectViewer = () => {
     if (syncScroll) {
       const scrollHeight = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
       internalScrollSync = true;
-      window.scrollTo({ top: Math.round(scrollProgress * scrollHeight), behavior: 'instant' });
+      syncedScrollTop = Math.round(scrollProgress * scrollHeight);
+      window.scrollTo({ top: syncedScrollTop, behavior: 'instant' });
       internalScrollSync = false;
     }
     syncGuidedControls();
@@ -2593,6 +2611,8 @@ window.startProjectViewer = () => {
   function updateFromScroll() {
     if (!inVisit() || currentMode !== 'scroll' || tourRecording || pinnedView) return;
     if (internalScrollSync) return;
+    if (syncedScrollTop !== null && Math.abs((window.scrollY || document.documentElement.scrollTop) - syncedScrollTop) <= 2) return;
+    syncedScrollTop = null;
     if (cinemaAutoPlay) setCinemaAutoPlay(false);
     cinemaGlide = null;
     hidePhotoOverlay();

@@ -253,12 +253,12 @@ class RenderStudio {
     const projScreen = new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     frustum.setFromProjectionMatrix(projScreen);
 
-    const wallH = Number(data.config?.wallHeight) || 2.8;
-    const floorH = Number(data.config?.floorHeight) || 3.0;
-    const levelOffset = lv => Math.max(0, Number(lv) || 0) * floorH;
+    const LH = typeof LevelHeights !== 'undefined' ? LevelHeights : typeof require === 'function' ? require('./levelHeights.js') : null;
+    const wallHAt = lv => LH.wallHeight(data.config, lv);
+    const levelOffset = lv => LH.floorElevation(data.config, lv);
     const camPos = cam.position;
     const interior = Boolean(shot.interior ?? (Boolean(shot.room) || camPos.y < 2.7));
-    const shotLevel = Math.max(0, Math.floor(Math.max(0, camPos.y - 0.2) / floorH));
+    const shotLevel = LH.levelAt(data.config, Math.max(0, camPos.y - 0.2));
 
     const projectBox = corners => {
       let xMin = Infinity, yMin = Infinity, xMax = -Infinity, yMax = -Infinity, inFront = 0;
@@ -300,7 +300,7 @@ class RenderStudio {
         const along = hit.u * wLen;
         const yAtHit = camPos.y + (ty - camPos.y) * hit.t;
         const yRel = yAtHit - levelOffset(lv);
-        if (yRel < 0 || yRel > wallH) continue;
+        if (yRel < 0 || yRel > wallHAt(lv)) continue;
         const inOpening = (ow.openings || []).some(op => {
           const half = (Number(op.w) || 0.9) * 0.5;
           const s = Number(op.sill) || 0;
@@ -319,8 +319,8 @@ class RenderStudio {
       const lv = Number(w.level) || 0;
       if (interior && lv !== shotLevel) continue;
       const y0 = levelOffset(lv);
-      const p1 = new THREE.Vector3(w.from[0], y0 + wallH * 0.5, w.from[1]);
-      const p2 = new THREE.Vector3(w.to[0], y0 + wallH * 0.5, w.to[1]);
+      const p1 = new THREE.Vector3(w.from[0], y0 + wallHAt(lv) * 0.5, w.from[1]);
+      const p2 = new THREE.Vector3(w.to[0], y0 + wallHAt(lv) * 0.5, w.to[1]);
       const mid = p1.clone().lerp(p2, 0.5);
       const dx = w.to[0] - w.from[0], dz = w.to[1] - w.from[1];
       const len = Math.hypot(dx, dz);
@@ -356,7 +356,7 @@ class RenderStudio {
     for (const c of (data.columns || [])) {
       const lv = Number(c.level) || 0;
       if (interior && lv !== shotLevel) continue;
-      const cy = levelOffset(lv) + wallH * 0.5;
+      const cy = levelOffset(lv) + wallHAt(lv) * 0.5;
       const pt = new THREE.Vector3(c.x, cy, c.z);
       if (frustum.containsPoint(pt) && pt.distanceTo(camPos) < (interior ? 10 : 28) && !isOccluded(c.x, cy, c.z, lv)) columns++;
     }
@@ -372,7 +372,7 @@ class RenderStudio {
       }
     }
     return {
-      inventory: { wallHeight: wallH, windows, bays, doors, columns, blankWalls, furnitureNames },
+      inventory: { wallHeight: wallHAt(interior ? shotLevel : 0), windows, bays, doors, columns, blankWalls, furnitureNames },
       projectedZones: { openings: projectedOpenings }
     };
   }
@@ -452,6 +452,7 @@ class RenderStudio {
       ? AiPrompt.build({
         kind: isInterior ? 'interior' : 'exterior',
         room,
+        styling: typeof HOUSE_DATA !== 'undefined' && HOUSE_DATA.config?.aiStyling === 'sober' ? 'sober' : 'showcase',
         city: typeof HOUSE_DATA !== 'undefined' ? (HOUSE_DATA.estimate?.city || 'douala') : 'douala',
         inventory: passes.inventory,
         hasStructuralGuide: true,
@@ -668,9 +669,9 @@ class RenderStudio {
     const cx = xs.length ? (Math.min(...xs) + Math.max(...xs)) * 0.5 : 0;
     const cz = zs.length ? (Math.min(...zs) + Math.max(...zs)) * 0.5 : 0;
     const span = Math.max(10, xs.length ? Math.max(...xs) - Math.min(...xs) : 12, zs.length ? Math.max(...zs) - Math.min(...zs) : 12);
-    const floorH = Number(project?.config?.floorHeight) || 3.0;
+    const LH = typeof LevelHeights !== 'undefined' ? LevelHeights : typeof require === 'function' ? require('./levelHeights.js') : null;
     const maxLevel = rooms.reduce((m, r) => Math.max(m, Number(r.level) || 0), 0);
-    const midY = (maxLevel + 1) * floorH * 0.55;
+    const midY = LH.floorElevation(project?.config, maxLevel + 1) * 0.55;
 
     byId.set('facade', {
       id: 'facade', label: 'Façade principale', kind: 'exterior', aspectRatio: '16:9', fov: 42,
@@ -696,7 +697,7 @@ class RenderStudio {
       const b = r.bounds;
       const w = b.xMax - b.xMin, d = b.zMax - b.zMin;
       const lv = Number(r.level) || 0;
-      const eyeY = lv * floorH + 1.55;
+      const eyeY = LH.floorElevation(project?.config, lv) + 1.55;
       const id = String(r.id || r.name || 'piece').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-');
       // Place la caméra en retrait dans un angle dégagé visant le centre opposé de la pièce
       const px = b.xMin + w * 0.18;

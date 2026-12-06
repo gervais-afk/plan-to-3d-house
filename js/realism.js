@@ -48,7 +48,7 @@
       sofa: 1, sofaCorner: 1, armchair: 1, chair: 1, diningTable: 1, diningRound: 1,
       coffeeTable: 1, bed: 1, tvUnit: 1, kitchenCounter: 1, kitchenIsland: 1,
       cooktop: 1, sink: 1, fridge: 1, toilet: 1, vanity: 1, shower: 1, bathtub: 1,
-      wardrobe: 1, desk: 1, nightstand: 1, plantTall: 1, plantBush: 1
+      wardrobe: 1, desk: 1, nightstand: 1, plantTall: 1, plantBush: 1, upperCabinet: 1
     };
     if (!builders[kind]) return null;
 
@@ -186,6 +186,12 @@
       box(W, H, D, 0, H / 2, 0, mat(item.color, 0.58));
       const doors = Math.max(2, Math.round(W / 0.55)), dw = W / doors;
       for (let i = 0; i < doors; i++) box(0.016, 0.22, 0.025, -W / 2 + dw * (i + 0.5) + dw * 0.3, H * 0.52, D / 2 + 0.012, chrome);
+    } else if (kind === 'upperCabinet') {
+      // Placards hauts de cuisine : caisson, portes à joint creux et réglette LED sous le caisson.
+      box(W, H, D, 0, H / 2, 0, mat(item.color || '#edeae3', 0.5));
+      const doors = Math.max(2, Math.round(W / 0.6)), dw = W / doors;
+      for (let i = 1; i < doors; i++) box(0.006, H - 0.04, 0.004, -W / 2 + dw * i, H / 2, D / 2 + 0.002, mat('#9a948a', 0.6));
+      box(W - 0.06, 0.012, 0.03, 0, 0.006, D / 2 - 0.05, mat('#fff3dc', 0.4, 0, { emissive: '#ffd9a0', emissiveIntensity: 0.9 }));
     } else if (kind === 'desk') {
       box(W, 0.04, D, 0, H - 0.02, 0, mat(item.color, 0.48));
       legs(W - 0.06, D - 0.06, H - 0.04, 0.04, mat('#3b2c20', 0.5));
@@ -224,7 +230,7 @@
     this.sunOrigin = this.sunLight.position.clone();
     const bb = HouseAuto.bbox(HOUSE_DATA);
     const topLevel = HOUSE_DATA.walls.reduce((max, wall) => Math.max(max, wall.level), 0);
-    const height = this.levelOffset(topLevel) + HOUSE_DATA.config.wallHeight;
+    const height = this.levelOffset(topLevel) + LevelHeights.wallHeight(HOUSE_DATA.config, topLevel);
     this.sunCenter = new THREE.Vector3(bb.cx, height / 2, bb.cz);
     this.sunDistance = Math.max(24, Math.hypot(bb.w, bb.d, height) * 1.3);
     this.sunLight.shadow.camera.far = this.sunDistance * 2.5;
@@ -258,14 +264,16 @@
 
   // Plinthes + chambranles de portes
   P.createJoinery = function () {
-    const H = HOUSE_DATA.config.wallHeight;
     const plinthMat = new THREE.MeshStandardMaterial({ color: 0xece8e1, roughness: 0.6 });
     const frameMat = new THREE.MeshStandardMaterial({ color: 0xf3f0ea, roughness: 0.5 });
     const opt = { edges: false, collide: false, castShadow: false };
 
     this.wallMeshes.slice().forEach(m => {
       const u = m.userData;
-      if (m.material !== this.wallPBRMaterial || u.nominalHeight < H - 0.01) return;
+      if (m.material !== this.wallPBRMaterial) return;
+      // Plinthe au pied des murs pleins, à la hauteur de leur niveau.
+      const level = LevelHeights.levelAt(HOUSE_DATA.config, u.baseY + 0.001);
+      if (u.nominalHeight < LevelHeights.wallHeight(HOUSE_DATA.config, level) - 0.01) return;
       const p = m.geometry.parameters;
       this.addElevated(new THREE.BoxGeometry(p.width, 0.08, p.depth + 0.024), plinthMat, m.position.x, m.position.z, u.baseY, 0.08, m.rotation.y, opt);
     });
@@ -426,11 +434,11 @@
 
   // Lampes : luminaire + PointLight (sans ombre portée, pour tenir 60 FPS)
   P.createRoomLights = function () {
-    const H = HOUSE_DATA.config.wallHeight;
     const metal = new THREE.MeshStandardMaterial({ color: 0x2b2c2e, roughness: 0.4, metalness: 0.6 });
     (HOUSE_DATA.lights || []).forEach(L => {
       const room = (HOUSE_DATA.rooms || []).find(r => r.id === L.room);
-      const levelY = this.levelOffset(L.level === undefined && room ? room.level : L.level);
+      const lightLevel = L.level === undefined && room ? room.level : L.level;
+      const levelY = this.levelOffset(lightLevel), H = LevelHeights.wallHeight(HOUSE_DATA.config, lightLevel);
       let y = levelY + (L.y || H - 0.15);
       const addFurn = (obj) => { obj.userData = { nominalY: obj.position.y }; this.scene.add(obj); this.furnitureMeshes.push(obj); };
 

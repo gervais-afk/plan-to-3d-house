@@ -10,7 +10,7 @@ function exporter(p, extra = {}) {
   return EditorExport.create({
     S, allLevelItems: items, polyBounds: EditorGeometry.polyBounds, r2: EditorGeometry.r2,
     levelMeta: level => ({ id: level, name: level ? `Étage ${level}` : 'Rez-de-chaussée', elevation: level * 3 }),
-    CostEstimate: { settings: estimate => ({ ...estimate, normalized: true }) }
+    CostEstimate: { projectSettings: (_, estimate) => ({ ...estimate, normalized: true }) }
   }).toProjectJson;
 }
 

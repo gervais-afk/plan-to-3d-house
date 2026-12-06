@@ -86,9 +86,9 @@ const AiSequence = (() => {
     const fov = tour.fovValues[i0] + (tour.fovValues[i1] - tour.fovValues[i0]) * (f - i0);
     // Intérieur : sous le toit du dernier niveau et à hauteur d'œil d'un étage (plafonds visibles).
     const cfg = (typeof HOUSE_DATA !== 'undefined' && HOUSE_DATA.config) || {};
-    const fh = Number(cfg.floorHeight) || 3, wall = Number(cfg.wallHeight) || 2.8;
     const levels = typeof HOUSE_DATA !== 'undefined' ? 1 + Math.max(0, ...(HOUSE_DATA.walls || []).map(w => Number(w.level) || 0)) : 1;
-    const interior = pos.y > 0 && pos.y < levels * fh && (pos.y % fh) < wall - 0.05;
+    const level = LevelHeights.levelAt(cfg, pos.y);
+    const interior = pos.y > 0 && level < levels && pos.y - LevelHeights.floorElevation(cfg, level) < LevelHeights.wallHeight(cfg, level) - 0.05;
     return { pos: pos.toArray(), look: look.toArray(), fov, interior };
   }
 

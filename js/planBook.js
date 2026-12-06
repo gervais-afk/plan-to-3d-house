@@ -5,6 +5,7 @@
  * Rien n’est envoyé au serveur : le PDF est assemblé et téléchargé localement.
  */
 const PlanBook = (() => {
+  const LH = typeof LevelHeights !== 'undefined' ? LevelHeights : typeof require === 'function' ? require('./levelHeights.js') : null;
   const W = 420, H = 297, M = 12, STRIP = 17;
   const C = {
     ink: '#1b2320', muted: '#5f6a63', paper: '#f4f2eb', rule: '#c9cbbf', dark: '#1d2620', sand: '#d8c7a0',
@@ -210,7 +211,7 @@ const PlanBook = (() => {
     });
   }
   /** Recadre (cover) ou ajuste (contain) une image au format demandé, en JPEG. */
-  function jpeg(img, width, height, { fit = 'cover', background = C.paper, quality = 0.9 } = {}) {
+  function jpeg(img, width, height, { fit = 'cover', background = C.paper, quality = 0.9, shade = 0 } = {}) {
     const canvas = document.createElement('canvas');
     canvas.width = width; canvas.height = height;
     const g = canvas.getContext('2d');
@@ -220,13 +221,19 @@ const PlanBook = (() => {
     const w = iw * scale, h = ih * scale;
     g.imageSmoothingQuality = 'high';
     g.drawImage(img, (width - w) / 2, (height - h) / 2, w, h);
+    // Ombre douce dans le bas de l'image (part de la hauteur), pour poser un titre lisible sans bandes.
+    if (shade > 0) {
+      const grad = g.createLinearGradient(0, height * (1 - shade), 0, height);
+      grad.addColorStop(0, 'rgba(22,26,23,0)'); grad.addColorStop(0.55, 'rgba(22,26,23,0.42)'); grad.addColorStop(1, 'rgba(22,26,23,0.78)');
+      g.fillStyle = grad; g.fillRect(0, height * (1 - shade), width, height * shade);
+    }
     return canvas.toDataURL('image/jpeg', quality);
   }
 
   // ---------- Prises de vue de la maquette ----------
   function sceneHeight(data, hs) {
     const top = Math.max(0, ...data.rooms.map(r => Number(r.level) || 0), ...data.walls.map(w => Number(w.level) || 0));
-    return hs.levelOffset(top) + data.config.wallHeight;
+    return hs.levelOffset(top) + LH.wallHeight(data.config, top);
   }
   /** Vue quasi axonométrique : téléobjectif lointain, 35° au-dessus de l’horizon, depuis l’angle de l’entrée. */
   function axonometric(data, hs, turn = 0) {
@@ -589,7 +596,8 @@ const PlanBook = (() => {
           thumb.getContext('2d').drawImage(canvas, 0, 0, thumb.width, thumb.height);
           const guess = typeof SheetClassifier !== 'undefined' ? SheetClassifier.classify({ text, fileName: file.name })
             : { type: 'autre', level: null, label: file.name, discipline: 'annexe', confidence: 'none', reasons: [], scale: '' };
-          pages.push({ name: file.name, page: n, total: pdf.numPages, width: canvas.width, height: canvas.height,
+          const facadeArches = guess.type === 'facade' && typeof FacadeElements !== 'undefined' ? await FacadeElements.readFacadePage(page, pdfjs.OPS) : null;
+          pages.push({ ...(facadeArches ? { facadeArches } : {}), name: file.name, page: n, total: pdf.numPages, width: canvas.width, height: canvas.height,
             paperMm: { w: base.width * 25.4 / 72, h: base.height * 25.4 / 72 },
             data: canvas.toDataURL('image/jpeg', 0.86), thumb: thumb.toDataURL('image/jpeg', 0.8), text,
             guess, type: guess.type, level: guess.level, label: guess.label, include: true, replaceGenerated: true });
@@ -918,7 +926,7 @@ const PlanBook = (() => {
         doc.addImage(render(hs, axonometric(data, hs), 2400, Math.round(2400 * h / w)), 'JPEG', content.x, content.y, w, h);
         sideNote(doc, content.x + w + 8, content.y, 88, 'Volumétrie d’ensemble',
           'Vue axonométrique générée depuis la maquette 3D du projet : volumes, toiture, ouvertures et abords à l’échelle relative exacte du plan.',
-          [['Hauteur sous plafond', `${fr2.format(data.config.wallHeight)} m`], ['Niveaux', levels.length === 1 ? 'Plain-pied' : `R+${levels.length - 1}`],
+          [['Hauteur sous plafond', LH.label(data, v => fr2.format(v))], ['Niveaux', levels.length === 1 ? 'Plain-pied' : `R+${levels.length - 1}`],
             ['Emprise', `${fr.format(HouseAuto.bbox(data).w)} × ${fr.format(HouseAuto.bbox(data).d)} m`]]);
       } else if (sheet.id === 'cut') {
         sheetFrame(doc, bookData, sheet);
@@ -1197,6 +1205,20 @@ const PlanBook = (() => {
   /** Définition d'impression (dpi) d'une image posée sur `widthMm`. */
   const printDpi = (img, widthMm) => Math.round(img.naturalWidth / (widthMm / 25.4));
 
+  /** Nom de la pièce composé sur l'image (ombrée par jpeg) : numéro, filet d'or et grand titre à empattements. */
+  function drawRoomTitle(doc, view, x, y, w, h, number) {
+    const label = roomName(view.label);
+    const left = x + 11, base = y + h - 13;
+    let size = 34;
+    doc.setFont('times', 'normal').setFontSize(size);
+    while (size > 16 && doc.getTextWidth(label) > w - 24) doc.setFontSize(--size);
+    const top = base - size * 0.3528 - 4.5;
+    doc.setDrawColor(C.gold).setLineWidth(0.5).line(left, top, left + 16, top);
+    text(doc, `N° ${String(number).padStart(2, '0')}`, left + 19.5, top + 0.9, 7, { bold: true, color: C.sand, space: 1.4 });
+    text(doc, label, left, base, size, { serif: true, color: C.white });
+    text(doc, (view.kind || 'Vue').toUpperCase(), x + w - 11, base, 6.6, { bold: true, color: C.sand, align: 'right', space: 1.6 });
+  }
+
   async function exportCatalog({ data, cabinet: explicitCabinet, screen = null, onStatus = () => {} }) {
     const JsPDF = await loadJsPDF();
     const ID = identityModule();
@@ -1227,12 +1249,12 @@ const PlanBook = (() => {
       doc.addPage('a4', 'landscape');
       doc.setFillColor(C.paper).rect(0, 0, PW, PH, 'F');
       const iw = PW - 20, ih = PH - 42;
-      doc.addImage(jpeg(img, 2400, Math.round(2400 * ih / iw)), 'JPEG', 10, 10, iw, ih);
+      doc.addImage(jpeg(img, 2400, Math.round(2400 * ih / iw), { shade: 0.4 }), 'JPEG', 10, 10, iw, ih);
+      drawRoomTitle(doc, view, 10, 10, iw, ih, n + 1);
       doc.setDrawColor(C.gold).setLineWidth(0.25).rect(10, 10, iw, ih);
       text(doc, String(n + 1).padStart(2, '0'), 10, PH - 18, 18, { serif: true, bold: true, color: C.gold });
-      text(doc, roomName(view.label), 26, PH - 20.5, 13, { serif: true, bold: true, maxWidth: 165 });
       const roomCaption = warmCaptionForView(view, data);
-      if (roomCaption) paragraph(doc, roomCaption, 26, PH - 14.2, 188, 7.6, 1.38, C.muted, 2);
+      if (roomCaption) paragraph(doc, roomCaption, 26, PH - 20.5, 188, 8, 1.42, C.muted, 3);
       text(doc, `${title} · ${view.kind || 'Vue'}`, PW - 10, PH - 20.5, 7.4, { color: C.muted, align: 'right' });
       text(doc, `${n + 2} / ${images.length + 2}`, PW - 10, PH - 13.5, 7.4, { bold: true, align: 'right' });
     });
@@ -1501,7 +1523,7 @@ const PlanBook = (() => {
     const items = [
       ['Murs extérieurs', `${fr.format(ext.reduce((s, wall) => s + (wall.length || 0), 0))} m linéaires · ép. ${fr2.format(ext[0]?.thick || 0.25)} m`],
       ['Cloisons', `${fr.format(walls.filter(wall => wall.type !== 'ext').reduce((s, wall) => s + (wall.length || 0), 0))} m linéaires`],
-      ['Hauteur sous plafond', `${fr2.format(data.config.wallHeight)} m`],
+      ['Hauteur sous plafond', LH.label(data, v => fr2.format(v))],
       ['Menuiseries', `${count('door')} portes · ${count('window')} fenêtres${count('bay') ? ` · ${count('bay')} baies vitrées` : ''}`]
     ];
     items.forEach(([label, value], n) => {

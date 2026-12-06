@@ -30,6 +30,11 @@
   function resolveDep(overrides, key, globalName, relPath) {
     if (overrides && overrides[key]) return overrides[key];
     if (root && root[globalName]) return root[globalName];
+    // Les modules « const X = … » ne sont pas sur window : on les lit par leur nom.
+    const lexical = {
+      CostEstimate: () => (typeof CostEstimate !== 'undefined' ? CostEstimate : null)
+    }[globalName]?.();
+    if (lexical) return lexical;
     if (typeof require === 'function' && relPath) {
       try { return require(relPath); } catch { return null; }
     }
@@ -45,6 +50,7 @@
       .replace(/[\u201C\u201D]/g, '"')
       .replace(/[\u2013\u2014]/g, '-')
       .replace(/\u00A0|\u202F/g, ' ')
+      .replace(/œ/g, 'oe').replace(/Œ/g, 'Oe')
       .replace(/[^\x00-\xFF]/g, '');
   }
 
