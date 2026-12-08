@@ -519,7 +519,7 @@
         const qs = new URLSearchParams(location.search);
         if (qs.get('project') !== targetSlug) {
           qs.set('project', targetSlug);
-          history.replaceState(null, '', `${location.pathname}?${qs.toString()}`);
+          window.history.replaceState(null, '', `${location.pathname}?${qs.toString()}`);
         }
       } catch { /* ignore */ }
       return { slug: targetSlug, snapshot };
@@ -1993,7 +1993,8 @@
       qs.delete('autoAction');
       qs.delete('autoParam');
       const cleanSearch = qs.toString();
-      history.replaceState(null, '', `${location.pathname}${cleanSearch ? `?${cleanSearch}` : ''}${location.hash || ''}`);
+      // window.history : `history` désigne ici le fil de discussion (let history = []).
+      window.history.replaceState(null, '', `${location.pathname}${cleanSearch ? `?${cleanSearch}` : ''}${location.hash || ''}`);
       let tries = 0;
       const attempt = () => {
         if (act === 'run_studio_pipeline') {

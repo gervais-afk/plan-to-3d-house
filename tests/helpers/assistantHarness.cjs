@@ -38,9 +38,10 @@ function memoryStorage() {
  * @param {object} o.portal      window.PORTAL_CONTEXT (ex. { role: 'client', project }) pour simuler un invité
  * @param {object} o.routes      { 'POST api/ai/assistant': (body, req) => réponse } ; une réponse est
  *                               { status, json } | { status, sse: [morceaux] } | { status, text, type }
+ * @param {string} o.query       paramètres ajoutés à l'adresse (ex. « autoAction=view_split »)
  * @param {object} o.globals     globaux supplémentaires (EditorAPI, CostEstimate…)
  */
-function createAssistantHarness({ page = 'editor.html', project = 'villa-serena', portal = null, routes = {}, globals = {} } = {}) {
+function createAssistantHarness({ page = 'editor.html', project = 'villa-serena', query = '', portal = null, routes = {}, globals = {} } = {}) {
   const document = createMiniDocument();
   const requests = [];
   const timers = new Set();
@@ -72,7 +73,8 @@ function createAssistantHarness({ page = 'editor.html', project = 'villa-serena'
     return new Response(res.text || '', { status, headers: { 'content-type': res.type || 'text/plain' } });
   }
 
-  const location = { pathname: `/${page}`, search: `?project=${project}`, hash: '', href: `http://localhost/${page}?project=${project}`, assign() {}, reload() {} };
+  const search = `?project=${project}${query ? `&${query}` : ''}`;
+  const location = { pathname: `/${page}`, search, hash: '', href: `http://localhost/${page}${search}`, assign() {}, reload() {} };
   const window = {
     document, location, fetch, console,
     navigator: { platform: 'Win32', userAgent: 'Node harness', clipboard: { writeText: async () => {} }, mediaDevices: undefined },
