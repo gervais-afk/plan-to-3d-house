@@ -686,23 +686,35 @@
     });
   };
 
+  /**
+   * Couleurs du ciel d'environnement pour chaque sommet (positions x, y, z à plat) : zénith bleu, horizon doré,
+   * sol chaud. Renvoie des composantes RVB à plat, entre 0 et 1.
+   */
+  P.skyGradientColors = function (positions, { zenith = 0x6b9bd1, horizon = 0xf6ead6, ground = 0xb89f7d } = {}) {
+    const rgb = hex => [(hex >> 16 & 255) / 255, (hex >> 8 & 255) / 255, (hex & 255) / 255];
+    const [Z, H, G] = [rgb(zenith), rgb(horizon), rgb(ground)];
+    const out = new Float32Array(positions.length);
+    for (let i = 0; i < positions.length; i += 3) {
+      const len = Math.hypot(positions[i], positions[i + 1], positions[i + 2]) || 1;
+      const h = Math.max(-1, Math.min(1, positions[i + 1] / len));
+      const [to, t] = h >= 0 ? [Z, Math.pow(h, 0.55)] : [G, Math.pow(-h, 0.45)];
+      for (let k = 0; k < 3; k++) out[i + k] = H[k] + (to[k] - H[k]) * t;
+    }
+    return out;
+  };
+
   // Environnement IBL : ciel tropical procédural (zénith bleu, horizon doré, sol chaud) puis HDRI si fourni
   P.setupEnvironment = function () {
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
     try {
       const envScene = new THREE.Scene();
+      // Dégradé zénith → horizon → sol porté par les couleurs de sommets d'un matériau standard, et non par une
+      // ShaderMaterial : avec Three r128, PMREMGenerator.fromScene encode sa cible (RGBE) et un shader brut qui
+      // n'appelle pas linearToOutputTexel donne une carte d'environnement invalide ; tous les matériaux PBR
+      // (murs, sols, meubles) sortaient alors noirs en intérieur, visite comme rendus.
       const skyGeo = new THREE.SphereGeometry(24, 32, 16);
-      const skyMat = new THREE.ShaderMaterial({
-        side: THREE.BackSide,
-        depthWrite: false,
-        uniforms: {
-          uZenith: { value: new THREE.Color(0x6b9bd1) },
-          uHorizon: { value: new THREE.Color(0xf6ead6) },
-          uGround: { value: new THREE.Color(0xb89f7d) }
-        },
-        vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-        fragmentShader: 'uniform vec3 uZenith; uniform vec3 uHorizon; uniform vec3 uGround; varying vec3 vDir; void main(){ float h = vDir.y; vec3 col = h >= 0.0 ? mix(uHorizon, uZenith, pow(h, 0.55)) : mix(uHorizon, uGround, pow(-h, 0.45)); gl_FragColor = vec4(col, 1.0); }'
-      });
+      skyGeo.setAttribute('color', new THREE.BufferAttribute(P.skyGradientColors(skyGeo.attributes.position.array), 3));
+      const skyMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, depthWrite: false });
       envScene.add(new THREE.Mesh(skyGeo, skyMat));
       // Disque solaire chaud (azimut golden hour) + deux panneaux ciel diffus pour spéculaires propres
       const sunDiskGeo = new THREE.SphereGeometry(1.8, 12, 12);
