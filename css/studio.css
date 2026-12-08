@@ -1147,8 +1147,8 @@
   .studio-print { max-width: 600px; width: 100%; min-width: 0; justify-self: center; }
   .studio-doors { max-width: none; }
 }
-@media (max-width: 900px) {
-  /* En dessous de 900 px, 3 zones (marque 200 + 4 liens 432 + recherche 142 + marges) dépassent la ligne. */
+@media (max-width: 1180px) {
+  /* Sous 1 180 px, 3 zones (marque 200 + 4 liens 451 + recherche et ArchiCam AI 345 + 2 × 16 + gouttières) dépassent la ligne. */
   .studio-head { grid-template-columns: 1fr auto; }
   .studio-top-links {
     grid-column: 1 / -1;
