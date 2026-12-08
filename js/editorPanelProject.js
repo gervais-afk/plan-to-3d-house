@@ -23,6 +23,25 @@ const EditorPanelProject = (() => {
       getCabinetProfile
     } = deps;
 
+    /** Hauteur propre à l'étage affiché ; vide = celle du projet. */
+    function levelHeightField() {
+      if (!S.activeLevel) return '';
+      const own = LevelHeights.ownHeight(S.p.config, S.activeLevel);
+      return `<div class="ed-field"><label>Hauteur sous plafond — Étage ${S.activeLevel} (m)</label><input type="number" data-proj="num-level-height" step="0.05" value="${own ?? ''}" placeholder="${S.p.config.wallHeight}" title="Laisser vide pour reprendre la hauteur du projet"></div>`;
+    }
+    function wireLevelHeight(container) {
+      const input = container.querySelector('[data-proj="num-level-height"]');
+      if (!input) return;
+      input.onchange = e => {
+        const text = String(e.target.value).trim(), v = parseFloat(text);
+        if (text && !(v > 2)) { refreshPanel(); return; }
+        commit();
+        LevelHeights.setLevel(S.p.config, S.activeLevel, text ? v : null);
+        refreshPanel();
+        draw();
+      };
+    }
+
     // Génère un formulaire à partir d'un schéma [{key, label, type, options, step, pdf, rows}]
     function form(title, obj, fields, onChange, extraHtml = '', target = $('ed-props'), prependHtml = '') {
       const el = target || $('ed-props');
@@ -133,6 +152,7 @@ const EditorPanelProject = (() => {
         <button type="button" id="sum-btn-autofurnish">Meubler auto</button>
       </div>
       <div class="ed-field"><label>Hauteur sous plafond (m)</label><input type="number" data-proj="num-height" step="0.05" value="${p.config.wallHeight}"></div>
+      ${levelHeightField()}
       ${S.planImg ? `<div class="ed-field"><label>Opacité du plan</label><input type="range" data-proj="rng-opacity" min="0" max="1" step="0.05" value="${S.planOpacity}"></div>` : ''}
       <p class="ed-note">${pi && S.planImg ? `Échelle du plan : <strong>${pi.pxPerMeter} px/m</strong>${pi.calibrated ? ' (calibré)' : ' (non calibré)'}${pi.rectified ? ' · redressé' : ''}` : 'Sélectionnez un élément sur le plan ou ouvrez l’onglet Mobilier pour aménager en direct.'}</p>
       ${pi && S.planImg ? `<div class="ed-row"><button type="button" data-proj="btn-rectify">Redresser (4 pts)</button>${pi.calibrated ? '<button type="button" data-proj="btn-verify-scale">Contrôler 2ᵉ cote</button>' : ''}${pi.originalUrl ? '<button type="button" data-proj="btn-restore-plan">Plan d’origine</button>' : ''}</div>` : ''}
@@ -171,6 +191,7 @@ const EditorPanelProject = (() => {
         if (quick) quick.value = String(S.planOpacity);
         draw();
       };
+      wireLevelHeight(container);
       const numHeight = container.querySelector('[data-proj="num-height"]');
       if (numHeight) numHeight.onchange = e => { const v = parseFloat(e.target.value); if (v > 2) { commit(); p.config.wallHeight = v; refreshPanel(); draw(); } };
       const btnFit = container.querySelector('[data-proj="btn-fit"]');
@@ -289,6 +310,7 @@ const EditorPanelProject = (() => {
       </fieldset>
       <div class="ed-field"><label>Opacité du plan</label><input type="range" id="${idPrefix}rng-opacity" data-proj="rng-opacity" min="0" max="1" step="0.05" value="${S.planOpacity}"></div>
       <div class="ed-field"><label>Hauteur sous plafond</label><input type="number" id="${idPrefix}num-height" data-proj="num-height" step="0.05" value="${p.config.wallHeight}"></div>
+      ${levelHeightField()}
       ${extrasNote}
       <p class="ed-note">${pi && S.planImg ? `Échelle du plan : <strong>${pi.pxPerMeter} px/m</strong>${pi.calibrated ? ' (calibré)' : ' (non calibré)'}${pi.rectified ? ' · redressé' : ''}` : 'Commencez par importer l\'image du plan, puis calibrez l\'échelle (K).'}</p>
       ${pi && pi.controlCheck ? `<p class="ed-note ${pi.controlCheck.alert ? 'warn' : ''}">${escapeHtml(pi.controlCheck.message)}</p>` : ''}
@@ -325,6 +347,7 @@ const EditorPanelProject = (() => {
         if (quick) quick.value = String(S.planOpacity);
         draw();
       };
+      wireLevelHeight(container);
       const numHeight = container.querySelector('[data-proj="num-height"]');
       if (numHeight) numHeight.onchange = e => { const v = parseFloat(e.target.value); if (v > 2) { commit(); p.config.wallHeight = v; refreshPanel(); } };
       const chk = container.querySelector('[data-proj="chk-extras"]');

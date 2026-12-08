@@ -422,6 +422,8 @@ function aiSemanticCheck(req, res, access = {}) {
       const allowedKinds = new Set(['interior', 'exterior', 'plan2d', 'section2d', 'roof2d']);
       const kind = allowedKinds.has(body?.kind) ? body.kind : 'interior';
       const roomLabel = String(body?.roomLabel || '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 100);
+      // Mise en scène vitrine : personnes, voitures et décor sont demandés ; seule l'architecture est jugée.
+      const showcase = body?.styling === 'showcase' && (kind === 'interior' || kind === 'exterior');
       const sourceUrl = resolveSemanticImageDataUrl(body?.sourceImage, slug);
       const aiUrl = resolveSemanticImageDataUrl(body?.aiImage, slug);
       if (!sourceUrl || !aiUrl) {
@@ -444,7 +446,9 @@ function aiSemanticCheck(req, res, access = {}) {
         'Respond ONLY with a valid JSON object matching this exact schema (no markdown, no extra keys):',
         '{"noPeople": boolean, "openingsPreserved": boolean, "roofConform": boolean, "roomCoherent": boolean, "noSpuriousText": boolean, "issues": string[]}',
         'Rules:',
-        '- noPeople: false if ANY person, human silhouette, or mannequin appears in Image 2.',
+        showcase
+          ? '- noPeople: false only if a person has deformed anatomy, wrong scale, or hides a door, window, column or arch. Natural people, cars, planting, decor, ceiling design and cladding are allowed.'
+          : '- noPeople: false if ANY person, human silhouette, or mannequin appears in Image 2.',
         '- openingsPreserved: false if doors, windows, or bays from Image 1 were walled over, removed, or invented.',
         '- roofConform: false if roof shape, pitch, parapet, or silhouette was invented or distorted (especially in sky/terrace areas).',
         '- roomCoherent: false if indoor furniture is placed outdoors or room usage contradicts reference.',

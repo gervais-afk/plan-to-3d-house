@@ -38,9 +38,12 @@ const Habitability = (() => {
     const warnings = [];
     const walls = Array.isArray(project?.walls) ? project.walls : [];
     const rooms = Array.isArray(project?.rooms) ? project.rooms : [];
-    const ceiling = Number(project?.config?.wallHeight) || 2.8;
-    if (ceiling < RULES.ceilingMin) {
-      warnings.push({ code: 'hauteur', level: 0, target: null, message: `Hauteur sous plafond de ${ceiling.toFixed(2).replace('.', ',')} m : moins de 2,40 m recommandés.` });
+    const LH = typeof LevelHeights !== 'undefined' ? LevelHeights : typeof require === 'function' ? require('./levelHeights.js') : null;
+    const own = LH.normalize(project?.config?.levelHeights) || {};
+    for (const level of new Set([0, ...LH.usedLevels(project).filter(lv => own[lv])])) {
+      const ceiling = LH.wallHeight(project?.config, level);
+      if (ceiling >= RULES.ceilingMin) continue;
+      warnings.push({ code: 'hauteur', level, target: null, message: `Hauteur sous plafond de ${ceiling.toFixed(2).replace('.', ',')} m : moins de 2,40 m recommandés.` });
     }
     const openings = [];
     for (const wall of walls) {

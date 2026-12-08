@@ -44,16 +44,16 @@
     "sha256": "4ec83002201993f8c91545da06948b784ccec471966d08a77caf42f84233d91c"
   },
   "residence-verandas : étage 1 avec fantôme du RDC": {
-    "calls": 1853,
-    "sha256": "e6ceeabc4717cac09853f36d408164d7052009a9cb90f1d4cd14af94c7b6f3b9"
+    "calls": 2720,
+    "sha256": "7c98a375583b824b8d80ca21af3bf6ce548c826eb17bac741eeecfbd182ed0e5"
   },
   "residence-verandas : étage 1 sans fantôme": {
-    "calls": 1766,
-    "sha256": "d2849f583696957b4de04c325d913636193172a200212d811ebbd580e75cf505"
+    "calls": 2580,
+    "sha256": "04b3ca919fc5749326b1fa4a6e262d5891a2132440b40db200f602a82d665865"
   },
   "maison-croquis : vue par défaut": {
-    "calls": 1622,
-    "sha256": "a7bae76507ae59afee543365c0fa8f89957890a0982d1ab4224bd554b992cf29"
+    "calls": 1440,
+    "sha256": "e11e28e60500712ef9b63ad6a6112827f8a03af2428a6b13c73e66d924f1bcd5"
   },
   "test-l : vue par défaut": {
     "calls": 570,

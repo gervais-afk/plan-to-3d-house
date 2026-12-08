@@ -100,6 +100,6 @@ test('Entrées vides/invalides et compatibilité navigateur sans module.exports'
   assert.ok(normalized.structure.lapLength < 12);
   assert.ok(C.reinforcedConcrete(rectangle, normalized.structure).steel.every(s => Number.isFinite(s.length) && s.length >= 0));
   const context = vm.createContext({});
-  vm.runInContext(fs.readFileSync(require.resolve('../js/costEstimate.js'), 'utf8') + '\nglobalThis.result = CostEstimate.estimate({});', context);
+  vm.runInContext(fs.readFileSync(require.resolve('../js/levelHeights.js'), 'utf8') + fs.readFileSync(require.resolve('../js/costEstimate.js'), 'utf8') + '\nglobalThis.result = CostEstimate.estimate({});', context);
   assert.equal(context.result.structure.concreteOrder, 0);
 });

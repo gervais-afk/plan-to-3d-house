@@ -15,6 +15,7 @@
  * Recherche documentaire menée avec NotebookLM (novembre 2026), valeurs vérifiées par l'utilisateur.
  */
 const CostEstimate = (() => {
+  const LH = typeof LevelHeights !== 'undefined' ? LevelHeights : typeof require === 'function' ? require('./levelHeights.js') : null;
   const SPEC = 'Spécifications techniques Plan / 3D (2026)';
   const SOURCES = [
     { label: 'LeFisk — Construire au Cameroun : prix au m², permis de bâtir (août 2026)', url: 'https://lefisk.cm/blog/construire-au-cameroun-prix-m2-permis-batir-etapes-guide' },
@@ -190,14 +191,21 @@ const CostEstimate = (() => {
   function reinforcedConcrete(project, input) {
     const s = structureSettings(input);
     const geometry = structuralGeometry(project);
-    const height = clamp(project?.config?.wallHeight, 0.1, 100, 2.8);
+    const levelHeight = level => clamp(LH.wallHeight(project?.config, level), 0.1, 100, 2.8);
     const totalLength = geometry.spans.reduce((sum, w) => sum + Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1]), 0);
     const footingLength = geometry.spans.filter(w => w.ext && w.level === s.foundationLevel)
       .reduce((sum, w) => sum + Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1]), 0);
     const columnCount = geometry.junctions.length;
+    // Poteaux regroupés par hauteur : chaque niveau a la sienne.
+    const columnsByHeight = new Map();
+    for (const node of geometry.junctions) {
+      const h = levelHeight(node.level);
+      columnsByHeight.set(h, (columnsByHeight.get(h) || 0) + 1);
+    }
+    const sumColumns = value => [...columnsByHeight].reduce((sum, [h, count]) => sum + value(h, count), 0);
     const volumes = {
       footings: footingLength * s.footingWidth * s.footingHeight,
-      columns: columnCount * s.columnWidth * s.columnDepth * height,
+      columns: sumColumns((h, count) => count * s.columnWidth * s.columnDepth * h),
       beams: 2 * totalLength * s.beamWidth * s.beamHeight
     };
     const concreteNet = Object.values(volumes).reduce((a, b) => a + b, 0);
@@ -234,10 +242,10 @@ const CostEstimate = (() => {
     };
     const stirrupLength = (b, h) => 2 * (b + h - 4 * s.cover - 2 * s.stirrupDiameter / 1000) + 2 * s.hookLength;
     const stirrups = length => Math.ceil(length / s.stirrupSpacing) + 1;
-    const columnStirrups = columnCount * stirrups(height);
+    const columnStirrups = sumColumns((h, count) => count * stirrups(h));
     const beamStirrups = 2 * runs.reduce((sum, length) => sum + stirrups(length), 0);
     const steel = [
-      { id: 'ha-12', diameter: 12, length: columnCount * longitudinal(height), price: s.ha12Price },
+      { id: 'ha-12', diameter: 12, length: sumColumns((h, count) => count * longitudinal(h)), price: s.ha12Price },
       { id: 'ha-10', diameter: 10, length: 2 * runs.reduce((sum, length) => sum + longitudinal(length), 0), price: s.ha10Price },
       { id: `ha-${s.stirrupDiameter}`, diameter: s.stirrupDiameter,
         length: columnStirrups * stirrupLength(s.columnWidth, s.columnDepth) + beamStirrups * stirrupLength(s.beamWidth, s.beamHeight), price: s.stirrupPrice }
@@ -252,6 +260,16 @@ const CostEstimate = (() => {
   const clamp = (value, min, max, fallback) => Math.min(max, Math.max(min, finite(value, fallback)));
   const pick = (table, key, fallback) => (Object.hasOwn(table, key) ? key : fallback);
   const bool = (value, fallback) => (typeof value === 'boolean' ? value : fallback);
+
+  /** Couverture déduite du modèle : une toiture en pente dessinée n'est pas une dalle. */
+  function defaultRoofType(project) {
+    const roofed = (project?.canopies || []).some(c => ['hip', 'gable', 'roof'].includes(c?.type));
+    return roofed || ['hip', 'gable'].includes(project?.config?.roofStyle) ? 'aluzinc' : DEFAULTS.roofType;
+  }
+  /** Réglages d'un projet : ceux saisis, complétés par ce que le modèle indique. */
+  function projectSettings(project, input = project?.estimate) {
+    return settings({ ...input, roofType: pick(ROOFS, input?.roofType, defaultRoofType(project)) });
+  }
 
   /** Réglages complets et bornés : toute valeur absente ou aberrante reprend sa valeur par défaut. */
   function settings(input = {}) {
@@ -415,10 +433,11 @@ const CostEstimate = (() => {
     const stairwells = Array.isArray(project?.stairwells) ? project.stairwells : [];
     if (stairwells.length === 0) return 0;
     
-    const wallHeight = Number(project?.config?.wallHeight) || 2.8;
     let exclusionArea = 0;
     
     for (const stairwell of stairwells) {
+      // L'escalier occupe le niveau situé sous la trémie.
+      const wallHeight = LH.wallHeight(project?.config, (Number(stairwell.level) || 1) - 1);
       // Dimensions de la trémie
       const width = Math.abs(stairwell.xMax - stairwell.xMin);
       const depth = Math.abs(stairwell.zMax - stairwell.zMin);
@@ -439,7 +458,6 @@ const CostEstimate = (() => {
   /** Quantités tirées de la géométrie : aucune hypothèse de prix ici. */
   function quantities(project) {
     const config = project?.config || {};
-    const wallHeight = Number(config.wallHeight) || 2.8;
     const walls = Array.isArray(project?.walls) ? project.walls : [];
     const rooms = Array.isArray(project?.rooms) ? project.rooms : [];
     const q = {
@@ -487,6 +505,7 @@ const CostEstimate = (() => {
       const grossLength = Math.hypot(wall.to[0] - wall.from[0], wall.to[1] - wall.from[1]);
       const netLength = netLengths.get(wall) || grossLength;
       
+      const wallHeight = LH.wallHeight(config, wall.level);
       const gross = grossLength * wallHeight;
       const net = netLength * wallHeight;
       
@@ -623,7 +642,7 @@ const CostEstimate = (() => {
   }
 
   function estimate(project, input) {
-    const s = settings(input);
+    const s = projectSettings(project, input);
     const q = quantities(project);
     // La référence de prix est basée sur la surface habitable NETTE (au nu intérieur,
     // sous-escalier < 1,80 m exclu) : c'est la vraie surface utile, conforme aux normes
@@ -867,7 +886,7 @@ const CostEstimate = (() => {
     };
   }
 
-  return { STRUCTURE_DEFAULTS, STRUCTURE_WARNINGS, structureSettings, structuralGeometry, reinforcedConcrete, steelKgPerMeter, PROFILES, STANDINGS, CITIES, TILES, ROOFS, LAND, VAT, DEFAULTS, SOURCES, EUR_PARITY_XAF, settings, quantities, priceRange, buildPhases, estimate, roomArea, roomAreaNet, deduplicateWallLengths, computeStairwellExclusion, formatXAF, toEUR, formatEUR, formatXAFWithEUR, bordereauCSV, sanityChecks };
+  return { STRUCTURE_DEFAULTS, STRUCTURE_WARNINGS, structureSettings, structuralGeometry, reinforcedConcrete, steelKgPerMeter, PROFILES, STANDINGS, CITIES, TILES, ROOFS, LAND, VAT, DEFAULTS, SOURCES, EUR_PARITY_XAF, settings, defaultRoofType, projectSettings, quantities, priceRange, buildPhases, estimate, roomArea, roomAreaNet, deduplicateWallLengths, computeStairwellExclusion, formatXAF, toEUR, formatEUR, formatXAFWithEUR, bordereauCSV, sanityChecks };
 })();
 
 if (typeof module !== 'undefined') module.exports = CostEstimate;

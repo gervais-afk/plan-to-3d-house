@@ -98,7 +98,7 @@
 
   const LEVEL_ARRAYS = ['walls', 'rooms', 'columns', 'canopies', 'furniture', 'stairwells'];
   function levelMeta(level) {
-    return { id: level, name: level === 0 ? 'Rez-de-chaussée' : `Étage ${level}`, elevation: level * (S.p && S.p.config.floorHeight || 3) };
+    return { id: level, name: level === 0 ? 'Rez-de-chaussée' : `Étage ${level}`, elevation: LevelHeights.floorElevation(S.p && S.p.config, level) };
   }
   function switchLevel(level, markDirty = false) {
     level = Number(level) || 0;
@@ -202,6 +202,7 @@
       emptyProject, levelMeta, wallLen, polyBounds, LEVEL_ARRAYS, cabinetArchitect: cabinetProfile.architect
     });
     S.levelData = levelData;
+    S.pendingPlanchesArchive = null; // des planches en attente ne suivent jamais un autre projet
     S.extras = extras;
     S.keepExtras = keepExtras && !!S.extras;
     S.p = p;
@@ -298,7 +299,9 @@
         const guess = typeof SheetClassifier !== 'undefined'
           ? SheetClassifier.classify({ text, fileName: file.name })
           : { type: 'autre', level: null, label: file.name, discipline: 'annexe', confidence: 'none', reasons: [], scale: '' };
+        const facadeArches = guess.type === 'facade' && typeof FacadeElements !== 'undefined' ? await FacadeElements.readFacadePage(page, window.pdfjsLib.OPS) : null;
         pages.push({
+          ...(facadeArches ? { facadeArches } : {}),
           name: file.name, page: n, total: pdf.numPages, width: raster.width, height: raster.height,
           paperMm: { w: base.width * 25.4 / 72, h: base.height * 25.4 / 72 },
           data, thumb: data, text, guess, type: guess.type, level: guess.level, label: guess.label,
@@ -318,11 +321,29 @@
    * - aucune supposition silencieuse : les pages douteuses ou en conflit sont marquées needsVerification.
    */
   function planPdfImport(pages) {
+    // Pour chaque niveau, on retient la page la plus sûre, pas la première venue : un dossier commence souvent
+    // par une page de garde ou un sommaire qui montre les plans en miniature. Ordre : titre du cartouche lu,
+    // puis indices concordants, puis échelle imprimée (planche CAO), puis quantité de texte vectoriel.
+    const RANG = { title: 3, likely: 2, low: 1, none: 0 };
+    const guesses = (pages || []).map((raw, idx) => raw.guess || (typeof SheetClassifier !== 'undefined'
+      ? SheetClassifier.classify({ text: raw.text || '', fileName: raw.name || '' })
+      : { type: raw.type || 'autre', level: raw.level ?? null, label: raw.label || `Page ${idx + 1}`, discipline: 'annexe', confidence: 'none', reasons: [], scale: '' }));
+    const note = idx => {
+      const g = guesses[idx];
+      return [RANG[g.confidence] || 0, g.scale ? 1 : 0, Math.min(String(pages[idx].text || '').length, 5000)];
+    };
+    const meilleure = new Map();
+    (pages || []).forEach((raw, idx) => {
+      const g = guesses[idx];
+      const type = raw.type || g.type, level = raw.level !== undefined ? raw.level : g.level;
+      if (type !== 'distribution' || !Number.isInteger(level) || level < 0 || level > 1) return;
+      const prev = meilleure.get(level);
+      const a = note(idx), b = prev === undefined ? null : note(prev);
+      if (!b || a[0] > b[0] || (a[0] === b[0] && (a[1] > b[1] || (a[1] === b[1] && a[2] > b[2])))) meilleure.set(level, idx);
+    });
     const claimedLevels = new Set();
     return (pages || []).map((raw, idx) => {
-      const guess = raw.guess || (typeof SheetClassifier !== 'undefined'
-        ? SheetClassifier.classify({ text: raw.text || '', fileName: raw.name || '' })
-        : { type: raw.type || 'autre', level: raw.level ?? null, label: raw.label || `Page ${idx + 1}`, discipline: 'annexe', confidence: 'none', reasons: [], scale: '' });
+      const guess = guesses[idx];
       const type = raw.type || guess.type || 'autre';
       const level = raw.level !== undefined ? raw.level : guess.level;
       let action = 'reference';
@@ -331,14 +352,14 @@
       let verifyReason = needsVerification ? 'Type ou niveau incertain — à vérifier' : '';
 
       if (type === 'distribution' && Number.isInteger(level) && level >= 0 && level <= 1) {
-        if (!claimedLevels.has(level)) {
+        if (meilleure.get(level) === idx && !claimedLevels.has(level)) {
           claimedLevels.add(level);
           action = 'level';
           targetLevel = level;
         } else {
           action = 'reference';
           needsVerification = true;
-          verifyReason = `Doublon détecté pour le niveau ${level} — à vérifier`;
+          verifyReason = `Autre plan du niveau ${level} : la page ${(pages[meilleure.get(level)] || {}).page || meilleure.get(level) + 1}, plus sûre, est retenue — à vérifier`;
         }
       } else if (type === 'distribution' && (level === null || level === undefined)) {
         action = 'reference';
@@ -363,6 +384,92 @@
   }
 
   /**
+   * Archive le PDF source et ses pages dans projects/<slug>/planches, par paquets : un dossier complet
+   * (PDF de 30 Mo + 30 pages rendues) dépasse ce qu'une seule requête peut porter. Le premier paquet porte
+   * le PDF, les suivants citent le même PDF (sourcePdf).
+   * @returns {Promise<{ savedByPage: Map, savedPlanches: object[], failed: number, reason: string, notFound: boolean }>}
+   */
+  async function archivePlanches({ slug, pages, pdfPayload, name, fetchFn }) {
+    const savedByPage = new Map();
+    const savedPlanches = [];
+    const paquets = [];
+    let courant = [], poids = 0;
+    for (const p of pages) {
+      const taille = String(p.data || p.image || '').length;
+      if (courant.length && (courant.length >= 10 || poids + taille > 14 * 1024 * 1024)) { paquets.push(courant); courant = []; poids = 0; }
+      courant.push(p); poids += taille;
+    }
+    if (courant.length) paquets.push(courant);
+    let sourcePdf = null, failed = 0, reason = '', notFound = false;
+    for (const paquet of paquets) {
+      if (failed || (savedPlanches.length && !sourcePdf)) { failed += paquet.length; continue; }
+      try {
+        const response = await fetchFn(`api/projects/${encodeURIComponent(slug)}/planches`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name,
+            ...(sourcePdf ? { sourcePdf } : { pdf: pdfPayload }),
+            pages: paquet.map(p => ({
+              page: p.page,
+              total: p.total,
+              image: p.data || p.image,
+              width: p.width,
+              height: p.height,
+              paperMm: p.paperMm || null,
+              text: p.text || '',
+              ...(p.facadeArches ? { facadeArches: p.facadeArches } : {}),
+              guess: p.guess,
+              type: p.action === 'level' ? 'distribution' : p.type,
+              level: p.action === 'level' ? p.targetLevel : p.level,
+              scale: p.scale || p.guess?.scale || '',
+              label: p.label,
+              include: true,
+              replaceGenerated: p.action === 'level'
+            }))
+          })
+        });
+        if (response && response.ok) {
+          const payload = await response.json().catch(() => ({}));
+          if (Array.isArray(payload.items)) {
+            savedPlanches.push(...payload.items);
+            payload.items.forEach((saved, idx) => {
+              const srcPage = paquet[idx];
+              if (srcPage) savedByPage.set(srcPage.page, saved);
+            });
+            sourcePdf = sourcePdf || payload.items[0]?.sourcePdf || null;
+            if (!sourcePdf) reason = 'PDF source non retourné par le serveur';
+          }
+        } else if (response) {
+          failed += paquet.length;
+          notFound = response.status === 404;
+          reason = notFound ? 'projet introuvable sur le serveur' : (await response.json().catch(() => ({}))).error || `erreur ${response.status}`;
+        }
+      } catch (err) {
+        // Mode hors-ligne : l'affectation locale continue, mais l'architecte est prévenu.
+        failed += paquet.length;
+        reason = err?.message || 'serveur injoignable';
+      }
+    }
+    return { savedByPage, savedPlanches, failed, reason, notFound };
+  }
+
+  /** Après le premier enregistrement d'un projet neuf : archive les planches importées avant. */
+  async function flushPendingPlanches(slug, fetchFn = typeof fetch === 'function' ? fetch : null) {
+    const pending = S.pendingPlanchesArchive;
+    if (!pending || !slug || !fetchFn) return null;
+    S.pendingPlanchesArchive = null;
+    const res = await archivePlanches({ slug, pages: pending.pages, pdfPayload: pending.pdfPayload, name: pending.name, fetchFn });
+    if (res.failed) {
+      if (res.notFound) S.pendingPlanchesArchive = pending;
+      toast(`${res.failed} planche${res.failed > 1 ? 's' : ''} non archivée${res.failed > 1 ? 's' : ''} : ${res.reason}.`, true);
+    } else {
+      toast(`${res.savedPlanches.length} planches du PDF archivées dans le projet.`);
+    }
+    return res;
+  }
+
+  /**
    * Applique la sélection issue de la galerie PDF multi-pages :
    * - affecte chaque plan de distribution à son niveau dans config.planImages (et config.planImage pour le niveau actif) ;
    * - enregistre les planches de référence (et le PDF source) via POST api/projects/:slug/planches (Lot 3).
@@ -375,48 +482,22 @@
 
     let savedByPage = new Map();
     let savedPlanches = [];
+    let archiveWarning = '';
     const slug = slugify(S.p?.meta?.slug || S.p?.meta?.name || '');
     const toArchive = selected; // Archive le PDF d'origine + toutes les pages retenues (niveaux + références)
     if (toArchive.length && fetchFn && slug) {
       const pdfPayload = pdfDataUrl || (file ? await fileToDataUrl(file).catch(() => null) : null);
       if (pdfPayload) {
-        try {
-          const response = await fetchFn(`api/projects/${encodeURIComponent(slug)}/planches`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              name: file?.name || toArchive[0]?.name || 'dossier.pdf',
-              pdf: pdfPayload,
-              pages: toArchive.map(p => ({
-                page: p.page,
-                total: p.total,
-                image: p.data || p.image,
-                width: p.width,
-                height: p.height,
-                paperMm: p.paperMm || null,
-                text: p.text || '',
-                guess: p.guess,
-                type: p.action === 'level' ? 'distribution' : p.type,
-                level: p.action === 'level' ? p.targetLevel : p.level,
-                scale: p.scale || p.guess?.scale || '',
-                label: p.label,
-                include: true,
-                replaceGenerated: p.action === 'level'
-              }))
-            })
-          });
-          if (response && response.ok) {
-            const payload = await response.json().catch(() => ({}));
-            if (Array.isArray(payload.items)) {
-              savedPlanches = payload.items;
-              payload.items.forEach((saved, idx) => {
-                const srcPage = toArchive[idx];
-                if (srcPage) savedByPage.set(srcPage.page, saved);
-              });
-            }
-          }
-        } catch {
-          // Mode hors-ligne ou projet non encore enregistré sur disque : l'affectation locale continue.
+        const name = file?.name || toArchive[0]?.name || 'dossier.pdf';
+        const res = await archivePlanches({ slug, pages: toArchive, pdfPayload, name, fetchFn });
+        savedByPage = res.savedByPage;
+        savedPlanches = res.savedPlanches;
+        if (res.notFound && !res.savedPlanches.length) {
+          // Projet neuf, pas encore enregistré : les planches attendent le premier enregistrement.
+          S.pendingPlanchesArchive = { pages: toArchive, pdfPayload, name };
+          archiveWarning = `les ${toArchive.length} planches seront archivées au premier enregistrement du projet (Ctrl+S).`;
+        } else if (res.failed) {
+          archiveWarning = `${res.failed} planche${res.failed > 1 ? 's' : ''} non archivée${res.failed > 1 ? 's' : ''} dans le projet : ${res.reason}.`;
         }
       }
     }
@@ -476,7 +557,7 @@
 
     refreshPanel();
     draw();
-    return { levels, references, savedPlanches, toVerify };
+    return { levels, references, savedPlanches, toVerify, archiveWarning };
   }
 
   function openPdfImportDialog(file, pages) {
@@ -595,7 +676,8 @@
           const nLevels = Object.keys(result.levels).length;
           const nRefs = result.references.length;
           dlg.close();
-          toast(`PDF importé : ${nLevels} niveau${nLevels > 1 ? 'x' : ''} affecté${nLevels > 1 ? 's' : ''}, ${nRefs} planche${nRefs > 1 ? 's' : ''} en référence.`);
+          // Un archivage manqué est dit en clair, sans masquer l'import des niveaux qui, lui, a réussi.
+          toast(`PDF importé : ${nLevels} niveau${nLevels > 1 ? 'x' : ''} affecté${nLevels > 1 ? 's' : ''}, ${nRefs} planche${nRefs > 1 ? 's' : ''} en référence.${result.archiveWarning ? ` Attention : ${result.archiveWarning}` : ''}`, !!result.archiveWarning);
         } catch (err) {
           status.textContent = `Import impossible : ${err.message}`;
           applyBtn.disabled = false;
@@ -730,11 +812,11 @@
       S.p.stairwells.push(opening);
       select({ kind: 'stairwell', obj: opening });
     } else if (S.tool === 'slab') {
-      const c = { name: 'Auvent', type: 'slab', level: S.activeLevel, xMin, xMax, zMin, zMax, y: S.p.config.wallHeight, thick: 0.18, color: '#f1eee8' };
+      const c = { name: 'Auvent', type: 'slab', level: S.activeLevel, xMin, xMax, zMin, zMax, y: LevelHeights.wallHeight(S.p.config, S.activeLevel), thick: 0.18, color: '#f1eee8' };
       S.p.canopies.push(c);
       select({ kind: 'canopy', obj: c });
     } else {
-      const c = { name: 'Pergola', type: 'pergola', level: S.activeLevel, xMin, xMax, zMin, zMax, y: S.p.config.wallHeight, slat: 0.08, gap: 0.3, color: '#5a4a3a' };
+      const c = { name: 'Pergola', type: 'pergola', level: S.activeLevel, xMin, xMax, zMin, zMax, y: LevelHeights.wallHeight(S.p.config, S.activeLevel), slat: 0.08, gap: 0.3, color: '#5a4a3a' };
       S.p.canopies.push(c);
       select({ kind: 'canopy', obj: c });
     }
@@ -1026,6 +1108,7 @@
     allLevelItems('columns').forEach(c => { c.x = r2(c.x + dx); c.z = r2(c.z + dz); });
     ['canopies', 'stairwells'].forEach(key => allLevelItems(key).forEach(c => { c.xMin = r2(c.xMin + dx); c.xMax = r2(c.xMax + dx); c.zMin = r2(c.zMin + dz); c.zMax = r2(c.zMax + dz); }));
     allLevelItems('furniture').forEach(f => { f.x = r2(f.x + dx); f.z = r2(f.z + dz); });
+    if (typeof FacadeElements !== 'undefined') FacadeElements.translate(p, dx, dz);
     // Le parcours suit la maison : sans ce décalage, les caméras enregistrées resteraient à côté des murs.
     (p.tourWaypoints || []).forEach(wp => {
       for (const key of ['pos', 'look']) if (Array.isArray(wp[key])) wp[key] = [r2(wp[key][0] + dx), wp[key][1], r2(wp[key][2] + dz)];
@@ -1057,7 +1140,11 @@
   });
   function setSaveState(message, error = false) { return projectSaving.setSaveState(message, error); }
   function downloadProject() { return projectSaving.downloadProject(); }
-  function save() { return projectSaving.save(); }
+  async function save() {
+    const slug = await projectSaving.save();
+    if (slug && S.pendingPlanchesArchive) await flushPendingPlanches(slug);
+    return slug;
+  }
   function openDialog() { return projectSaving.openDialog(); }
 
   let toastTimer = null;
@@ -1067,7 +1154,7 @@
     t.style.background = warn ? '#b45309' : '';
     t.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.classList.remove('show'), 3200);
+    toastTimer = setTimeout(() => t.classList.remove('show'), warn ? 7000 : 3200); // un avertissement doit avoir le temps d'être lu
   }
 
   // ---------------------------------------------------------------------------
@@ -1375,5 +1462,5 @@
   // API interne pour les modules complémentaires (lecture IA, caméras, vue 3D temps réel…)
   const addOverlayRenderer = fn => { if (typeof fn === 'function') customOverlays.push(fn); };
   const addCanvasClickHandler = fn => { if (typeof fn === 'function') customClickHandlers.push(fn); };
-  window.EditorAPI = { S, commit, refreshPanel, draw, toast, fitView, setTool, setPanelTab, select, switchLevel, loadProject, openProjectBySlug, loadStarterTemplate, autoFurnishRooms, projectPanel, openProjectInfoDialog, planPdfImport, applyPdfImportSelection, finishRectification, finishScaleControl, restoreOriginalPlanImage, setReviewOverlay, focusWorldPoint, addOverlayRenderer, addCanvasClickHandler, toScreen, toWorld, nearestWall, FURNITURE, OPENINGS, wallLen, projectOnWall, slugify, r2, round, allLevelItems, toProjectJson };
+  window.EditorAPI = { S, commit, refreshPanel, draw, toast, fitView, setTool, setPanelTab, select, switchLevel, loadProject, openProjectBySlug, loadStarterTemplate, autoFurnishRooms, projectPanel, openProjectInfoDialog, planPdfImport, applyPdfImportSelection, flushPendingPlanches, finishRectification, finishScaleControl, restoreOriginalPlanImage, setReviewOverlay, focusWorldPoint, addOverlayRenderer, addCanvasClickHandler, toScreen, toWorld, nearestWall, FURNITURE, OPENINGS, wallLen, projectOnWall, slugify, r2, round, allLevelItems, toProjectJson };
 })();

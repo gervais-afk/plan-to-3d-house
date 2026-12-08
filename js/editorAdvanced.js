@@ -13,7 +13,11 @@
   // =====================================================================
 
   function getProject() {
-    // Récupère le projet actuel depuis l'état global de l'éditeur
+    // Projet complet tel que l'éditeur l'enregistre (tous niveaux).
+    if (typeof window !== 'undefined' && window.EditorAPI?.toProjectJson) {
+      const project = window.EditorAPI.toProjectJson();
+      return { ...project, name: project.name || project.meta?.name || 'Projet' };
+    }
     if (typeof window !== 'undefined' && window.EDITOR_STATE) {
       return window.EDITOR_STATE;
     }

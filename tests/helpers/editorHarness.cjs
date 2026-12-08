@@ -295,6 +295,7 @@ function createEditorSandbox({ realHouseAuto = false, furniture2d = false, panel
   };
   sandbox.globalThis = sandbox;
 
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'js', 'levelHeights.js'), 'utf8'), sandbox, { filename: 'js/levelHeights.js' });
   const coreCode = fs.readFileSync(path.join(ROOT, 'js', 'houseDataCore.js'), 'utf8');
   vm.runInNewContext(coreCode, sandbox, { filename: 'js/houseDataCore.js' });
   if (realHouseAuto) {

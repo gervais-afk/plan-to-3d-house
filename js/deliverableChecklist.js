@@ -13,6 +13,13 @@
   function resolveDep(overrides, key, globalName, relPath) {
     if (overrides && overrides[key]) return overrides[key];
     if (root && root[globalName]) return root[globalName];
+    // Les modules « const X = … » ne sont pas sur window : on les lit par leur nom.
+    const lexical = {
+      PdfIdentity: () => (typeof PdfIdentity !== 'undefined' ? PdfIdentity : null),
+      DeliverableGate: () => (typeof DeliverableGate !== 'undefined' ? DeliverableGate : null),
+      FacadeElements: () => (typeof FacadeElements !== 'undefined' ? FacadeElements : null)
+    }[globalName]?.();
+    if (lexical) return lexical;
     if (typeof require === 'function' && relPath) {
       try { return require(relPath); } catch { return null; }
     }
@@ -85,9 +92,12 @@
     else if (!hasExtWall) modelMissing.push('Aucun mur extérieur identifié.');
     if (!rooms.length) modelMissing.push('Aucune pièce définie.');
     if (walls.length && !hasDoor) modelMissing.push('Aucune porte placée dans la maquette.');
+    const Facade = resolveDep(deps, 'FacadeElements', 'FacadeElements', './facadeElements.js');
+    const facadeAudit = Facade ? Facade.audit(safeProject, savedPlanches) : { messages: [] };
+    if (walls.length) modelMissing.push(...facadeAudit.messages);
     const modelStatus = !walls.length && !rooms.length
       ? 'todo'
-      : (walls.length > 0 && hasExtWall && rooms.length > 0 && hasDoor ? 'done' : 'partial');
+      : (walls.length > 0 && hasExtWall && rooms.length > 0 && hasDoor && !facadeAudit.messages.length ? 'done' : 'partial');
     const modelStep = {
       id: 'model',
       index: 2,

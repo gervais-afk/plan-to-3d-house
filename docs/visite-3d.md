@@ -63,7 +63,7 @@ Tests automatisés : `node --test tests/*.cjs`.
 
 ## Projets à étage (R+1)
 
-Les projets peuvent déclarer `level: 0` (RDC) ou `level: 1` (étage) sur les murs, ouvertures, pièces et meubles. `config.floorHeight` définit la hauteur entre niveaux ; `stairwells` décrit les trémies. Une dalle intermédiaire est produite sous les pièces de l'étage. L'éditeur propose les onglets **RDC / Étage 1** et l'outil **Trémie**. La coupe C tient compte de la hauteur totale, et X sépare la dalle et les éléments de toiture compatibles.
+Les projets peuvent déclarer `level: 0` (RDC) ou `level: 1` (étage) sur les murs, ouvertures, pièces et meubles. `config.floorHeight` définit la hauteur entre niveaux (un niveau listé dans `config.levelHeights` vaut sa hauteur propre + la dalle) ; `stairwells` décrit les trémies. Une dalle intermédiaire est produite sous les pièces de l'étage. L'éditeur propose les onglets **RDC / Étage 1** et l'outil **Trémie**. La coupe C tient compte de la hauteur totale, et X sépare la dalle et les éléments de toiture compatibles.
 
 ## Exporter une visite en vidéo (local et sans IA)
 
@@ -74,6 +74,24 @@ Les clips Image-to-Video sont générés depuis **📷 Rendus HD → 🎞 Géné
 La source locale est transmise comme image intégrée. La documentation OpenRouter recommande une image d’entrée en HTTPS publiquement accessible ; si votre compte/fournisseur refuse les données intégrées, définissez `OPENROUTER_PUBLIC_BASE_URL` dans l’environnement du serveur sur l’URL HTTPS publique de cette application (racine contenant `assets/`) puis redémarrez-le. Ne rendez pas public un hébergement local sans en comprendre les implications de sécurité.
 
 Dans la galerie, la capture MediaRecorder est identifiée par **🎥 Capture 3D locale**, les clips photoréalistes par **✨ Rendu IA**. Pour les images, Gemini est estimé à environ 0,068 $ par rendu. MAI-Image 2.7 Flash est facturé au jeton (tarifs affichés avant confirmation) ; son total dépend du volume d’entrée et de sortie. La lecture IA du plan affiche également son estimation et demande confirmation avant l’appel.
+
+## Séquence pour l’IA : passes Clay et profondeur, vidéo guidée par la profondeur
+
+**🎞 Séquence pour l’IA** rend le parcours image par image, à cadence exacte, en segments de 5 à 10 s, dans `projects/<projet>/generated/sequences/seq-…/seg-XX/` :
+
+- `color/` : rendu de la maquette (JPEG) ;
+- `depth/` : profondeur linéaire, proche = blanc (convention ControlNet « depth ») ;
+- `edges/` : arêtes de la géométrie, blanc sur noir ;
+- `clay/` (case à cocher) : maquette blanche mate sous un éclairage de studio propre à la passe (les lampes de la scène sont éteintes le temps du rendu, sinon le plâtre sature). Référence de volumes pour un outil externe ou un contrôle visuel.
+
+**Pourquoi la profondeur plutôt qu’une image de départ et d’arrivée ?** Un modèle « image vers vidéo » invente tout ce qui se passe entre deux poses : dans un virage de couloir, un mur peut se tordre. Avec la profondeur de *chaque* image en contrôle, la géométrie est imposée image par image ; le modèle ne génère que la matière et la lumière.
+
+**Relais intégré (fal.ai).** Une fois la séquence rendue avec la passe profondeur, le bloc **Vidéo IA guidée par la profondeur** affiche un devis par segment puis, après confirmation, envoie chaque segment : FFmpeg assemble `depth/` en MP4 (`seg-XX/depth.mp4`), le serveur le soumet avec la première image couleur en référence de matières et le prompt du segment (`sequence.json`), suit la tâche et télécharge `seg-XX/ia-profondeur.mp4`. Routes : `GET /api/sequence-depth-video/quote`, `POST /api/sequence-depth-video`, `GET /api/sequence-depth-video` (`server/routes/depthVideo.js`). Clé : `FAL_KEY` ou fichier `fal.key` à la racine (voir INSTALLATION-CABINET.md).
+
+- Modèle par défaut `fal-ai/wan-vace-14b/depth` (720p, environ 0,08 $ par seconde comptée à 16 images/s, soit ≈ 0,60 $ pour 5 s à 24 i/s). **fal annonce son retrait le 4 janvier 2027** : définissez alors `FAL_DEPTH_MODEL` sur un modèle équivalent qui accepte une vidéo de profondeur en `video_url` (le « H3 Max Recast » suggéré par fal remplace des personnages, ce n’est pas un équivalent).
+- Un segment doit compter de 17 à 241 images (limites du modèle) ; un second envoi est refusé tant que le premier n’est pas terminé.
+- Durées de génération : plusieurs minutes par segment en 720p ; le suivi reprend si l’on rouvre la boîte.
+- La première image couleur sert de référence de matières. Elle était noire en intérieur jusqu’au 8 décembre 2026 : le ciel d’environnement (`js/realism.js`) était une `ShaderMaterial` que le PMREM de Three r128 transformait en carte invalide, ce qui noircissait tous les matériaux PBR, visite comprise. Il est désormais porté par des couleurs de sommets.
 
 ## Réalisme 3D interne et fidélité des rendus IA
 
@@ -95,3 +113,9 @@ Avec `node serve.js`, `/?project=<dossier>` ouvre la couverture du projet. **Dé
 Les liens directs `index.html?project=<dossier>` et les liens d’étape, de variante ou de validation existants ouvrent toujours la visite. En mode privé, le projet et les médias restent limités au périmètre de la session.
 
 La couverture lit le nom, la description et la géométrie de `project.json`. Elle utilise les premières images publiées dans le manifeste de la galerie, ou les captures de maquette disponibles. Sans rendu, elle dessine un aperçu du plan en SVG sans lancer Three.js. Pour optimiser un rendu de couverture, placez un WebP facultatif à côté du fichier publié : `facade.jpg` → `facade-apercu.webp` dans `generated/images/`. Les polices locales Manrope et Source Serif 4 sont fournies sous leurs licences OFL respectives dans `assets/fonts/`.
+
+## Arcs et éléments de façade
+
+La liste `facade` du projet contient les arcs (`kind: "arch"`) et les volumes libres (`kind: "solid"` : pignon, colonnes, balcon). `js/facadeElements.js` les dessine dans la visite et dans la vue 3D de l’éditeur, et les conserve à l’enregistrement.
+
+À l’import d’une façade PDF vectorielle, les arcs sont comptés. Le contrôle des livrables signale un arc absent de la maquette, et toute façade scannée à vérifier à l’œil. Les arcs ne sont pas placés automatiquement.

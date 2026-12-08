@@ -126,7 +126,7 @@ class ClientFeedback {
     if (!hit) { this.prompt.textContent = 'Aucun mur ni sol visible à cet endroit. Réessayez.'; return; }
     const { hs } = this.tools;
     const { x, y, z } = hit.point;
-    const level = Math.max(0, Math.floor((y + 0.025) / HOUSE_DATA.config.floorHeight));
+    const level = LevelHeights.levelAt(HOUSE_DATA.config, y + 0.025);
     const sameLevel = HOUSE_DATA.rooms.filter(room => room.level === level);
     const offsets = [[0, 0], [0.26, 0], [-0.26, 0], [0, 0.26], [0, -0.26], [0.36, 0.36], [-0.36, 0.36], [0.36, -0.36], [-0.36, -0.36]];
     const room = hit.object.userData.room || offsets.map(([dx, dz]) => sameLevel.find(r => roomContains(r, x + dx, z + dz))).find(Boolean);

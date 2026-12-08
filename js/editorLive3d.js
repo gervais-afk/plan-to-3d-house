@@ -590,8 +590,6 @@
       disposeGroup(modelRoot);
       furnPickables = [];
 
-      const wallH = Number(S.p.config?.wallHeight) || 2.8;
-      const floorH = Number(S.p.config?.floorHeight) || 3.0;
       const extWallMat = new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.78 });
       const intWallMat = new THREE.MeshStandardMaterial({ color: 0xeae6de, roughness: 0.84 });
       const glassMat = new THREE.MeshStandardMaterial({ color: 0x9ac6dc, roughness: 0.1, metalness: 0.15, transparent: true, opacity: 0.34 });
@@ -606,7 +604,8 @@
       levelsToDraw.forEach(lvl => {
         const ld = S.levelData?.[lvl];
         if (!ld) return;
-        const y0 = lvl * floorH;
+        const y0 = LevelHeights.floorElevation(S.p.config, lvl);
+        const wallH = LevelHeights.wallHeight(S.p.config, lvl);
 
         // Sols des pièces
         (ld.rooms || []).forEach(r => {
@@ -741,6 +740,9 @@
         });
       });
 
+      // Arcs, pignons et balcons de façade, tels qu'enregistrés dans le projet
+      if (typeof FacadeElements !== 'undefined') FacadeElements.meshes(THREE, S.p).forEach(mesh => modelRoot.add(mesh));
+
       // Cadre automatiquement la cible si le projet vient d'être chargé
       if (isFinite(minX) && !orbit._userMoved) {
         orbit.target.set((minX + maxX) / 2, 0.9, (minZ + maxZ) / 2);
@@ -754,7 +756,7 @@
       if (!active || !ghostGroup || !THREE) return;
       disposeGroup(ghostGroup);
       if (!previewItem) return;
-      const lvlY = (window.EditorAPI?.S?.activeLevel || 0) * (Number(window.EditorAPI?.S?.p?.config?.floorHeight) || 3);
+      const lvlY = LevelHeights.floorElevation(window.EditorAPI?.S?.p?.config, window.EditorAPI?.S?.activeLevel || 0);
       const mesh = buildFurnitureMesh3D(THREE, previewItem, { ghost: true });
       mesh.position.y += lvlY;
       ghostGroup.add(mesh);
@@ -787,11 +789,14 @@
       return JSON.stringify([
         S.activeLevel,
         S.p.config?.wallHeight,
+        S.p.config?.floorHeight,
+        S.p.config?.levelHeights,
         S.levelData?.[0]?.walls,
         S.levelData?.[0]?.rooms,
         S.levelData?.[0]?.furniture,
         S.levelData?.[0]?.columns,
         S.levelData?.[0]?.canopies,
+        S.p.facade,
         S.levelData?.[1]?.walls,
         S.levelData?.[1]?.rooms,
         S.levelData?.[1]?.furniture,

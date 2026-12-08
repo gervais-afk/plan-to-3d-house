@@ -213,7 +213,7 @@ class HouseScene {
   }
 
   levelOffset(level = 0) {
-    return Math.max(0, Number(level) || 0) * (Number(HOUSE_DATA.config.floorHeight) || 3);
+    return LevelHeights.floorElevation(HOUSE_DATA.config, level);
   }
 
   getPbrMaps(texture, cacheKey) {
@@ -279,6 +279,15 @@ class HouseScene {
 
   // Occlusion ambiante architecturale douce en pied de mur (0–18 cm) et jonction plafond (22 cm)
   applyWallContactAO(material, floorHeight, wallHeight) {
+    // Niveaux de hauteurs différentes : sol et plafond du niveau choisis par altitude, dans le shader.
+    const cfg = HOUSE_DATA.config;
+    const perLevel = LevelHeights.normalize(cfg.levelHeights)
+      ? LevelHeights.usedLevels(HOUSE_DATA).map(lv => [LevelHeights.floorElevation(cfg, lv), LevelHeights.wallHeight(cfg, lv)].map(v => v.toFixed(3)))
+      : [];
+    const levelGlsl = perLevel.length
+      ? 'float _wh = uWallH; float _wy = max(vWallWorldY, 0.0); float _wf = 0.0;\n' +
+        perLevel.map(([y, h]) => `if (_wy >= ${y} - 0.001) { _wf = ${y}; _wh = ${h}; }\n`).join('') + '_wy -= _wf;\n'
+      : 'float _wh = uWallH; float _wy = mod(max(vWallWorldY, 0.0), uWallFloorH);\n';
     if (!material || typeof material !== 'object') return material;
     const fh = Math.max(2.4, Number(floorHeight) || 3.0);
     const wh = Math.max(2.0, Number(wallHeight) || 2.8);
@@ -291,13 +300,13 @@ class HouseScene {
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', '#include <common>\nuniform float uWallFloorH;\nuniform float uWallH;\nvarying float vWallWorldY;')
         .replace('#include <dithering_fragment>',
-          'float _wy = mod(max(vWallWorldY, 0.0), uWallFloorH);\n' +
+          levelGlsl +
           'float _aoBot = mix(0.89, 1.0, smoothstep(0.0, 0.18, _wy));\n' +
-          'float _aoTop = mix(0.92, 1.0, smoothstep(0.0, 0.22, max(0.0, uWallH - _wy)));\n' +
+          'float _aoTop = mix(0.92, 1.0, smoothstep(0.0, 0.22, max(0.0, _wh - _wy)));\n' +
           'gl_FragColor.rgb *= (_aoBot * _aoTop);\n' +
           '#include <dithering_fragment>');
     };
-    material.customProgramCacheKey = () => `wall-ao-${fh.toFixed(2)}-${wh.toFixed(2)}`;
+    material.customProgramCacheKey = () => `wall-ao-${fh.toFixed(2)}-${wh.toFixed(2)}-${perLevel.join('/')}`;
     return material;
   }
 
@@ -395,7 +404,16 @@ class HouseScene {
       mesh.rotation.x = -Math.PI / 2; mesh.position.set(0, -0.2, 0); mesh.castShadow = true; mesh.receiveShadow = true; mesh.visible = false;
       this.scene.add(mesh); this.foundationMeshes.push(mesh);
     });
-    (HOUSE_DATA.rooms || []).filter(room => Number(room.level) > 0).forEach(room => {
+    // Dalle d'étage : sous chaque pièce de l'étage ET au-dessus de chaque pièce fermée de l'étage inférieur.
+    // Un espace oublié à l'étage (dégagement non dessiné) ne laisse ainsi plus de trou au plafond du dessous.
+    const OPEN = /terrasse|balcon|v[ée]randa|porche|perron|cour|jardin|all[ée]e|pergola|auvent/i;
+    const levels = new Set((HOUSE_DATA.rooms || []).map(r => Number(r.level) || 0));
+    const slabRooms = [
+      ...(HOUSE_DATA.rooms || []).filter(room => Number(room.level) > 0),
+      ...(HOUSE_DATA.rooms || []).filter(room => levels.has((Number(room.level) || 0) + 1) && !OPEN.test(room.name || ''))
+        .map(room => ({ ...room, level: (Number(room.level) || 0) + 1, slabOnly: true }))
+    ];
+    slabRooms.forEach(room => {
       const b = room.bounds, corners = room.poly || [[b.xMin,b.zMin],[b.xMax,b.zMin],[b.xMax,b.zMax],[b.xMin,b.zMax]];
       const shape = new THREE.Shape();
       corners.forEach((p, i) => i ? shape.lineTo(p[0], -p[1]) : shape.moveTo(p[0], -p[1]));
@@ -420,16 +438,16 @@ class HouseScene {
   // MURS PROCÉDURAUX AVEC OUVERTURES MULTIPLES
   // ---------------------------------------------------------------------------
   createWalls() {
-    const H = HOUSE_DATA.config.wallHeight;
-    const floorH = Number(HOUSE_DATA.config.floorHeight) || Math.max(H + 0.18, 3.0);
+    const baseH = LevelHeights.wallHeight(HOUSE_DATA.config, 0);
+    const floorH = LevelHeights.storeyHeight(HOUSE_DATA.config, 0);
 
     const wallTexture = this.getWallTexture();
     const wallPbr = this.getPbrMaps(wallTexture, 'plaster');
     this.wallPBRMaterial = this.applyWallContactAO(
       new THREE.MeshStandardMaterial({ color: 0xffffff, map: wallTexture, normalMap: wallPbr.normalMap, roughnessMap: wallPbr.roughnessMap, normalScale: new THREE.Vector2(0.09, 0.09), roughness: 0.84, metalness: 0.0 }),
-      floorH, H
+      floorH, baseH
     );
-    this.facadeMaterial = this.applyWallContactAO(this.wallPBRMaterial.clone(), floorH, H);
+    this.facadeMaterial = this.applyWallContactAO(this.wallPBRMaterial.clone(), floorH, baseH);
     this.facadeMaterial.userData.keepBatch = true;
     this.inkEdgeMaterial = new THREE.LineBasicMaterial({ color: 0x11161d });
     this.glassMaterial = new THREE.MeshPhysicalMaterial({
@@ -445,6 +463,7 @@ class HouseScene {
       if (!w.length) return;
       const side = w.type === 'ext' ? HouseAuto.exteriorSide(HOUSE_DATA, w, bb) : 0;
       const levelY = this.levelOffset(w.level);
+      const H = LevelHeights.wallHeight(HOUSE_DATA.config, w.level);
       const p1 = new THREE.Vector2(w.from[0], w.from[1]);
       const dir = new THREE.Vector2(w.to[0] - w.from[0], w.to[1] - w.from[1]).normalize();
       const angle = Math.atan2(dir.y, dir.x);
@@ -629,9 +648,9 @@ class HouseScene {
   // COLONNES DU PORCHE & POTEAU DE TERRASSE
   // ---------------------------------------------------------------------------
   createColumns() {
-    const H = HOUSE_DATA.config.wallHeight;
     this.columnMaterial = new THREE.MeshStandardMaterial({ color: 0xf2eee6, roughness: 0.7 });
     (HOUSE_DATA.columns || []).forEach(c => {
+      const H = LevelHeights.wallHeight(HOUSE_DATA.config, c.level);
       const baseH = 0.15, capH = 0.15, levelY = this.levelOffset(c.level);
       this.addElevated(new THREE.BoxGeometry(c.base, baseH, c.base), this.columnMaterial, c.x, c.z, levelY, baseH);
       this.addElevated(new THREE.BoxGeometry(c.size, H - baseH - capH, c.size), this.columnMaterial, c.x, c.z, levelY + baseH, H - baseH - capH);
@@ -698,6 +717,13 @@ class HouseScene {
         }
       }
     });
+    // Arcs, pignons, balcons et colonnes de façade : ils apparaissent avec la toiture.
+    if (typeof FacadeElements !== 'undefined') {
+      FacadeElements.meshes(THREE, HOUSE_DATA, { transparent: true }).forEach(mesh => {
+        this.canopyMaterials.push(mesh.material);
+        this.canopyGroup.add(mesh);
+      });
+    }
     this.canopyGroup.visible = false;
     this.scene.add(this.canopyGroup);
   }
@@ -761,11 +787,12 @@ class HouseScene {
    */
   createStair(s) {
     const group = new THREE.Group();
-    const fh = Number(HOUSE_DATA.config.floorHeight) || 3;
+    const fh = LevelHeights.storeyHeight(HOUSE_DATA.config, (Number(s.level) || 1) - 1);
     const g = HouseAuto.stairGeometry(s, fh);
     const base = this.levelOffset(g.lower);
     const wood = new THREE.MeshStandardMaterial({ color: 0xceab80, map: this.getFloorTextureBase('parquet').tex, roughness: .52 });
     const steel = new THREE.MeshStandardMaterial({ color: 0x485449, metalness: .48, roughness: .38 });
+    const plaster = new THREE.MeshStandardMaterial({ color: 0xf1ede4, roughness: .9 });
     const v = (x, y, z) => new THREE.Vector3(x, y, z);
     const box = (w, h, d, x, y, z, mat) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; group.add(m); return m; };
     const bar = (a, b, size) => { const delta = b.clone().sub(a), mid = a.clone().lerp(b, .5); const m = box(size, delta.length(), size, mid.x, mid.y, mid.z, steel); m.quaternion.setFromUnitVectors(v(0, 1, 0), delta.normalize()); };
@@ -818,6 +845,27 @@ class HouseScene {
         const last = treads.length - 1;
         if (i === 0 || i === last || i === Math.round(last / 2)) bar(edge, edge.clone().add(v(0, .91, 0)), .032);
         if (i === 0 || i === last) posts.push(edge);
+      });
+      // Paillasse : dessous plein de la volée (aucun jour entre les marches, pièce possible sous l'escalier).
+      const r0 = treads[0], r1 = treads[treads.length - 1], drop = .3;
+      const mid = k => [(r0[k + 'Min'] + r0[k + 'Max']) / 2, (r1[k + 'Min'] + r1[k + 'Max']) / 2];
+      const [ax, bx] = mid('x'), [az, bz] = mid('z');
+      const run = runsAlongX ? Math.abs(bx - ax) : Math.abs(bz - az), climb = r1.y - r0.y;
+      const treadLen = runsAlongX ? r0.xMax - r0.xMin : r0.zMax - r0.zMin;
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(Math.hypot(run, climb) + treadLen, .14, (runsAlongX ? r0.zMax - r0.zMin : r0.xMax - r0.xMin) - .01), plaster);
+      slab.rotation.order = 'YXZ';
+      slab.rotation.y = -Math.atan2(bz - az, bx - ax);
+      slab.rotation.z = Math.atan2(climb, run);
+      slab.position.set((ax + bx) / 2, base + Math.max((r0.y + r1.y) / 2 - drop, .12), (az + bz) / 2);
+      slab.castShadow = slab.receiveShadow = true; group.add(slab);
+      // Contremarches.
+      treads.forEach((r, i) => {
+        const prev = i ? treads[i - 1].y : r.y - climb / Math.max(1, treads.length - 1), h = r.y - prev - .05;
+        if (h <= .02) return;
+        const first = treads[Math.min(i + 1, treads.length - 1)], from = treads[Math.max(0, i - 1)];
+        const up = runsAlongX ? Math.sign(first.xMin - from.xMin) : Math.sign(first.zMin - from.zMin);
+        if (runsAlongX) box(.02, h, r.zMax - r.zMin, up > 0 ? r.xMin + .01 : r.xMax - .01, base + prev + h / 2, (r.zMin + r.zMax) / 2, plaster);
+        else box(r.xMax - r.xMin, h, .02, (r.xMin + r.xMax) / 2, base + prev + h / 2, up > 0 ? r.zMin + .01 : r.zMax - .01, plaster);
       });
       for (const dy of [-.14, .91]) bar(...posts.map(p => p.clone().add(v(0, dy, 0))), dy < 0 ? .14 : .052);
     });
@@ -1003,12 +1051,36 @@ class HouseScene {
   // PLAFONDS (visibles seulement à hauteur d'homme : intérieur réaliste)
   // ---------------------------------------------------------------------------
   createCeilings() {
-    const H = HOUSE_DATA.config.wallHeight;
     const mat = new THREE.MeshStandardMaterial({ color: 0xfbfaf7, roughness: 0.95 });
-    HOUSE_DATA.rooms.filter(r => r.habitable).forEach(r => {
-      const levelY = this.levelOffset(r.level), ceilingY = levelY + H;
+    // Les cages d'escalier ont un plafond comme les autres pièces : sans lui, on voyait un trou au dernier étage.
+    const inside = r => r.habitable || /escalier|cage|palier/i.test(r.name || '');
+    HOUSE_DATA.rooms.filter(inside).forEach(r => {
+      const levelY = this.levelOffset(r.level);
+      const upper = HOUSE_DATA.rooms.some(o => (Number(o.level) || 0) === (Number(r.level) || 0) + 1);
+      // Sous un étage, le plafond se colle à la sous-face de la dalle (0,18 m) : une seule hauteur visible.
+      const ceilingY = upper ? Math.min(levelY + LevelHeights.wallHeight(HOUSE_DATA.config, r.level), this.levelOffset(Number(r.level) + 1) - 0.183)
+        : levelY + LevelHeights.wallHeight(HOUSE_DATA.config, r.level);
       const b = r.bounds;
       let m;
+      // Seul passage ouvert : l'escalier qui monte de cette pièce vers l'étage au-dessus.
+      const wells = (HOUSE_DATA.stairwells || []).filter(s => (Number(s.level) || 1) === (Number(r.level) || 0) + 1
+        && s.xMax > b.xMin && s.xMin < b.xMax && s.zMax > b.zMin && s.zMin < b.zMax);
+      if (wells.some(s => s.xMin <= b.xMin + 0.1 && s.xMax >= b.xMax - 0.2 && s.zMin <= b.zMin + 0.1 && s.zMax >= b.zMax - 0.1)) return; // sous l'escalier : la paillasse sert de plafond
+      if (wells.length) {
+        const outline = r.poly || [[b.xMin, b.zMin], [b.xMax, b.zMin], [b.xMax, b.zMax], [b.xMin, b.zMax]];
+        const xs = [...new Set([...outline.map(p => p[0]), ...wells.flatMap(s => [s.xMin, s.xMax])])].sort((p, q) => p - q);
+        const zs = [...new Set([...outline.map(p => p[1]), ...wells.flatMap(s => [s.zMin, s.zMax])])].sort((p, q) => p - q);
+        const inPoly = (x, z) => outline.reduce((on, [xi, zi], i) => { const [xj, zj] = outline[(i + 1) % outline.length]; return (zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi ? !on : on; }, false);
+        for (let i = 1; i < xs.length; i++) for (let j = 1; j < zs.length; j++) {
+          const cx = (xs[i - 1] + xs[i]) / 2, cz = (zs[j - 1] + zs[j]) / 2;
+          if (!inPoly(cx, cz) || wells.some(s => cx > s.xMin && cx < s.xMax && cz > s.zMin && cz < s.zMax)) continue;
+          const piece = new THREE.Mesh(new THREE.PlaneGeometry(xs[i] - xs[i - 1], zs[j] - zs[j - 1]), mat);
+          piece.rotation.x = Math.PI / 2; piece.position.set(cx, ceilingY, cz);
+          piece.castShadow = true; piece.visible = false;
+          this.scene.add(piece); this.ceilings.push(piece);
+        }
+        return;
+      }
       if (r.poly) {
         m = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape(r.poly.map(p => new THREE.Vector2(p[0], p[1])))), mat);
         m.rotation.x = Math.PI / 2; // (x, z) → face vers le bas
@@ -1022,7 +1094,113 @@ class HouseScene {
       m.visible = false;
       this.scene.add(m);
       this.ceilings.push(m);
+      if (!r.poly) this.createLuxuryCeiling(r, ceilingY);
     });
+  }
+
+  /**
+   * Plafond de standing, visible seulement à l'intérieur (avec les plafonds) :
+   * faux plafond en gypse avec gorge LED, spots encastrés et luminaire choisi selon l'usage de la pièce.
+   * Rien ne descend sous 2,10 m, sauf la suspension au-dessus de la table, comme dans un vrai projet.
+   */
+  createLuxuryCeiling(r, ceilingY) {
+    const b = r.bounds, w = b.xMax - b.xMin, d = b.zMax - b.zMin;
+    if (!(w > 0.8 && d > 0.8)) return;
+    const name = String(r.name || '').toLowerCase();
+    const wet = /toilette|\bwc\b|douche|salle d.eau|bain/.test(name);
+    const passage = /dégagement|degagement|couloir|hall|dressing|escalier|palier|cage/.test(name);
+    const living = /séjour|sejour|salon/.test(name), dining = /manger|repas/.test(name);
+    const bedroom = /chambre/.test(name), kitchen = /cuisine/.test(name);
+    const floorY = this.levelOffset(r.level);
+    const L = this._lux || (this._lux = (() => {
+      const glow = document.createElement('canvas'); glow.width = 4; glow.height = 64;
+      const gx = glow.getContext('2d'), gr = gx.createLinearGradient(0, 0, 0, 64);
+      gr.addColorStop(0, 'rgba(255,214,160,0.85)'); gr.addColorStop(1, 'rgba(255,214,160,0)');
+      gx.fillStyle = gr; gx.fillRect(0, 0, 4, 64);
+      return {
+        gypsum: new THREE.MeshStandardMaterial({ color: 0xf7f4ee, roughness: 0.92 }),
+        led: new THREE.MeshStandardMaterial({ color: 0xfff1d6, emissive: 0xffd49a, emissiveIntensity: 1.6, roughness: 0.4 }),
+        wash: new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(glow), transparent: true, depthWrite: false, side: THREE.DoubleSide }),
+        spot: new THREE.MeshStandardMaterial({ color: 0xfff6e6, emissive: 0xffe2b8, emissiveIntensity: 1.2, roughness: 0.3 }),
+        brass: new THREE.MeshStandardMaterial({ color: 0xb48a4e, roughness: 0.28, metalness: 0.85 }),
+        opal: new THREE.MeshStandardMaterial({ color: 0xfff6ea, emissive: 0xffdcae, emissiveIntensity: 0.9, roughness: 0.5 }),
+        wood: new THREE.MeshStandardMaterial({ color: 0x7b5236, roughness: 0.6 })
+      };
+    })());
+    const add = (geo, mat, x, y, z, ry = 0) => {
+      const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.y = ry;
+      m.visible = this.ceilingsVisible; this.scene.add(m); this.ceilings.push(m); return m;
+    };
+    const box = (sx, sy, sz, x, y, z, mat) => add(new THREE.BoxGeometry(sx, sy, sz), mat, x, y, z);
+    const spot = (x, z, y) => {
+      add(new THREE.CylinderGeometry(0.055, 0.055, 0.012, 16), L.brass, x, y - 0.004, z);
+      add(new THREE.CylinderGeometry(0.04, 0.04, 0.014, 16), L.spot, x, y - 0.008, z);
+    };
+    const cx = (b.xMin + b.xMax) / 2, cz = (b.zMin + b.zMax) / 2;
+    const spotGrid = (x0, x1, z0, z1, y, step = 1.2) => {
+      const nx = Math.max(1, Math.round((x1 - x0) / step)), nz = Math.max(1, Math.round((z1 - z0) / step));
+      for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) spot(x0 + (x1 - x0) * (i + 0.5) / nx, z0 + (z1 - z0) * (j + 0.5) / nz, y);
+    };
+
+    // Salles d'eau, passages et petites pièces : spots encastrés seulement.
+    if (wet || passage || Math.min(w, d) < 2.6) { spotGrid(b.xMin + 0.3, b.xMax - 0.3, b.zMin + 0.3, b.zMax - 0.3, ceilingY, wet ? 0.9 : 1.3); return; }
+
+    // Faux plafond périphérique (bandeau de gypse) et gorge lumineuse vers la partie haute.
+    const bw = Math.max(0.35, Math.min(0.6, Math.min(w, d) * 0.14)), dh = 0.15, yb = ceilingY - dh / 2;
+    box(w, dh, bw, cx, yb, b.zMin + bw / 2, L.gypsum); box(w, dh, bw, cx, yb, b.zMax - bw / 2, L.gypsum);
+    box(bw, dh, d - 2 * bw, b.xMin + bw / 2, yb, cz, L.gypsum); box(bw, dh, d - 2 * bw, b.xMax - bw / 2, yb, cz, L.gypsum);
+    const iw = w - 2 * bw, id = d - 2 * bw, ledY = ceilingY - 0.03;
+    [[iw, 0.012, b.zMin + bw, 0], [iw, 0.012, b.zMax - bw, Math.PI], [id, 0.012, b.xMin + bw, -Math.PI / 2], [id, 0.012, b.xMax - bw, Math.PI / 2]].forEach(([len, t, p, ry], k) => {
+      const alongX = k < 2;
+      box(alongX ? len : t, 0.035, alongX ? t : len, alongX ? cx : p, ledY, alongX ? p : cz, L.led);
+      // Halo de la gorge sur la partie haute du plafond (dégradé chaud qui s'éteint vers le centre).
+      const halo = add(new THREE.PlaneGeometry(len, 0.42), L.wash, alongX ? cx : p + (k === 2 ? 0.21 : -0.21), ceilingY - 0.004, alongX ? p + (k === 0 ? 0.21 : -0.21) : cz);
+      halo.rotation.set(-Math.PI / 2, 0, alongX ? (k === 0 ? 0 : Math.PI) : (k === 2 ? Math.PI / 2 : -Math.PI / 2));
+    });
+    // Spots dans le bandeau, tous les 1,2 m environ.
+    const by = ceilingY - dh;
+    [[b.xMin + 0.5, b.xMax - 0.5, b.zMin + bw / 2, true], [b.xMin + 0.5, b.xMax - 0.5, b.zMax - bw / 2, true],
+     [b.zMin + bw + 0.4, b.zMax - bw - 0.4, b.xMin + bw / 2, false], [b.zMin + bw + 0.4, b.zMax - bw - 0.4, b.xMax - bw / 2, false]].forEach(([a0, a1, c, alongX]) => {
+      if (a1 - a0 < 0.3) return;
+      const n = Math.max(1, Math.round((a1 - a0) / 1.2));
+      for (let i = 0; i < n; i++) { const a = a0 + (a1 - a0) * (n === 1 ? 0.5 : i / (n - 1)); alongX ? spot(a, c, by) : spot(c, a, by); }
+    });
+
+    // Luminaire principal selon l'usage.
+    const hangTo = (x, z, bottom) => { const len = ceilingY - bottom; add(new THREE.CylinderGeometry(0.004, 0.004, len, 4), L.brass, x, bottom + len / 2, z); add(new THREE.CylinderGeometry(0.07, 0.07, 0.025, 16), L.brass, x, ceilingY - 0.012, z); };
+    const chandelier = (x, z) => {
+      const y = floorY + 2.25; hangTo(x, z, y + 0.06);
+      const ring = add(new THREE.TorusGeometry(0.42, 0.018, 8, 48), L.brass, x, y, z); ring.rotation.x = Math.PI / 2;
+      const ring2 = add(new THREE.TorusGeometry(0.28, 0.014, 8, 40), L.brass, x, y + 0.14, z); ring2.rotation.x = Math.PI / 2;
+      for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; add(new THREE.SphereGeometry(0.045, 12, 8), L.opal, x + Math.cos(a) * 0.42, y + 0.04, z + Math.sin(a) * 0.42); }
+      for (let i = 0; i < 3; i++) { const a = i / 3 * Math.PI * 2; add(new THREE.CylinderGeometry(0.003, 0.003, 0.2, 4), L.brass, x + Math.cos(a) * 0.35, y + 0.1, z + Math.sin(a) * 0.35); }
+    };
+    const inRoom = f => (Number(f.level) || 0) === (Number(r.level) || 0) && f.x > b.xMin && f.x < b.xMax && f.z > b.zMin && f.z < b.zMax;
+    if (living) {
+      // Un lustre par coin salon : les canapés de la pièce donnent les zones, sinon le centre.
+      const seats = (HOUSE_DATA.furniture || []).filter(f => inRoom(f) && /coffeeTable/.test(f.model || ''));
+      (seats.length ? seats : [{ x: cx, z: cz }]).forEach(s => chandelier(s.x, s.z));
+    } else if (dining) {
+      const t = (HOUSE_DATA.furniture || []).find(f => inRoom(f) && /diningTable|diningRound/.test(f.model || '')) || { x: cx, z: cz, w: 1.6, rotY: 0 };
+      const len = Math.max(0.8, (t.w || 1.6) * 0.72), y = floorY + 1.72, ry = t.rotY || 0;
+      const bar = add(new THREE.BoxGeometry(len, 0.05, 0.09), L.brass, t.x, y, t.z, ry);
+      add(new THREE.BoxGeometry(len - 0.04, 0.012, 0.07), L.opal, t.x, y - 0.03, t.z, ry);
+      [-0.4, 0.4].forEach(k => hangTo(t.x + Math.cos(ry) * len * k, t.z - Math.sin(ry) * len * k, y + 0.025));
+      bar.castShadow = true;
+    } else if (bedroom) {
+      // Lattes de bois dans la partie haute et plafonnier en tambour au centre.
+      const longX = iw >= id;
+      for (let i = 0; i < Math.floor((longX ? iw : id) / 0.12); i++) {
+        const a = (longX ? b.xMin : b.zMin) + bw + 0.06 + i * 0.12;
+        if (longX) box(0.045, 0.03, id - 0.1, a, ceilingY - 0.02, cz, L.wood); else box(iw - 0.1, 0.03, 0.045, cx, ceilingY - 0.02, a, L.wood);
+      }
+      add(new THREE.CylinderGeometry(0.32, 0.32, 0.09, 32), L.brass, cx, ceilingY - 0.08, cz);
+      add(new THREE.CylinderGeometry(0.3, 0.3, 0.012, 32), L.opal, cx, ceilingY - 0.128, cz);
+    } else if (kitchen) {
+      spotGrid(b.xMin + bw + 0.4, b.xMax - bw - 0.4, b.zMin + bw + 0.4, b.zMax - bw - 0.4, ceilingY - 0.002, 1.4);
+    } else {
+      add(new THREE.CylinderGeometry(0.28, 0.28, 0.06, 32), L.opal, cx, ceilingY - 0.03, cz);
+    }
   }
 
   setCeilingsVisible(v) {
@@ -1143,7 +1321,7 @@ class HouseScene {
     this.sectionEnabled = !this.sectionEnabled;
     if (this.sectionEnabled) {
       const maxLevel = Math.max(0, ...(HOUSE_DATA.walls || []).map(w => Number(w.level) || 0));
-      const totalHeight = this.levelOffset(maxLevel) + HOUSE_DATA.config.wallHeight;
+      const totalHeight = this.levelOffset(maxLevel) + LevelHeights.wallHeight(HOUSE_DATA.config, maxLevel);
       this.sectionPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), totalHeight * 0.5);
     }
     const planes = this.sectionEnabled ? [this.sectionPlane] : [];

@@ -12,6 +12,7 @@
  */
 
 const ClientBrochurePremium = (() => {
+  const LH = typeof LevelHeights !== 'undefined' ? LevelHeights : typeof require === 'function' ? require('./levelHeights.js') : null;
   'use strict';
 
   // =====================================================================
@@ -218,7 +219,7 @@ const ClientBrochurePremium = (() => {
     const { out } = HouseAuto.findEntry(data, bb);
     const span = Math.max(3, bb.max);
     const top = Math.max(0, ...data.rooms.map(r => r.level || 0), ...data.walls.map(w => w.level || 0));
-    const height = hs.levelOffset(top) + data.config.wallHeight;
+    const height = hs.levelOffset(top) + LH.wallHeight(data.config, top);
     const distance = 1.6 * Math.max(span, height);
     const facade = {
       label: 'Façade principale', fov: 50, interior: false,
@@ -235,7 +236,7 @@ const ClientBrochurePremium = (() => {
       const y = hs.levelOffset(r.level);
       return {
         label: r.name, room: r.id, interior: true, fov: 65,
-        pos: [cam.x, y + Math.min(1.45, data.config.wallHeight * 0.63), cam.z],
+        pos: [cam.x, y + Math.min(1.45, LH.wallHeight(data.config, r.level) * 0.63), cam.z],
         look: [look.x, y + 1.08, look.z]
       };
     });

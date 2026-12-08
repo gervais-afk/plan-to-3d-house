@@ -294,7 +294,22 @@ test('Lot 3 — scene.js et realism.js intègrent les améliorations PBR déterm
   const realismSrc = fs.readFileSync(path.join(ROOT, 'js/realism.js'), 'utf8');
   assert.match(realismSrc, /createWindowBounceLights/);
   assert.match(realismSrc, /windowBounceLights/);
-  assert.match(realismSrc, /uZenith/);
-  assert.match(realismSrc, /uHorizon/);
-  assert.match(realismSrc, /uGround/);
+  assert.match(realismSrc, /skyGradientColors/);
+  // Une ShaderMaterial brute dans PMREMGenerator.fromScene (Three r128) noircit tous les matériaux PBR.
+  const envSetup = realismSrc.match(/P\.setupEnvironment = function \(\) \{[\s\S]*?\n  \};/);
+  assert.ok(envSetup, 'setupEnvironment doit être présent');
+  assert.doesNotMatch(envSetup[0], /new THREE\.ShaderMaterial/);
+});
+
+test('Ciel d’environnement : dégradé zénith → horizon → sol, sans valeur invalide', () => {
+  global.HouseScene = function HouseScene() {};
+  global.THREE = global.THREE || require('../assets/vendor/three/three.min.js');
+  delete require.cache[require.resolve('../js/realism.js')];
+  require('../js/realism.js');
+  const colors = HouseScene.prototype.skyGradientColors(new Float32Array([0, 24, 0, 24, 0, 0, 0, -24, 0, 0, 0, 0]));
+  assert.ok(colors.every(Number.isFinite), 'aucun NaN, même pour un sommet à l’origine');
+  const at = i => [...colors.slice(i * 3, i * 3 + 3)].map(v => Math.round(v * 255));
+  assert.deepEqual(at(0), [0x6b, 0x9b, 0xd1]); // zénith
+  assert.deepEqual(at(1), [0xf6, 0xea, 0xd6]); // horizon
+  assert.deepEqual(at(2), [0xb8, 0x9f, 0x7d]); // sol
 });

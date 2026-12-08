@@ -48,7 +48,7 @@
       sofa: 1, sofaCorner: 1, armchair: 1, chair: 1, diningTable: 1, diningRound: 1,
       coffeeTable: 1, bed: 1, tvUnit: 1, kitchenCounter: 1, kitchenIsland: 1,
       cooktop: 1, sink: 1, fridge: 1, toilet: 1, vanity: 1, shower: 1, bathtub: 1,
-      wardrobe: 1, desk: 1, nightstand: 1, plantTall: 1, plantBush: 1
+      wardrobe: 1, desk: 1, nightstand: 1, plantTall: 1, plantBush: 1, upperCabinet: 1
     };
     if (!builders[kind]) return null;
 
@@ -186,6 +186,12 @@
       box(W, H, D, 0, H / 2, 0, mat(item.color, 0.58));
       const doors = Math.max(2, Math.round(W / 0.55)), dw = W / doors;
       for (let i = 0; i < doors; i++) box(0.016, 0.22, 0.025, -W / 2 + dw * (i + 0.5) + dw * 0.3, H * 0.52, D / 2 + 0.012, chrome);
+    } else if (kind === 'upperCabinet') {
+      // Placards hauts de cuisine : caisson, portes à joint creux et réglette LED sous le caisson.
+      box(W, H, D, 0, H / 2, 0, mat(item.color || '#edeae3', 0.5));
+      const doors = Math.max(2, Math.round(W / 0.6)), dw = W / doors;
+      for (let i = 1; i < doors; i++) box(0.006, H - 0.04, 0.004, -W / 2 + dw * i, H / 2, D / 2 + 0.002, mat('#9a948a', 0.6));
+      box(W - 0.06, 0.012, 0.03, 0, 0.006, D / 2 - 0.05, mat('#fff3dc', 0.4, 0, { emissive: '#ffd9a0', emissiveIntensity: 0.9 }));
     } else if (kind === 'desk') {
       box(W, 0.04, D, 0, H - 0.02, 0, mat(item.color, 0.48));
       legs(W - 0.06, D - 0.06, H - 0.04, 0.04, mat('#3b2c20', 0.5));
@@ -224,7 +230,7 @@
     this.sunOrigin = this.sunLight.position.clone();
     const bb = HouseAuto.bbox(HOUSE_DATA);
     const topLevel = HOUSE_DATA.walls.reduce((max, wall) => Math.max(max, wall.level), 0);
-    const height = this.levelOffset(topLevel) + HOUSE_DATA.config.wallHeight;
+    const height = this.levelOffset(topLevel) + LevelHeights.wallHeight(HOUSE_DATA.config, topLevel);
     this.sunCenter = new THREE.Vector3(bb.cx, height / 2, bb.cz);
     this.sunDistance = Math.max(24, Math.hypot(bb.w, bb.d, height) * 1.3);
     this.sunLight.shadow.camera.far = this.sunDistance * 2.5;
@@ -258,14 +264,16 @@
 
   // Plinthes + chambranles de portes
   P.createJoinery = function () {
-    const H = HOUSE_DATA.config.wallHeight;
     const plinthMat = new THREE.MeshStandardMaterial({ color: 0xece8e1, roughness: 0.6 });
     const frameMat = new THREE.MeshStandardMaterial({ color: 0xf3f0ea, roughness: 0.5 });
     const opt = { edges: false, collide: false, castShadow: false };
 
     this.wallMeshes.slice().forEach(m => {
       const u = m.userData;
-      if (m.material !== this.wallPBRMaterial || u.nominalHeight < H - 0.01) return;
+      if (m.material !== this.wallPBRMaterial) return;
+      // Plinthe au pied des murs pleins, à la hauteur de leur niveau.
+      const level = LevelHeights.levelAt(HOUSE_DATA.config, u.baseY + 0.001);
+      if (u.nominalHeight < LevelHeights.wallHeight(HOUSE_DATA.config, level) - 0.01) return;
       const p = m.geometry.parameters;
       this.addElevated(new THREE.BoxGeometry(p.width, 0.08, p.depth + 0.024), plinthMat, m.position.x, m.position.z, u.baseY, 0.08, m.rotation.y, opt);
     });
@@ -426,11 +434,11 @@
 
   // Lampes : luminaire + PointLight (sans ombre portée, pour tenir 60 FPS)
   P.createRoomLights = function () {
-    const H = HOUSE_DATA.config.wallHeight;
     const metal = new THREE.MeshStandardMaterial({ color: 0x2b2c2e, roughness: 0.4, metalness: 0.6 });
     (HOUSE_DATA.lights || []).forEach(L => {
       const room = (HOUSE_DATA.rooms || []).find(r => r.id === L.room);
-      const levelY = this.levelOffset(L.level === undefined && room ? room.level : L.level);
+      const lightLevel = L.level === undefined && room ? room.level : L.level;
+      const levelY = this.levelOffset(lightLevel), H = LevelHeights.wallHeight(HOUSE_DATA.config, lightLevel);
       let y = levelY + (L.y || H - 0.15);
       const addFurn = (obj) => { obj.userData = { nominalY: obj.position.y }; this.scene.add(obj); this.furnitureMeshes.push(obj); };
 
@@ -678,23 +686,35 @@
     });
   };
 
+  /**
+   * Couleurs du ciel d'environnement pour chaque sommet (positions x, y, z à plat) : zénith bleu, horizon doré,
+   * sol chaud. Renvoie des composantes RVB à plat, entre 0 et 1.
+   */
+  P.skyGradientColors = function (positions, { zenith = 0x6b9bd1, horizon = 0xf6ead6, ground = 0xb89f7d } = {}) {
+    const rgb = hex => [(hex >> 16 & 255) / 255, (hex >> 8 & 255) / 255, (hex & 255) / 255];
+    const [Z, H, G] = [rgb(zenith), rgb(horizon), rgb(ground)];
+    const out = new Float32Array(positions.length);
+    for (let i = 0; i < positions.length; i += 3) {
+      const len = Math.hypot(positions[i], positions[i + 1], positions[i + 2]) || 1;
+      const h = Math.max(-1, Math.min(1, positions[i + 1] / len));
+      const [to, t] = h >= 0 ? [Z, Math.pow(h, 0.55)] : [G, Math.pow(-h, 0.45)];
+      for (let k = 0; k < 3; k++) out[i + k] = H[k] + (to[k] - H[k]) * t;
+    }
+    return out;
+  };
+
   // Environnement IBL : ciel tropical procédural (zénith bleu, horizon doré, sol chaud) puis HDRI si fourni
   P.setupEnvironment = function () {
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
     try {
       const envScene = new THREE.Scene();
+      // Dégradé zénith → horizon → sol porté par les couleurs de sommets d'un matériau standard, et non par une
+      // ShaderMaterial : avec Three r128, PMREMGenerator.fromScene encode sa cible (RGBE) et un shader brut qui
+      // n'appelle pas linearToOutputTexel donne une carte d'environnement invalide ; tous les matériaux PBR
+      // (murs, sols, meubles) sortaient alors noirs en intérieur, visite comme rendus.
       const skyGeo = new THREE.SphereGeometry(24, 32, 16);
-      const skyMat = new THREE.ShaderMaterial({
-        side: THREE.BackSide,
-        depthWrite: false,
-        uniforms: {
-          uZenith: { value: new THREE.Color(0x6b9bd1) },
-          uHorizon: { value: new THREE.Color(0xf6ead6) },
-          uGround: { value: new THREE.Color(0xb89f7d) }
-        },
-        vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-        fragmentShader: 'uniform vec3 uZenith; uniform vec3 uHorizon; uniform vec3 uGround; varying vec3 vDir; void main(){ float h = vDir.y; vec3 col = h >= 0.0 ? mix(uHorizon, uZenith, pow(h, 0.55)) : mix(uHorizon, uGround, pow(-h, 0.45)); gl_FragColor = vec4(col, 1.0); }'
-      });
+      skyGeo.setAttribute('color', new THREE.BufferAttribute(P.skyGradientColors(skyGeo.attributes.position.array), 3));
+      const skyMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, depthWrite: false });
       envScene.add(new THREE.Mesh(skyGeo, skyMat));
       // Disque solaire chaud (azimut golden hour) + deux panneaux ciel diffus pour spéculaires propres
       const sunDiskGeo = new THREE.SphereGeometry(1.8, 12, 12);

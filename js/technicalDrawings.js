@@ -6,6 +6,7 @@
  * Utilisable en SVG (aperçu éditeur / téléchargement) et en tracé vectoriel jsPDF (cahier A3).
  */
 const TechnicalDrawings = (() => {
+  const LH = typeof LevelHeights !== 'undefined' ? LevelHeights : typeof require === 'function' ? require('./levelHeights.js') : null;
   const num = (v, fallback = 0) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
   const r2 = v => Math.round(v * 100) / 100;
   const fr2 = v => Number(v || 0).toFixed(2).replace('.', ',');
@@ -59,14 +60,18 @@ const TechnicalDrawings = (() => {
     const roof = cfg.roof || {};
     const levels = distinctLevels(data);
     const topLevel = levels[levels.length - 1] || 0;
-    const wallH = num(cfg.wallHeight, 2.8);
+    const baseWallH = num(cfg.wallHeight, 2.8);
     const slabThick = num(cfg.slabThickness, 0.2);
-    const floorH = num(cfg.floorHeight, wallH + slabThick);
-    const eaveY = r2(topLevel * floorH + wallH + slabThick);
+    const floorH = num(cfg.floorHeight, baseWallH + slabThick);
+    const heights = { wallHeight: baseWallH, floorHeight: floorH, levelHeights: cfg.levelHeights };
+    const wallHAt = level => LH.wallHeight(heights, level);
+    const floorYAt = level => r2(LH.floorElevation(heights, level));
+    const wallH = wallHAt(0);
+    const eaveY = r2(floorYAt(topLevel) + wallHAt(topLevel) + slabThick);
     const overhang = Math.max(0, Math.min(1.5, num(roof.overhang, 0.5)));
     const type = ['hip', 'gable', 'flat'].includes(roof.type) ? roof.type : 'hip';
     const pitchDeg = type === 'flat' ? 2 : Math.max(10, Math.min(45, num(roof.pitch, 26)));
-    return { levels, topLevel, wallH, slabThick, floorH, eaveY, overhang, type, pitchDeg };
+    return { levels, topLevel, wallH, wallHAt, floorYAt, slabThick, floorH, eaveY, overhang, type, pitchDeg };
   }
 
   /**
@@ -244,8 +249,9 @@ const TechnicalDrawings = (() => {
     const slabs = [];
 
     for (const lv of rp.levels) {
-      const yFloor = r2(lv * rp.floorH);
-      const yCeil = r2(yFloor + rp.wallH);
+      const yFloor = rp.floorYAt(lv);
+      const wallH = rp.wallHAt(lv);
+      const yCeil = r2(yFloor + wallH);
       const lvBounds = projectBounds(data, lv);
       if (lvBounds.valid) {
         const sMin = axis === 'x' ? lvBounds.xMin : lvBounds.zMin;
@@ -324,7 +330,7 @@ const TechnicalDrawings = (() => {
             uCenter: r2(midU),
             u0: r2(rU0),
             u1: r2(rU1),
-            yMid: r2(yFloor + rp.wallH * 0.45),
+            yMid: r2(yFloor + wallH * 0.45),
             yFloor
           });
         }
@@ -359,8 +365,8 @@ const TechnicalDrawings = (() => {
 
     const levelMarkers = rp.levels.map(lv => ({
       level: lv,
-      y: r2(lv * rp.floorH),
-      label: lv === 0 ? '±0,00' : `+${fr2(lv * rp.floorH)}`
+      y: rp.floorYAt(lv),
+      label: lv === 0 ? '±0,00' : `+${fr2(rp.floorYAt(lv))}`
     }));
     levelMarkers.push({ level: 'eave', y: rp.eaveY, label: `+${fr2(rp.eaveY)}` });
     if (roof.ridgeY > rp.eaveY + 0.2) {
@@ -378,6 +384,7 @@ const TechnicalDrawings = (() => {
       groundY: -0.45,
       maxY: r2(roof.ridgeY + 0.4),
       wallH: rp.wallH,
+      wallHLabel: LH.label(data, fr2),
       slabThick: rp.slabThick,
       floorH: rp.floorH,
       levels: rp.levels,
@@ -506,7 +513,7 @@ const TechnicalDrawings = (() => {
     }
     // Cartouche bas
     parts.push(`<text x="34" y="${H - 30}" font-family="Georgia,serif" font-size="15" font-weight="700" fill="#161C19">${esc(sec.label.toUpperCase())}</text>`);
-    parts.push(`<text x="${W - 34}" y="${H - 30}" text-anchor="end" font-family="sans-serif" font-size="12" fill="#5A635D">Plan de coupe ${sec.axis === 'x' ? 'z' : 'x'} = ${fr2(sec.cutPos)} m · HSP ${fr2(sec.wallH)} m · ${sec.cutWalls.length} mur(s) coupé(s)</text>`);
+    parts.push(`<text x="${W - 34}" y="${H - 30}" text-anchor="end" font-family="sans-serif" font-size="12" fill="#5A635D">Plan de coupe ${sec.axis === 'x' ? 'z' : 'x'} = ${fr2(sec.cutPos)} m · HSP ${sec.wallHLabel} · ${sec.cutWalls.length} mur(s) coupé(s)</text>`);
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${parts.join('')}</svg>`;
   }
 
@@ -722,7 +729,7 @@ const TechnicalDrawings = (() => {
       doc.text(`${mk.label} m`, box.x + 3, ym - 1.1);
     }
 
-    drawPdfGraphicScale(doc, box.x, box.y + box.h - 3.2, effK, shownDen, `${sec.label} · Coupe ${sec.axis === 'x' ? 'z' : 'x'}=${fr2(sec.cutPos)} m · HSP ${fr2(sec.wallH)} m`);
+    drawPdfGraphicScale(doc, box.x, box.y + box.h - 3.2, effK, shownDen, `${sec.label} · Coupe ${sec.axis === 'x' ? 'z' : 'x'}=${fr2(sec.cutPos)} m · HSP ${sec.wallHLabel}`);
     return sec;
   }
 

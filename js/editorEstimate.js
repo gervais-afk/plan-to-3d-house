@@ -21,8 +21,8 @@
   options($('est-landZone'), Object.entries(C.LAND).map(([id, z]) => [id, `${z.label} (${num.format(z.low)} à ${num.format(z.high)} FCFA/m²)`]));
 
   // Tous les niveaux, pas seulement celui affiché dans l'éditeur.
-  const project = () => ({ config: E.S.p.config, walls: E.allLevelItems('walls'), rooms: E.allLevelItems('rooms') });
-  const current = () => C.settings(E.S.p.estimate);
+  const project = () => ({ config: E.S.p.config, walls: E.allLevelItems('walls'), rooms: E.allLevelItems('rooms'), canopies: E.allLevelItems('canopies') });
+  const current = () => C.projectSettings(project(), E.S.p.estimate);
 
   function standingLabel(profile, standing) {
     if (standing.low) return `${standing.label} — ${num.format(standing.low)} à ${num.format(standing.high)} FCFA/m²`;
@@ -280,7 +280,7 @@
     $('est-promoter-form').addEventListener('input', () => renderPromoter());
     $('est-promoter-form').addEventListener('change', () => renderPromoter());
   }
-  $('est-reset').onclick = () => { E.commit(); E.S.p.estimate = C.settings({}); E.refreshPanel(); fill(current()); render(); E.toast('Valeurs par défaut rétablies'); };
+  $('est-reset').onclick = () => { E.commit(); E.S.p.estimate = C.projectSettings(project(), {}); E.refreshPanel(); fill(current()); render(); E.toast('Valeurs par défaut rétablies'); };
   $('est-csv').onclick = downloadCSV;
   if ($('est-xlsx')) $('est-xlsx').onclick = () => { void downloadXLSX(); };
   if ($('est-devis-pdf')) $('est-devis-pdf').onclick = () => { void downloadDevisPdf(); };

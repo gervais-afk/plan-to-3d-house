@@ -49,6 +49,7 @@
       .replace(/[\u201C\u201D]/g, '"')
       .replace(/[\u2013\u2014]/g, '-')
       .replace(/\u00A0|\u202F/g, ' ')
+      .replace(/œ/g, 'oe').replace(/Œ/g, 'Oe')
       .replace(/[^\x00-\xFF]/g, '');
   }
 

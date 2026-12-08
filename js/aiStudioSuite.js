@@ -1073,11 +1073,11 @@ const AiStudioSuite = (() => {
                   const val = panoRoomSelect.value;
                   const rooms = window.HOUSE_DATA?.rooms || [];
                   const room = rooms.find(r => (r.id || r.name) === val);
-                  const floorH = Number(window.HOUSE_DATA?.config?.floorHeight) || 3.1;
+                  const floorY = LevelHeights.floorElevation(window.HOUSE_DATA?.config, room?.level);
                   const origin = room?.center
-                    ? { x: room.center[0], y: (Number(room.level) || 0) * floorH + 1.6, z: room.center[1] }
+                    ? { x: room.center[0], y: floorY + 1.6, z: room.center[1] }
                     : room?.bounds
-                      ? { x: (room.bounds.xMin + room.bounds.xMax) * 0.5, y: (Number(room.level) || 0) * floorH + 1.6, z: (room.bounds.zMin + room.bounds.zMax) * 0.5 }
+                      ? { x: (room.bounds.xMin + room.bounds.xMax) * 0.5, y: floorY + 1.6, z: (room.bounds.zMin + room.bounds.zMax) * 0.5 }
                       : { x: houseScene.camera.position.x, y: Math.max(1.55, houseScene.camera.position.y), z: houseScene.camera.position.z };
                   const dataUrl = captureEquirectangular360(houseScene, origin);
                   const label = room ? `${room.name} (360°)` : 'Vue actuelle (360°)';

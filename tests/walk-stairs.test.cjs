@@ -9,7 +9,7 @@ const project = require('../projects/residence-verandas/project.json');
 const context = { HOUSE_DATA: project, THREE: {}, console, Math, JSON };
 context.window = context;
 vm.createContext(context);
-for (const file of ['houseDataCore.js', 'projectLoader.js', 'walkController.js']) {
+for (const file of ['levelHeights.js', 'houseDataCore.js', 'projectLoader.js', 'walkController.js']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', file), 'utf8'), context, { filename: file });
 }
 const WalkController = context.window.WalkController;

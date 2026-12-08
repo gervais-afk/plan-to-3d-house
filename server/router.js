@@ -12,6 +12,7 @@ const { documentSafetyApi } = require('./routes/documents');
 const { saveRender, galleryFlags, saveGenerated, galleryMedia, listPanoramas, savePanorama } = require('./routes/gallery');
 const { renderProjectVideo, saveVideo, saveSequenceFrame, saveSequenceManifest } = require('./routes/projectVideo');
 const { videoQuote, submitVideo, videoStatus } = require('./routes/aiVideo');
+const { depthVideoQuote, submitDepthVideo, depthVideoStatus } = require('./routes/depthVideo');
 
 const projectRoute = name => new RegExp(`^/api/projects/[^/]+/${name}$`);
 
@@ -53,6 +54,11 @@ const routes = [
   { method: 'POST', path: '/api/render-video', handle: c => renderProjectVideo(c.req, c.res, c.url) },
   { method: 'POST', path: '/api/save-sequence-frame', handle: c => saveSequenceFrame(c.req, c.res, c.url) },
   { method: 'POST', path: '/api/save-sequence-manifest', handle: c => saveSequenceManifest(c.req, c.res, c.url) },
+  // Relais vidéo vers vidéo guidé par la profondeur (fal.ai) : devis, envoi d'un segment, suivi.
+  { method: 'GET', path: '/api/sequence-depth-video/quote', handle: c => depthVideoQuote(c.res, c.url) },
+  { method: 'POST', path: '/api/sequence-depth-video', handle: c => readBody(c.req, c.res, 4 * 1024, body =>
+    submitDepthVideo(c.req, c.res, c.url, body).catch(error => sendJson(c.res, 502, { error: error.message }))) },
+  { method: 'GET', path: '/api/sequence-depth-video', handle: c => depthVideoStatus(c.res, c.url).catch(error => sendJson(c.res, 502, { error: error.message })) },
   { method: 'GET', path: '/api/gallery/media', handle: c => galleryMedia(c.res, c.url, c.access) },
 
   // Projets : /api/projects/<slug>/…

@@ -19,7 +19,7 @@ Toutes les dimensions sont centralisées dans `js/data.js` :
 6. **Pièce (A)** : glissez un rectangle, puis renseignez son nom et son sol dans le panneau de droite (« Ajuster aux murs » recale les bords).
 7. Facultatif : **Colonne (O)**, **Auvent (U)**, **Pergola (G)**, **Mobilier (E)** (R pour pivoter un meuble). Les onglets **RDC / Étage 1** séparent les éléments par niveau ; l'outil **Trémie** dessine l'ouverture d'escalier dans la dalle.
 8. **Enregistrer** écrit `projects/<dossier>/project.json` et l'image du plan.
-9. **Visite 3D ↗** ouvre `index.html?project=<dossier>`. Les projets à étage utilisent `level` et `config.floorHeight` pour placer les pièces et murs du R+1 au-dessus du RDC.
+9. **Visite 3D ↗** ouvre `index.html?project=<dossier>`. Les projets à étage utilisent `level` et `config.floorHeight` pour placer les pièces et murs du R+1 au-dessus du RDC. Un étage peut avoir sa propre hauteur sous plafond (panneau Projet, onglet Étage 1 affiché) ; vide, il reprend celle du projet. Elle est enregistrée dans `config.levelHeights` (ex. `{ "1": 2.7 }`) et l'import d'un plan CAO la remplit.
 
 Tout ce que vous ne dessinez pas est généré automatiquement : parcours caméra, vues de rendu HD, lampes, allée et jardin, cotes générales, départ de la visite libre.
 

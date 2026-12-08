@@ -364,9 +364,9 @@ function saveVideo(req, res, url) {
 
 // ---------------------------------------------------------------------------
 // Séquences pour l'IA (js/aiSequence.js) : images du parcours rendues une à une, par segment et par passe.
-// projects/<slug>/generated/sequences/<séquence>/seg-01/{color,depth,edges}/0001.jpg|png
+// projects/<slug>/generated/sequences/<séquence>/seg-01/{color,depth,edges,clay}/0001.jpg|png
 // ---------------------------------------------------------------------------
-const SEQUENCE_PASSES = { color: 'jpg', depth: 'png', edges: 'png' };
+const SEQUENCE_PASSES = { color: 'jpg', depth: 'png', edges: 'png', clay: 'png' };
 function sequenceDir(url, sequence) {
   if (!/^seq-[0-9]{8}t[0-9]{6}$/i.test(String(sequence || ''))) throw new Error('identifiant de séquence invalide');
   const media = ensureProjectMedia(projectSlug(url.searchParams.get('project')));
@@ -424,11 +424,12 @@ function saveSequenceManifest(req, res, url) {
         `Projet : ${clean.project} · ${clean.fps} images/s · ${clean.width}×${clean.height} · Rythme : ${pace}`,
         `Vie animée : personnages=${livingPeople ? 'oui' : 'non'} · environnement extérieur au vent=${livingEnvironment ? 'oui' : 'non'}`,
         '',
-        'Dossiers : seg-XX/color (rendu de la maquette), seg-XX/depth (profondeur, proche = blanc), seg-XX/edges (contours).',
+        'Dossiers : seg-XX/color (rendu de la maquette), seg-XX/depth (profondeur, proche = blanc), seg-XX/edges (contours), seg-XX/clay (maquette blanche mate).',
         '',
         'Utilisation :',
         ' - Runway (Aleph / Gen-4, vidéo vers vidéo) ou Luma (Modify) : importer la vidéo color d’un segment, structure élevée (0.85+), coller le prompt du segment ci-dessous.',
         ' - ComfyUI + Wan VACE / ControlNet Depth + Canny : séquence color en entrée, depth et/ou edges en contrôle pour verrouiller murs et ouvertures.',
+        ' - Relais intégré « vidéo guidée par la profondeur » (fal.ai, clé fal.key) : depth de chaque segment en contrôle, première image color en référence ; résultat dans seg-XX/ia-profondeur.mp4.',
         '',
         'Assembler un segment en vidéo (ffmpeg) :',
         ...clean.segments.map(s => `  ffmpeg -framerate ${clean.fps} -i seg-${String(s.index).padStart(2, '0')}/color/%04d.jpg -c:v libx264 -pix_fmt yuv420p -crf 16 seg-${String(s.index).padStart(2, '0')}-color.mp4   # ${s.label} (${s.seconds} s)`),

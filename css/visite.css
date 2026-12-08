@@ -1510,6 +1510,13 @@ body.is-presenting .guided-kicker { color: var(--accent-soft); }
 #zone-card:not([hidden]), #cockpit-tools > div, #cockpit-edition[open] { background:var(--paper); color:var(--ink); box-shadow:var(--shadow-2); padding:1rem; border:1px solid var(--rule); font: 500 .85rem/1.45 var(--sans); font-variant-numeric:tabular-nums }
 #zone-card:not([hidden]) { position:fixed; z-index:12; top:5.5rem; left:1rem; display:grid; gap:.3rem; max-width:min(21rem,85vw) }
 #zone-card strong,#cockpit-edition h3 { font:500 1.45rem/1.15 var(--serif) }
+/* Téléphone : fiche compacte (nom, puis deux boutons côte à côte) pour laisser voir la 3D. */
+@media (max-width: 640px) {
+  #zone-card:not([hidden]) { left:.5rem; right:.5rem; max-width:none; padding:.45rem .55rem; grid-template-columns:1fr 1fr; gap:.35rem; font-size:.8rem }
+  #zone-card strong { grid-column:1 / -1; font-size:1.05rem }
+  #zone-card > span, #zone-card .zone-photo-title { display:none }
+  #zone-card:not([hidden]) button { min-height:2.5rem; padding:.3rem .45rem }
+}
 #cockpit-tools { position:relative; pointer-events:auto } #cockpit-tools summary {cursor:pointer} #cockpit-tools > div {position:absolute;bottom:100%;right:0;min-width:11rem;display:grid;gap:.4rem}
 #cockpit-edition { width:min(92vw,68rem); max-height:88vh; overflow:auto } #cockpit-edition img {width:100%;height:min(57vh,42rem);object-fit:contain} #cockpit-edition figure {margin:.7rem 0} #cockpit-edition select {max-width:100%}
 :is(#zone-card,#cockpit-tools,#cockpit-edition) :is(button,select),#cockpit-tools summary { min-height:2.75rem; padding:.45rem .65rem; font:inherit; cursor:pointer }

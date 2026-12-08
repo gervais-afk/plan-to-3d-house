@@ -493,7 +493,7 @@ window.ProjectCoverReady = (() => {
         ['Salles d’eau et WC', baths ? String(baths) : ''],
         ['Niveaux', levelsLabel],
         ['Emprise du bâti', footprint],
-        ['Hauteur sous plafond', data?.config?.wallHeight ? `${number.format(data.config.wallHeight)} m` : ''],
+        ['Hauteur sous plafond', data?.config?.wallHeight ? LevelHeights.label(data, v => v.toLocaleString('fr-FR', { maximumFractionDigits: 2 })) : ''],
         ['Confort tropical', bioclimFact]
       ]]
     ].map(([title, rows]) => [title, rows.filter(([, value]) => value && String(value).trim())])

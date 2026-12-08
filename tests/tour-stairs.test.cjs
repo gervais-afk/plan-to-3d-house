@@ -9,7 +9,7 @@ function engine() {
   const context = { window: {}, console, Math, JSON };
   context.window = context;
   vm.createContext(context);
-  for (const file of ['houseDataCore.js', 'projectLoader.js']) {
+  for (const file of ['levelHeights.js', 'houseDataCore.js', 'projectLoader.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', file), 'utf8'), context, { filename: file });
   }
   return context;

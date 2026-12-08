@@ -344,3 +344,22 @@ test('Lot 3 — app.js recharge automatiquement les planches enregistrées dans 
   assert.match(appSrc, /patchSavedPlanche/);
   assert.match(appSrc, /deleteSavedPlanche/);
 });
+
+test('Dossier complet envoyé par paquets : les paquets suivants citent le PDF déjà enregistré', () => {
+  const { dir, projects, slug } = makeTempProjects();
+  try {
+    const page = n => ({ page: n, total: 3, image: VALID_PNG_DATA_URL, width: 1, height: 1, text: '', type: 'facade' });
+    const first = planchesStore.save(projects, slug, { name: 'Cahier.pdf', pdf: VALID_PDF_DATA_URL, pages: [page(1)] });
+    const sourcePdf = first[0].sourcePdf;
+    const next = planchesStore.save(projects, slug, { name: 'Cahier.pdf', sourcePdf, pages: [page(2), page(3)] });
+    assert.deepEqual(next.map(item => item.sourcePdf), [sourcePdf, sourcePdf]);
+    const pdfs = fs.readdirSync(path.join(projects, slug, 'planches')).filter(f => f.endsWith('.pdf'));
+    assert.equal(pdfs.length, 1, 'le PDF n’est écrit qu’une fois');
+    assert.equal(planchesStore.list(projects, slug).length, 3);
+    // Un PDF qui n'appartient pas au projet ne peut pas être cité.
+    assert.throws(() => planchesStore.save(projects, slug, { sourcePdf: 'doc-00000000-0000-0000-0000-000000000000.pdf', pages: [page(4)] }), /PDF source inconnu/);
+    assert.throws(() => planchesStore.save(projects, slug, { sourcePdf: '../../secret.pdf', pages: [page(4)] }), /PDF source inconnu/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
