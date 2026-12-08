@@ -100,7 +100,8 @@ async function post(origin, route, payload = {}) {
 // 1. CARTE DE CHAÎNE COMPLÈTE DANS L'ASSISTANT (IHM, ÉTAPES, LIVRABLES)
 // ============================================================================
 test('Chaîne complète : carte 6 étapes, 4 livrables cochables (APS, Devis, Cahier A3, Catalogue) et annulation Ctrl+Z', () => {
-  const aiJs = fs.readFileSync(path.join(ROOT, 'js', 'aiAssistant.js'), 'utf8');
+  // La chaîne complète vit dans js/assistantPipeline.js depuis l'étape 3, ligne 3.
+  const aiJs = ['aiAssistant.js', 'assistantPipeline.js'].map(f => fs.readFileSync(path.join(ROOT, 'js', f), 'utf8')).join('\n');
   const css = fs.readFileSync(path.join(ROOT, 'css', 'aiAssistant.css'), 'utf8');
   const premJs = fs.readFileSync(path.join(ROOT, 'js', 'editorPremium.js'), 'utf8');
 
@@ -149,7 +150,8 @@ test('Chaîne complète : carte 6 étapes, 4 livrables cochables (APS, Devis, Ca
 // 2. RÉSOLUTION DES MODULES GLOBAUX (const lexicaux ≠ propriétés de window)
 // ============================================================================
 test('Chaîne complète : Devis et Cahier A3 résolvent les modules en `const` global sans dépendre de window.X', () => {
-  const aiJs = fs.readFileSync(path.join(ROOT, 'js', 'aiAssistant.js'), 'utf8');
+  // La chaîne complète vit dans js/assistantPipeline.js depuis l'étape 3, ligne 3.
+  const aiJs = ['aiAssistant.js', 'assistantPipeline.js'].map(f => fs.readFileSync(path.join(ROOT, 'js', f), 'utf8')).join('\n');
 
   assert.ok(aiJs.includes('function resolveGlobalLib'), 'Le résolveur de modules globaux doit exister');
   for (const name of ['CostEstimate', 'XlsxExport', 'PlanBook']) {
@@ -419,7 +421,7 @@ test('Partage du budget : booléen explicite, rédaction serveur et masquage des
     'L’éditeur doit proposer la case « Partager l’enveloppe budgétaire »');
   assert.match(read('js/editorLoad.js'), /if \(typeof p\.meta\.budgetShared !== 'boolean'\) p\.meta\.budgetShared = false;/,
     'Le partage doit être normalisé à false au chargement du dossier (js/editorLoad.js)');
-  const assistant = read('js/aiAssistant.js');
+  const assistant = read('js/assistantPipeline.js');
   assert.match(read('js/assistantActions.js'), /k === 'budgetShared'/, 'L’assistant doit savoir écrire le drapeau (lecture du cartouche)');
   assert.match(assistant, /Partager l’enveloppe budgétaire \(devis PDF\) avec le client invité/,
     'Le jalon cartouche du chat doit exposer la case de partage');

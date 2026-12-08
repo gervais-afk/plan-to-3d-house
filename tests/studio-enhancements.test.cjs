@@ -1433,7 +1433,8 @@ test('Conception générative IA : Brief -> Plan 2D/3D, Patch naturel, Auto-fix 
   assert.equal(explicitCartouche.meta.clientVisible, true);
 
   // 7) Vérification Live Sync, Orchestrateur Chaîne complète & nouvelles actions côté client js/aiAssistant.js
-  const aiJs = fs.readFileSync(path.join(ROOT, 'js', 'aiAssistant.js'), 'utf8');
+  // La chaîne complète vit dans js/assistantPipeline.js depuis l'étape 3, ligne 3.
+  const aiJs = ['aiAssistant.js', 'assistantPipeline.js'].map(f => fs.readFileSync(path.join(ROOT, 'js', f), 'utf8')).join('\n');
   const premJs = fs.readFileSync(path.join(ROOT, 'js', 'editorPremium.js'), 'utf8');
   assert.ok(!aiJs.includes('innerHTML'), 'js/aiAssistant.js ne doit jamais utiliser innerHTML');
   assert.ok(aiJs.includes('ctx.liveProject'), 'js/aiAssistant.js doit envoyer liveProject pour le Live Sync');

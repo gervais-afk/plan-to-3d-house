@@ -54,7 +54,7 @@ const steps = h => {
 const button = (h, text) => h.findAll('.ai-pipeline-card button').find(b => b.textContent === text);
 
 async function waitFor(h, predicate, what) {
-  for (let i = 0; i < 200; i++) {
+  for (let i = 0; i < 500; i++) { // jusqu’à 5 s : la suite complète tourne en parallèle
     if (predicate()) return;
     await new Promise(r => setTimeout(r, 10));
   }
@@ -283,4 +283,38 @@ test('Action en attente : la chaîne complète confiée par une autre page déma
     assert.equal(h.window.sessionStorage.getItem('archicam_ai_pending_pipeline_v1'), null, 'consigne consommée');
     assert.deepEqual(studio.log.at(-1), ['APS']);
   } finally { h.dispose(); }
+});
+
+// --- Module js/assistantPipeline.js seul ---
+const fs = require('node:fs');
+const path = require('node:path');
+const AssistantPipeline = require('../js/assistantPipeline.js');
+const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+
+test('Module : nom de dossier tiré du projet, refus pour un invité du portail, dépendances vérifiées', () => {
+  const calls = [];
+  const deps = {
+    win: {}, fetch: async () => { calls.push('fetch'); },
+    isClientPortalMode: () => true, detectPage: () => 'editor', detectProjectSlug: () => 'villa-serena',
+    getActiveSlug: () => '', setActiveSlug: () => {}, getCompactLiveProject: () => null,
+    applyProjectToEditorWithUndo: () => true, buildCrossPageUrl: () => 'editor.html',
+    ensureDrawer: () => calls.push('ensureDrawer'), openDrawer: () => {}, isDrawerOpen: () => false,
+    getMessagesEl: () => null, runAgentAction: () => {}, pipelineKey: 'cle'
+  };
+  const pipeline = AssistantPipeline.create(deps);
+  assert.equal(pipeline.openStudioPipelineCard('villa-serena', 'Villa'), false);
+  assert.deepEqual(calls, [], 'ni fenêtre ni appel réseau');
+  assert.equal(pipeline.makePipelineSlug({ meta: { name: 'Résidence Les Hévéas — Bloc A' } }, ''), 'residence-les-heveas-bloc-a');
+  assert.equal(pipeline.makePipelineSlug({ meta: { name: 'Autre' } }, 'Villa Kribi'), 'villa-kribi', 'dossier imposé prioritaire');
+  assert.match(pipeline.makePipelineSlug({ meta: { name: '!!!' } }, ''), /^projet-[a-z0-9]{1,5}$/);
+  assert.throws(() => AssistantPipeline.create({ ...deps, runAgentAction: undefined }), /dépendances manquantes \(runAgentAction\)/);
+});
+
+test('Module : chargé après les flux et avant l’assistant, servi aux invités du portail', () => {
+  for (const page of ['accueil.html', 'index.html', 'studio.html', 'editor.html']) {
+    const src = read(page);
+    const flows = src.indexOf('js/assistantFlows.js'), pipeline = src.indexOf('js/assistantPipeline.js'), ai = src.indexOf('js/aiAssistant.js');
+    assert.ok(flows > 0 && flows < pipeline && pipeline < ai, `${page} : assistantFlows.js, assistantPipeline.js puis aiAssistant.js`);
+  }
+  assert.match(read('server/privatePortal.js'), /'js\/assistantPipeline\.js'/, 'sinon l’assistant casse dans le portail client');
 });
