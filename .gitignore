@@ -59,3 +59,6 @@ repomix-output.xml
 
 # Brouillons automatiques de l'éditeur (purgés à l'enregistrement officiel)
 projects/**/.draft.json
+
+# Exports IFC de contrôle (node tools/valider-ifc.cjs) : régénérables
+livraison/ifc/
