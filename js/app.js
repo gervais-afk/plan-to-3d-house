@@ -2359,7 +2359,7 @@ window.startProjectViewer = () => {
     dialog.className = 'book-dialog ai-sequence-dialog';
     dialog.innerHTML = `<form method="dialog" class="book-form">
       <header class="book-head"><div><p class="book-kicker">Vidéo vers vidéo</p><h2>Séquence pour l’IA</h2>
-        <p class="book-intro">Le parcours est rendu image par image, à cadence exacte, en segments courts. Chaque image est livrée en trois passes : <strong>couleur</strong>, <strong>profondeur</strong> et <strong>contours</strong>. Avec Runway, Luma ou ComfyUI (Wan VACE), la profondeur et les contours verrouillent la géométrie : l’IA ne change que la matière et la lumière.</p></div>
+        <p class="book-intro">Le parcours est rendu image par image, à cadence exacte, en segments courts. Chaque image est livrée en passes : <strong>couleur</strong>, <strong>profondeur</strong>, <strong>contours</strong> et <strong>clay</strong> (maquette blanche). Avec Runway, Luma ou ComfyUI (Wan VACE), la profondeur et les contours verrouillent la géométrie : l’IA ne change que la matière et la lumière.</p></div>
         <button type="submit" value="close" class="btn-toggle btn-small" aria-label="Fermer">×</button></header>
       <section class="book-block ai-seq-settings">
         <label>Rythme cinématographique <select data-seq="duration">
@@ -2375,12 +2375,17 @@ window.startProjectViewer = () => {
           <label><input type="checkbox" data-pass="color" checked> Couleur (JPEG)</label>
           <label><input type="checkbox" data-pass="depth" checked> Profondeur (PNG)</label>
           <label><input type="checkbox" data-pass="edges" checked> Contours (PNG)</label>
+          <label><input type="checkbox" data-pass="clay"> Clay · maquette blanche (PNG)</label>
           <label><input type="checkbox" data-seq-opt="livingPeople" checked> Personnages en mouvement</label>
           <label><input type="checkbox" data-seq-opt="livingEnvironment" checked> Vent, feuillages &amp; ciel vivants</label></fieldset>
       </section>
       <section class="book-block"><h3>Segments du parcours</h3><p class="book-note">La phase d’élévation des murs est écartée : elle n’a pas d’équivalent réaliste. Un prompt cinéma par segment (avec vie humaine et brise extérieure) est généré dans LISEZMOI.txt.</p><ul class="ai-seq-list" data-seq="list"></ul></section>
       <section class="book-block book-approve"><p class="book-summary" data-seq="summary"></p>
         <div class="book-actions"><span role="status" data-seq="status"></span><button type="button" class="btn-toggle book-primary" data-seq="go">Rendre la séquence</button></div></section>
+      <section class="book-block" data-seq="relay" hidden><h3>Vidéo IA guidée par la profondeur</h3>
+        <p class="book-note">Chaque segment part chez fal.ai avec sa passe profondeur comme contrôle : la géométrie de chaque image est imposée par la maquette, l’IA ne génère que la matière et la lumière. Service payant, devis affiché avant l’envoi.</p>
+        <ul class="ai-seq-list" data-seq="relay-list"></ul>
+        <div class="book-actions"><span role="status" data-seq="relay-status"></span><button type="button" class="btn-toggle" data-seq="relay-go">Générer les vidéos IA…</button></div></section>
     </form>`;
     document.body.append(dialog);
     const q = sel => dialog.querySelector(`[data-seq="${sel}"]`);
@@ -2424,6 +2429,7 @@ window.startProjectViewer = () => {
     };
     dialog.querySelectorAll('select, [data-pass], [data-seq-opt]').forEach(input => input.addEventListener('change', refresh));
     q('go').addEventListener('click', () => renderAiSequence(dialog));
+    q('relay-go').addEventListener('click', () => relayDepthVideo(dialog));
     dialog.addEventListener('close', () => { if (aiSequenceRun) aiSequenceRun.stop = true; });
     dialog._refresh = refresh;
     return dialog;
@@ -2476,6 +2482,7 @@ window.startProjectViewer = () => {
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || `HTTP ${response.status}`);
       q('status').textContent = `Séquence prête : ${total} images × ${o.passes.length} passes, dans ${result.folder} (prompts & mode d’emploi : LISEZMOI.txt).`;
+      if (o.passes.includes('depth')) { dialog._sequence = sequence; showDepthRelay(dialog); }
     } catch (error) {
       q('status').textContent = `Séquence interrompue : ${error.message}.`;
     } finally {
@@ -2484,6 +2491,81 @@ window.startProjectViewer = () => {
       scrollTour.update(scrollProgress);
       houseScene.render();
     }
+  }
+  // Relais profondeur : devis, confirmation, envoi segment par segment puis suivi jusqu'aux MP4.
+  const depthRelayApi = (dialog, extra = '') => `${projectApi('api/sequence-depth-video')}&sequence=${encodeURIComponent(dialog._sequence)}${extra}`;
+  const usd = n => `${Number(n || 0).toFixed(2).replace('.', ',')} $`;
+  async function depthRelayQuote(dialog) {
+    const response = await fetch(`${projectApi('api/sequence-depth-video/quote')}&sequence=${encodeURIComponent(dialog._sequence)}`);
+    const quote = await response.json();
+    if (!response.ok) throw new Error(quote.error || `HTTP ${response.status}`);
+    return quote;
+  }
+  function paintDepthRelay(dialog, quote) {
+    const list = dialog.querySelector('[data-seq="relay-list"]');
+    const states = { pending: 'en file d’attente', in_progress: 'génération en cours', completed: 'terminée', failed: 'échec' };
+    list.replaceChildren(...quote.segments.map(s => {
+      const li = document.createElement('li');
+      const label = document.createElement('span');
+      label.textContent = `${String(s.index).padStart(2, '0')} · ${s.label}`;
+      const info = document.createElement('small');
+      info.textContent = s.ready ? `${s.frames} images · ≈ ${usd(s.estimatedCost)}${s.status ? ` · ${states[s.status] || s.status}` : ''}` : `${s.frames} images : hors des limites du modèle (17 à 241)`;
+      li.append(label, info);
+      if (s.video) {
+        const link = document.createElement('a');
+        link.href = s.video; link.target = '_blank'; link.rel = 'noopener'; link.textContent = ' Voir la vidéo';
+        info.append(link);
+      }
+      return li;
+    }));
+  }
+  async function showDepthRelay(dialog) {
+    const section = dialog.querySelector('[data-seq="relay"]');
+    const status = dialog.querySelector('[data-seq="relay-status"]');
+    section.hidden = false;
+    try {
+      const quote = await depthRelayQuote(dialog);
+      paintDepthRelay(dialog, quote);
+      status.textContent = quote.keyPresent ? `Devis : ≈ ${usd(quote.estimatedTotal)} (${quote.model}).` : 'Clé fal.ai absente : ajoutez FAL_KEY ou un fichier fal.key à la racine de l’atelier.';
+    } catch (error) { status.textContent = `Devis indisponible : ${error.message}.`; }
+  }
+  async function relayDepthVideo(dialog) {
+    const status = dialog.querySelector('[data-seq="relay-status"]');
+    const button = dialog.querySelector('[data-seq="relay-go"]');
+    if (!dialog._sequence || button.disabled) return;
+    try {
+      const quote = await depthRelayQuote(dialog);
+      if (!quote.keyPresent) { status.textContent = 'Clé fal.ai absente : ajoutez FAL_KEY ou un fichier fal.key à la racine de l’atelier.'; return; }
+      const todo = quote.segments.filter(s => s.ready && s.status !== 'completed' && s.status !== 'pending' && s.status !== 'in_progress');
+      const running = quote.segments.filter(s => s.status === 'pending' || s.status === 'in_progress');
+      if (todo.length) {
+        const cost = todo.reduce((n, s) => n + s.estimatedCost, 0);
+        if (!window.confirm(`Envoyer ${todo.length} segment${todo.length > 1 ? 's' : ''} à fal.ai (${quote.model}) ?\nCoût estimé : ≈ ${usd(cost)}, facturé sur votre compte fal.ai.`)) return;
+      }
+      button.disabled = true;
+      for (const s of todo) {
+        status.textContent = `Envoi du segment ${s.index}…`;
+        const response = await fetch(depthRelayApi(dialog), { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sequence: dialog._sequence, segment: s.index }) });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(`segment ${s.index} : ${result.error || `HTTP ${response.status}`}`);
+      }
+      const watched = [...todo, ...running].map(s => s.index);
+      while (dialog.open && watched.length) {
+        status.textContent = `${watched.length} vidéo${watched.length > 1 ? 's' : ''} en cours de génération (plusieurs minutes)…`;
+        await new Promise(resolve => setTimeout(resolve, 10000));
+        for (const index of [...watched]) {
+          const response = await fetch(depthRelayApi(dialog, `&segment=${index}`));
+          const job = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(`segment ${index} : ${job.error || `HTTP ${response.status}`}`);
+          if (job.status === 'completed' || job.status === 'failed') watched.splice(watched.indexOf(index), 1);
+        }
+        paintDepthRelay(dialog, await depthRelayQuote(dialog));
+      }
+      status.textContent = watched.length ? 'Suivi interrompu : rouvrez la séquence pour le reprendre.' : 'Vidéos IA prêtes : seg-XX/ia-profondeur.mp4 dans le dossier de la séquence.';
+    } catch (error) {
+      status.textContent = `Relais interrompu : ${error.message}.`;
+    } finally { button.disabled = false; }
   }
   if (aiSequenceButton) aiSequenceButton.addEventListener('click', () => {
     if (invited || tourRecording) return;

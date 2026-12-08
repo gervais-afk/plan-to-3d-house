@@ -50,6 +50,8 @@ chmod 600 openrouter.key
 
 - **Option 2 — Variable d'environnement** : définissez `OPENROUTER_API_KEY` dans le service système (ne jamais commiter de clé dans Git).
 
+Vidéo IA guidée par la profondeur (facultatif, payant, devis avant chaque envoi) : clé fal.ai dans un fichier `fal.key` à la racine ou dans la variable `FAL_KEY`. `FAL_DEPTH_MODEL` change le modèle (voir docs/visite-3d.md). FFmpeg doit être installé sur le poste.
+
 ---
 
 ## 4. Mise en ligne avec le Portail privé (HTTPS obligatoire)

@@ -83,6 +83,7 @@ Ajouter une route : écrire le traitement dans le fichier `server/routes/` du do
 | `GET /api/gallery/media` · `POST /api/gallery/flags` | Galerie d'un projet (images, vidéos, vues) |
 | `POST /api/save-render` · `POST /api/save-generated` · `POST /api/save-video` | Enregistrer vues 3D, rendus IA, vidéos |
 | `POST /api/save-sequence-frame` · `POST /api/save-sequence-manifest` | Séquence image par image du parcours |
+| `GET /api/sequence-depth-video/quote` · `POST /api/sequence-depth-video` · `GET /api/sequence-depth-video` | Relais vidéo vers vidéo guidé par la profondeur (fal.ai) |
 | `GET /api/ai/status` | Clé OpenRouter configurée ou non |
 | `POST /api/ai/chat` | Relais OpenRouter (texte et vision : lecture du plan) |
 | `POST /api/ai/images` | Relais OpenRouter image vers image (modèles autorisés : `IMAGE_MODELS`) |

@@ -7,7 +7,8 @@
  * segment, avec trois passes qui verrouillent la géométrie :
  *   - couleur    : le rendu de la maquette (JPEG) ;
  *   - profondeur : niveaux de gris linéaires, proche = blanc (convention ControlNet « depth ») ;
- *   - contours   : arêtes de la géométrie, blanc sur noir (convention « canny / lineart »).
+ *   - contours   : arêtes de la géométrie, blanc sur noir (convention « canny / lineart ») ;
+ *   - clay       : maquette blanche mate éclairée, sans matière ni végétation colorée (référence de volumes).
  * L'IA ne doit changer que la matière et la lumière : murs, ouvertures et cadrage restent ceux du plan.
  */
 const AiSequence = (() => {
@@ -64,7 +65,7 @@ const AiSequence = (() => {
   // ------------------------------------------------------------------------------------------------
   // Navigateur : rendu des passes depuis la scène Three.js
   // ------------------------------------------------------------------------------------------------
-  let depthMaterial = null, normalMaterial = null;
+  let depthMaterial = null, normalMaterial = null, clayMaterial = null;
   function materials(far) {
     if (!depthMaterial) {
       depthMaterial = new THREE.ShaderMaterial({
@@ -74,9 +75,12 @@ const AiSequence = (() => {
         side: THREE.DoubleSide
       });
       normalMaterial = new THREE.MeshNormalMaterial({ side: THREE.DoubleSide });
+      // Plâtre mat : les volumes se lisent par la seule lumière de la scène. Lambert et non Standard : avec l'environnement
+      // PMREM et les nombreuses lampes de pièce de la scène, un MeshStandardMaterial en surcharge rend une image noire.
+      clayMaterial = new THREE.MeshLambertMaterial({ color: 0xf2efe9, side: THREE.DoubleSide });
     }
     depthMaterial.uniforms.uFar.value = far;
-    return { depthMaterial, normalMaterial };
+    return { depthMaterial, normalMaterial, clayMaterial };
   }
 
   /** Pose la caméra du parcours à la progression p (même courbe que la visite guidée). */
@@ -93,12 +97,26 @@ const AiSequence = (() => {
   }
 
   /** Rend une passe « technique » (profondeur ou normales) dans un canevas, puis rétablit la scène. */
-  function technicalPass(hs, shot, width, height, material) {
+  // Éclairage de studio propre à la passe clay : ciel doux + lumière orientée depuis l'épaule de la caméra.
+  let clayRig = null;
+  function clayLights() {
+    if (!clayRig) {
+      clayRig = new THREE.Group();
+      clayRig.add(new THREE.HemisphereLight(0xffffff, 0x5f646b, 0.42));
+      const key = new THREE.DirectionalLight(0xffffff, 0.55);
+      clayRig.add(key, key.target);
+      clayRig.userData.key = key;
+    }
+    return clayRig;
+  }
+
+  function technicalPass(hs, shot, width, height, material, { background = 0x000000, studioLight = false } = {}) {
     const r = hs.renderer, cam = hs.camera, scene = hs.scene;
     const saved = { pos: cam.position.clone(), quat: cam.quaternion.clone(), fov: cam.fov, aspect: cam.aspect, ratio: r.getPixelRatio(),
       size: r.getSize(new THREE.Vector2()), bg: scene.background, fog: scene.fog, override: scene.overrideMaterial, elev: hs.elevationProgress,
-      ceilings: hs.ceilingsVisible };
+      ceilings: hs.ceilingsVisible, env: scene.environment, toneMapping: r.toneMapping };
     const hidden = [];
+    let rig = null;
     try {
       hs.setElevation(1);
       hs.setCeilingsVisible(shot.interior);
@@ -107,7 +125,7 @@ const AiSequence = (() => {
         if (!obj.visible) return;
         const isGlass = obj.isMesh && (obj.material === hs.glassMaterial || obj.material?.userData?.isGlass || (obj.material?.transparent && obj.material?.depthWrite === false));
         const isLine = obj.isLine || obj.isLineSegments || obj.isSprite;
-        if (isGlass || isLine) {
+        if (isGlass || isLine || (studioLight && obj.isLight)) {
           hidden.push(obj);
           obj.visible = false;
         }
@@ -115,7 +133,19 @@ const AiSequence = (() => {
       cam.position.fromArray(shot.pos);
       cam.lookAt(new THREE.Vector3().fromArray(shot.look));
       cam.fov = shot.fov; cam.aspect = width / height; cam.updateProjectionMatrix();
-      scene.background = new THREE.Color(0x000000);
+      if (studioLight) {
+        // Les lampes de la scène (soleil, pièces, rebonds) saturent un matériau uni : on les éteint le temps de la passe.
+        rig = clayLights();
+        const key = rig.userData.key;
+        const forward = new THREE.Vector3().fromArray(shot.look).sub(cam.position).normalize();
+        const right = new THREE.Vector3().crossVectors(forward, cam.up).normalize();
+        key.position.copy(cam.position).addScaledVector(right, -2).add(new THREE.Vector3(0, 3, 0));
+        key.target.position.fromArray(shot.look);
+        scene.add(rig);
+        scene.environment = null;
+        r.toneMapping = THREE.NoToneMapping;
+      }
+      scene.background = new THREE.Color(background);
       scene.fog = null;
       scene.overrideMaterial = material;
       r.setPixelRatio(1);
@@ -127,6 +157,8 @@ const AiSequence = (() => {
       return canvas;
     } finally {
       hidden.forEach(obj => { obj.visible = true; });
+      if (rig) scene.remove(rig);
+      scene.environment = saved.env; r.toneMapping = saved.toneMapping;
       scene.overrideMaterial = saved.override;
       scene.background = saved.bg; scene.fog = saved.fog;
       cam.position.copy(saved.pos); cam.quaternion.copy(saved.quat); cam.fov = saved.fov; cam.aspect = saved.aspect; cam.updateProjectionMatrix();
@@ -146,7 +178,7 @@ const AiSequence = (() => {
   /**
    * Rend une image du parcours dans les passes demandées.
    * Si frameDt > 0, fait progresser l'animation vivante de la scène (arbres, nuages, eau, personnages).
-   * @returns {Promise<{ color?: string, depth?: string, edges?: string }>} images en data URL
+   * @returns {{ color?: string, depth?: string, edges?: string, clay?: string }} images en data URL
    */
   function captureFrame({ hs, studio, tour }, p, { width = 1280, height = 720, passes = ['color', 'depth', 'edges'], far = 20, frameDt = 0, dwell = false } = {}) {
     if (frameDt > 0 && hs && typeof hs.updateRealism === 'function') hs.updateRealism(frameDt);
@@ -154,6 +186,10 @@ const AiSequence = (() => {
     const shot = shotAt(tour, curveP);
     const out = {};
     if (passes.includes('color')) out.color = studio.capture({ ...shot, night: false }, width, height, 1.25, { clean: true });
+    if (passes.includes('clay')) {
+      const { clayMaterial: cm } = materials(far);
+      out.clay = technicalPass(hs, shot, width, height, cm, { background: 0xd9dde2, studioLight: true }).toDataURL('image/png');
+    }
     if (passes.includes('depth') || passes.includes('edges')) {
       const { depthMaterial: dm, normalMaterial: nm } = materials(far);
       const depth = technicalPass(hs, shot, width, height, dm);
