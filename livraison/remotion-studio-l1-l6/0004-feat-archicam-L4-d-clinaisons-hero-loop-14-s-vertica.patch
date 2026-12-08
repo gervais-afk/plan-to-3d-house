@@ -1,0 +1,725 @@
+From a5a3dcba4fbf376baccac386d28731c4df01a87a Mon Sep 17 00:00:00 2001
+From: gervais-afk <gervais-afk@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 17:25:50 +0000
+Subject: [PATCH 4/7] =?UTF-8?q?feat(archicam):=20L4=20=E2=80=94=20d=C3=A9c?=
+ =?UTF-8?q?linaisons=20hero=20loop=2014=20s=20+=20verticale=209:16?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- ArchiCamHeroLoop (1920x1080, 420 f @ 30 fps, MUET, sans sous-titres, cible
+  < 4 Mo avec crf 21) pour la page d'accueil : plan coté tracé (BlueprintReveal,
+  cotes 11,60 m) -> maquette aérienne (218,3 m² nets) -> rendu fidèle 0,855 +
+  chips métrés réels (79,3 - 101,2 M FCFA, 290 000 FCFA/m²) -> signature
+  « DESSINEZ · CHIFFREZ · IMPRESSIONNEZ ». BOUCLE PARFAITE vérifiée : frames 0
+  et 419 strictement identiques (hash MD5 égal, 0 pixel de diff) — la vidéo
+  repart sur l'état initial exact, lisible en autoplay muet <video loop muted>.
+- ArchiCamVertical (1080x1920, 720 f = 24 s, musique seule + texte incrusté
+  pour lecture sans son) : re-stagée verticalement (stage 16:9 mis à l'échelle,
+  coordonnées du plan inchangées — pas un recadrage brutal) : plan tracé coté,
+  maquette aérienne (218,3 m²), bordereau réel (2 979 u, 1 934 u, 74,1 m²,
+  144,5 m² + prix) et fourchette LeFisk 79,3 - 101,2 M FCFA, rendu fidèle
+  0,855, signature finale. Toutes les valeurs viennent de metrics.json.
+- Root.tsx : 3 compositions enregistrées ; scripts npm still:hero, build:hero,
+  build:vertical.
+- QA : tsc 0 erreur ; compositions (2032 / 420 / 720 f) ; stills vérifiés
+  pixel par pixel (seam de boucle = 0 diff, phases et beats présents) ;
+  stub WAV de QA supprimé (le vrai thème reste local, gitigné).
+- Zéro appel Veo/TTS/OpenRouter, zéro secret, projects/ source intact.
+---
+ projects/archicam-studio/package.json         |   5 +-
+ .../archicam-studio/src/ArchiCamVertical.tsx  | 355 ++++++++++++++++++
+ projects/archicam-studio/src/HeroLoop.tsx     | 244 ++++++++++++
+ projects/archicam-studio/src/Root.tsx         |  44 ++-
+ 4 files changed, 639 insertions(+), 9 deletions(-)
+ create mode 100644 projects/archicam-studio/src/ArchiCamVertical.tsx
+ create mode 100644 projects/archicam-studio/src/HeroLoop.tsx
+
+diff --git a/projects/archicam-studio/package.json b/projects/archicam-studio/package.json
+index d3686d6..10a11a4 100644
+--- a/projects/archicam-studio/package.json
++++ b/projects/archicam-studio/package.json
+@@ -9,7 +9,10 @@
+     "sync-metrics": "node scripts/sync_project_metrics.mjs",
+     "sync-metrics:check": "node scripts/sync_project_metrics.mjs --check",
+     "still": "remotion still src/index.ts ArchiCamPresentation out/preview.png --frame=90",
+-    "build": "remotion render src/index.ts ArchiCamPresentation out/ArchiCam_F3_Verandas_1080p.mp4 --codec=h264 --crf=18 --audio-bitrate=192k --pixel-format=yuv420p"
++    "still:hero": "remotion still src/index.ts ArchiCamHeroLoop out/hero_poster.png --frame=250",
++    "build": "remotion render src/index.ts ArchiCamPresentation out/ArchiCam_F3_Verandas_1080p.mp4 --codec=h264 --crf=18 --audio-bitrate=192k --pixel-format=yuv420p",
++    "build:hero": "remotion render src/index.ts ArchiCamHeroLoop out/ArchiCam_HeroLoop_1080p.mp4 --codec=h264 --crf=21 --pixel-format=yuv420p",
++    "build:vertical": "remotion render src/index.ts ArchiCamVertical out/ArchiCam_Vertical_916.mp4 --codec=h264 --crf=20 --audio-bitrate=160k --pixel-format=yuv420p"
+   },
+   "dependencies": {
+     "@remotion/cli": "4.0.529",
+diff --git a/projects/archicam-studio/src/ArchiCamVertical.tsx b/projects/archicam-studio/src/ArchiCamVertical.tsx
+new file mode 100644
+index 0000000..f0d22cc
+--- /dev/null
++++ b/projects/archicam-studio/src/ArchiCamVertical.tsx
+@@ -0,0 +1,355 @@
++import React from 'react';
++import { AbsoluteFill, Img, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from 'remotion';
++import { BackgroundMusicWithDucking, BlueprintReveal, FloatingBadge } from '../../../shared';
++import { FONTS, PALETTE, VERANDAS_SEGMENTS } from './theme';
++import { METRICS, MaterialRow, fidelityById, fmtDec, fmtInt, fmtMillions, fmtScore, materialById } from './metrics';
++
++/**
++ * ArchiCamVertical — déclinaison 9:16 (1080×1920, 720 f = 24 s) pour réseaux
++ * sociaux. RE-STAGÉE verticalement (pas de recadrage brutal du 16:9) :
++ * typographie verticale dédiée + le plan 2D remis à l'échelle dans un stage
++ * 16:9 réduit (les coordonnées calibrées de VERANDAS_SEGMENTS restent exactes).
++ *
++ * Musique seule (thème 48 kHz, ducking inutile sans voix) ; texte incrusté
++ * pour la lecture sans son — chaque phrase vient des labels/narrations/métrés
++ * RÉELS (aucune invention) :
++ *   0–180    « De la feuille au volume 3D » (label S1) + plan tracé coté
++ *   180–360  maquette aérienne + 218,3 m² habitables nets (metrics.json)
++ *   360–540  « le métré, en un clic » (narration S5) + bordereau FCFA réel
++ *   540–720  rendu fidèle 0,855 (manifeste) + signature finale
++ */
++
++const material = (id: string): MaterialRow => {
++  const row = materialById(id);
++  if (!row) {
++    throw new Error(`Poste matériaux manquant dans generated/metrics.json : ${id} — relancer npm run sync-metrics`);
++  }
++  return row;
++};
++
++export const ArchiCamVertical: React.FC = () => {
++  const frame = useCurrentFrame();
++  const { fps } = useVideoConfig();
++
++  const fade = (from: number, to: number): number =>
++    interpolate(frame, [from, to], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
++
++  // Fondu croisé entre beats (12 frames de chevauchement).
++  const b1 = 1 - fade(168, 180);
++  const b2 = fade(168, 180) * (1 - fade(348, 360));
++  const b3 = fade(348, 360) * (1 - fade(528, 540));
++  const b4 = fade(528, 540);
++
++  const planTrace = fade(14, 128);
++  const titleIn = spring({ frame: frame - 6, fps, config: { damping: 24, stiffness: 120 } });
++  const aerialScale = interpolate(frame, [180, 360], [1.06, 1.14], {
++    extrapolateLeft: 'clamp',
++    extrapolateRight: 'clamp',
++  });
++  const metricRow = (i: number) => fade(382 + i * 14, 402 + i * 14);
++  const rangePop = spring({ frame: frame - 448, fps, config: { damping: 20, stiffness: 130 } });
++  const finalIn = fade(640, 664);
++
++  const gridRows = [
++    { label: 'Parpaings creux 20', qty: `${fmtInt(material('parpaing-20').quantity)} u`, unit: `${fmtInt(material('parpaing-20').unitPrice)} FCFA/u` },
++    { label: 'Parpaings de 15', qty: `${fmtInt(material('parpaing-15').quantity)} u`, unit: `${fmtInt(material('parpaing-15').unitPrice)} FCFA/u` },
++    { label: 'Carrelage 40×40', qty: `${fmtDec(material('carrelage').quantity)} m²`, unit: `${fmtInt(material('carrelage').unitPrice)} FCFA/m²` },
++    { label: 'Couverture dalle', qty: `${fmtDec(material('couverture').quantity)} m²`, unit: `${fmtInt(material('couverture').unitPrice)} FCFA/m²` },
++  ];
++
++  const diningFidelity = fidelityById('photor-salle-a-manger');
++  if (!diningFidelity) {
++    throw new Error('Audit de fidélité manquant dans generated/metrics.json : photor-salle-a-manger — relancer npm run sync-metrics');
++  }
++
++  const paperGrid: React.CSSProperties = {
++    backgroundImage: `linear-gradient(${PALETTE.border} 1px, transparent 1px), linear-gradient(90deg, ${PALETTE.border} 1px, transparent 1px)`,
++    backgroundSize: '120px 120px',
++    opacity: 0.3,
++  };
++
++  return (
++    <AbsoluteFill style={{ backgroundColor: PALETTE.paper }}>
++      {/* Musique seule — pas de voix off dans cette déclinaison (texte incrusté) */}
++      <BackgroundMusicWithDucking
++        musicSrc={staticFile('audio/archicam_theme.wav')}
++        speechSegments={[]}
++        normalVolume={0.38}
++        loop={false}
++      />
++
++      {/* ---------- BEAT 1 : de la feuille au volume 3D ---------- */}
++      <AbsoluteFill style={{ opacity: b1 }}>
++        <AbsoluteFill style={paperGrid} />
++        <div
++          style={{
++            position: 'absolute',
++            top: 168,
++            left: 0,
++            right: 0,
++            textAlign: 'center',
++            opacity: titleIn,
++            fontFamily: FONTS.mono,
++            fontSize: 20,
++            letterSpacing: '0.3em',
++            color: PALETTE.gold,
++            fontWeight: 700,
++          }}
++        >
++          ARCHICAM STUDIO
++        </div>
++        <div
++          style={{
++            position: 'absolute',
++            top: 236,
++            left: 70,
++            right: 70,
++            textAlign: 'center',
++            opacity: titleIn,
++            fontFamily: FONTS.serif,
++            fontSize: 62,
++            lineHeight: 1.14,
++            color: PALETTE.ink,
++            fontWeight: 700,
++          }}
++        >
++          De la feuille
++          <br />
++          au volume 3D
++        </div>
++
++        {/* Stage 16:9 mis à l'échelle : coordonnées du plan inchangées */}
++        <div
++          style={{
++            position: 'absolute',
++            left: -180,
++            top: 560,
++            width: 1920,
++            height: 1080,
++            transform: 'scale(0.75)',
++            transformOrigin: 'top left',
++          }}
++        >
++          <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
++            <Img
++              src={staticFile('verandas/planches/063306.webp')}
++              style={{
++                height: 790,
++                width: 'auto',
++                objectFit: 'contain',
++                borderRadius: 8,
++                boxShadow: '0 24px 60px rgba(20,34,28,0.16)',
++                filter: 'contrast(1.04)',
++              }}
++            />
++          </div>
++          <AbsoluteFill style={{ opacity: planTrace }}>
++            <BlueprintReveal
++              durationInFrames={110}
++              transparentBg
++              showGrid={false}
++              lineColor="#14221C"
++              accentColor="#C89B3C"
++              segments={VERANDAS_SEGMENTS}
++              widthLabel="11,60 m"
++              heightLabel="11,60 m"
++              dimBox={{ xMin: 724, yMin: 158, xMax: 1198, yMax: 754 }}
++              label="PLAN D’EXÉCUTION R+1 · 11,60 × 11,60 M"
++            />
++          </AbsoluteFill>
++        </div>
++
++        <div
++          style={{
++            position: 'absolute',
++            bottom: 130,
++            left: 0,
++            right: 0,
++            textAlign: 'center',
++            opacity: fade(96, 124),
++            fontFamily: FONTS.mono,
++            fontSize: 22,
++            letterSpacing: '0.14em',
++            color: PALETTE.inkMuted,
++          }}
++        >
++          RÉSIDENCE DES VÉRANDAS · R+1 · {fmtInt(METRICS.counts.walls)} MURS · {fmtInt(METRICS.counts.rooms)} PIÈCES
++        </div>
++      </AbsoluteFill>
++
++      {/* ---------- BEAT 2 : la maquette aérienne ---------- */}
++      <AbsoluteFill style={{ opacity: b2 }}>
++        <AbsoluteFill style={{ transform: `scale(${aerialScale})` }}>
++          <Img
++            src={staticFile('verandas/renders/vue-aerienne.jpg')}
++            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
++          />
++        </AbsoluteFill>
++        <div
++          style={{
++            position: 'absolute',
++            inset: 0,
++            background:
++              'linear-gradient(180deg, rgba(20,34,28,0.4) 0%, rgba(20,34,28,0.05) 34%, rgba(20,34,28,0.86) 100%)',
++          }}
++        />
++        <div style={{ position: 'absolute', bottom: 300, left: 80, right: 80, textAlign: 'center' }}>
++          <div style={{ fontFamily: FONTS.serif, fontSize: 88, fontWeight: 700, color: PALETTE.paper, lineHeight: 1.05 }}>
++            {fmtDec(METRICS.surfaces.habitableNet)} m²
++          </div>
++          <div style={{ fontFamily: FONTS.mono, fontSize: 24, letterSpacing: '0.2em', color: PALETTE.gold, marginTop: 18, fontWeight: 700 }}>
++            HABITABLES NETS · DEUX NIVEAUX
++          </div>
++        </div>
++      </AbsoluteFill>
++
++      {/* ---------- BEAT 3 : le métré, en un clic ---------- */}
++      <AbsoluteFill style={{ opacity: b3 }}>
++        <AbsoluteFill style={paperGrid} />
++        <div
++          style={{
++            position: 'absolute',
++            top: 190,
++            left: 0,
++            right: 0,
++            textAlign: 'center',
++            fontFamily: FONTS.serif,
++            fontSize: 58,
++            color: PALETTE.ink,
++            fontWeight: 700,
++            opacity: fade(366, 388),
++          }}
++        >
++          Le métré, en un clic
++        </div>
++        <div
++          style={{
++            position: 'absolute',
++            top: 292,
++            left: 0,
++            right: 0,
++            textAlign: 'center',
++            fontFamily: FONTS.mono,
++            fontSize: 19,
++            letterSpacing: '0.24em',
++            color: PALETTE.inkMuted,
++            opacity: fade(374, 396),
++          }}
++        >
++          QUANTITÉS CALCULÉES DEPUIS LE PLAN
++        </div>
++
++        <div
++          style={{
++            position: 'absolute',
++            top: 420,
++            left: 90,
++            right: 90,
++            display: 'flex',
++            flexDirection: 'column',
++            gap: 18,
++          }}
++        >
++          {gridRows.map((r, i) => (
++            <div
++              key={r.label}
++              style={{
++                display: 'flex',
++                justifyContent: 'space-between',
++                alignItems: 'baseline',
++                padding: '20px 28px',
++                borderRadius: 10,
++                backgroundColor: PALETTE.white,
++                border: `1px solid ${PALETTE.border}`,
++                opacity: metricRow(i),
++                transform: `translateX(${(1 - metricRow(i)) * -22}px)`,
++                boxShadow: '0 12px 30px rgba(20,34,28,0.08)',
++              }}
++            >
++              <span style={{ fontFamily: FONTS.sans, fontSize: 26, color: PALETTE.ink }}>{r.label}</span>
++              <span>
++                <span style={{ fontFamily: FONTS.mono, fontSize: 28, fontWeight: 700, color: PALETTE.ink }}>{r.qty}</span>
++                <span style={{ fontFamily: FONTS.mono, fontSize: 17, color: PALETTE.inkMuted, marginLeft: 12 }}>{r.unit}</span>
++              </span>
++            </div>
++          ))}
++        </div>
++
++        <div
++          style={{
++            position: 'absolute',
++            bottom: 210,
++            left: 70,
++            right: 70,
++            textAlign: 'center',
++            opacity: rangePop,
++            transform: `translateY(${(1 - rangePop) * 30}px)`,
++            padding: '34px 20px',
++            borderRadius: 14,
++            backgroundColor: PALETTE.ink,
++            border: `1.5px solid rgba(200,155,60,0.5)`,
++          }}
++        >
++          <div style={{ fontFamily: FONTS.mono, fontSize: 17, letterSpacing: '0.2em', color: PALETTE.gold, fontWeight: 700 }}>
++            FOURCHETTE BÂTI · LEFISK · {fmtInt(METRICS.estimate.perM2)} FCFA/M²
++          </div>
++          <div style={{ fontFamily: FONTS.serif, fontSize: 52, fontWeight: 700, color: '#FFFFFF', marginTop: 12 }}>
++            {fmtMillions(METRICS.estimate.built.low)} – {fmtMillions(METRICS.estimate.built.high)} M FCFA
++          </div>
++        </div>
++      </AbsoluteFill>
++
++      {/* ---------- BEAT 4 : rendu fidèle + signature ---------- */}
++      <AbsoluteFill style={{ opacity: b4 }}>
++        <Img
++          src={staticFile('verandas/images/photor-salle-a-manger.png')}
++          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
++        />
++        <div
++          style={{
++            position: 'absolute',
++            inset: 0,
++            background:
++              'linear-gradient(180deg, rgba(20,34,28,0.5) 0%, rgba(20,34,28,0.06) 38%, rgba(20,34,28,0.92) 72%)',
++          }}
++        />
++        <FloatingBadge
++          label={`RENDU FIDÈLE · SCORE ${fmtScore(diningFidelity.score)}`}
++          sublabel="Murs et ouvertures verrouillés"
++          position="top-left"
++          offsetX={48}
++          offsetY={120}
++          delayInFrames={546}
++          accentColor={PALETTE.gold}
++        />
++        <div
++          style={{
++            position: 'absolute',
++            bottom: 260,
++            left: 0,
++            right: 0,
++            textAlign: 'center',
++            opacity: finalIn,
++            transform: `translateY(${(1 - finalIn) * 24}px)`,
++          }}
++        >
++          <div style={{ fontFamily: FONTS.serif, fontSize: 54, letterSpacing: '0.2em', color: PALETTE.paper }}>
++            ARCHICAM STUDIO
++          </div>
++          <div
++            style={{
++              width: 180 * fade(656, 680),
++              height: 3,
++              backgroundColor: PALETTE.gold,
++              margin: '26px auto 0 auto',
++              borderRadius: 2,
++            }}
++          />
++          <div style={{ fontFamily: FONTS.mono, fontSize: 22, letterSpacing: '0.28em', color: PALETTE.gold, marginTop: 30, fontWeight: 700 }}>
++            DESSINEZ · CHIFFREZ · IMPRESSIONNEZ
++          </div>
++        </div>
++      </AbsoluteFill>
++    </AbsoluteFill>
++  );
++};
+diff --git a/projects/archicam-studio/src/HeroLoop.tsx b/projects/archicam-studio/src/HeroLoop.tsx
+new file mode 100644
+index 0000000..594d09b
+--- /dev/null
++++ b/projects/archicam-studio/src/HeroLoop.tsx
+@@ -0,0 +1,244 @@
++import React from 'react';
++import { AbsoluteFill, Img, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from 'remotion';
++import { BlueprintReveal, FloatingBadge } from '../../../shared';
++import { FONTS, PALETTE, VERANDAS_SEGMENTS } from './theme';
++import { METRICS, fidelityById, fmtDec, fmtInt, fmtMillions, fmtScore } from './metrics';
++
++/**
++ * ArchiCamHeroLoop — boucle hero 14 s (420 f @ 30 fps, 1920×1080, SANS audio
++ * ni sous-titres) pour la page d'accueil web de l'app.
++ *
++ * <video autoplay loop muted playsinline> : la boucle est parfaite — la frame
++ * finale (419) retrouve EXACTEMENT l'état de la frame 0 (papier + trame + plan
++ * posé, aucun trait tracé, aucun texte) : le plan et la grille seuls restent,
++ * tout le reste s'est fondu. Cible < 4 Mo (rendu sans piste audio, crf 21).
++ *
++ * Déroulé (tout est sourcé : planches réelles, metrics.json, narration S6) :
++ *   0–105   le plan d'exécution se révèle et se trace (cotes 11,60 × 11,60 m)
++ *   105–215 surgissement de la maquette aérienne (218,3 m² habitables nets)
++ *   215–330 rendu fidèle (score 0,855) + bandeau métrés FCFA réels
++ *   330–420 signature « Dessinez. Chiffrez. Impressionnez. » puis retour
++ *           en fondu vers l'état initial → boucle.
++ *
++ * Silence assumé : lecture en autoplay muet sur le web ; aucune piste audio à
++ * synchroniser, donc aucune dépendance aux WAV locaux pour le rendu.
++ */
++export const ArchiCamHeroLoop: React.FC = () => {
++  const frame = useCurrentFrame();
++  const { fps } = useVideoConfig();
++
++  const fade = (from: number, to: number): number =>
++    interpolate(frame, [from, to], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
++
++  // Le plan : visible au départ, s'efface pour les images, REVIENT pour la boucle.
++  const planOpacity =
++    frame < 95 ? 1 : frame < 115 ? 1 - fade(95, 115) : frame < 385 ? 0 : frame < 410 ? fade(385, 410) : 1;
++  // Le tracé animé ne joue qu'une fois (jamais sur la reprise de fin).
++  const blueprintOpacity = frame < 90 ? 1 : 1 - fade(90, 97);
++  const wordmarkIn = fade(8, 30);
++  const wordmarkOut = 1 - fade(84, 98);
++
++  const aerialOpacity = fade(95, 115) * (1 - fade(205, 225));
++  const aerialScale = interpolate(frame, [95, 225], [1.03, 1.1], {
++    extrapolateLeft: 'clamp',
++    extrapolateRight: 'clamp',
++  });
++
++  const renderOpacity = fade(205, 225) * (1 - fade(318, 338));
++
++  const outroPop = spring({ frame: frame - 328, fps, config: { damping: 26, stiffness: 110 } });
++  const outroOpacity = fade(325, 345) * (1 - fade(382, 400));
++  const underlineP = fade(344, 366);
++  const taglineP = fade(356, 380);
++
++  const livingFidelity = fidelityById('photor-salle-a-manger');
++  if (!livingFidelity) {
++    throw new Error('Audit de fidélité manquant dans generated/metrics.json : photor-salle-a-manger — relancer npm run sync-metrics');
++  }
++
++  return (
++    <AbsoluteFill style={{ backgroundColor: PALETTE.paper }}>
++      {/* Trame de papier technique, permanente (présente en frame 0 comme en 419) */}
++      <AbsoluteFill
++        style={{
++          backgroundImage: `linear-gradient(${PALETTE.border} 1px, transparent 1px), linear-gradient(90deg, ${PALETTE.border} 1px, transparent 1px)`,
++          backgroundSize: '120px 120px',
++          opacity: 0.35,
++        }}
++      />
++
++      {/* ---------- Phase A : le plan d'exécution (état initial de la boucle) ---------- */}
++      <AbsoluteFill style={{ opacity: planOpacity }}>
++        <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
++          <Img
++            src={staticFile('verandas/planches/063306.webp')}
++            style={{
++              height: 790,
++              width: 'auto',
++              objectFit: 'contain',
++              borderRadius: 8,
++              boxShadow: '0 24px 60px rgba(20,34,28,0.16)',
++              filter: 'contrast(1.04)',
++            }}
++          />
++        </div>
++        <AbsoluteFill style={{ opacity: blueprintOpacity }}>
++          <BlueprintReveal
++            durationInFrames={80}
++            transparentBg
++            showGrid={false}
++            lineColor="#14221C"
++            accentColor="#C89B3C"
++            segments={VERANDAS_SEGMENTS}
++            widthLabel="11,60 m"
++            heightLabel="11,60 m"
++            dimBox={{ xMin: 724, yMin: 158, xMax: 1198, yMax: 754 }}
++            label="PLAN D’EXÉCUTION R+1 · RÉSIDENCE DES VÉRANDAS · 11,60 × 11,60 M"
++          />
++        </AbsoluteFill>
++        <div
++          style={{
++            position: 'absolute',
++            top: 52,
++            left: 0,
++            right: 0,
++            textAlign: 'center',
++            opacity: wordmarkIn * wordmarkOut,
++            fontFamily: FONTS.serif,
++            fontSize: 30,
++            letterSpacing: '0.34em',
++            color: PALETTE.ink,
++          }}
++        >
++          ARCHICAM STUDIO
++        </div>
++      </AbsoluteFill>
++
++      {/* ---------- Phase B : surgissement de la maquette aérienne ---------- */}
++      <AbsoluteFill style={{ opacity: aerialOpacity, transform: `scale(${aerialScale})` }}>
++        <Img
++          src={staticFile('verandas/renders/vue-aerienne.jpg')}
++          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
++        />
++        <div
++          style={{
++            position: 'absolute',
++            inset: 0,
++            background:
++              'linear-gradient(180deg, rgba(20,34,28,0.5) 0%, rgba(20,34,28,0.08) 38%, rgba(20,34,28,0.7) 100%)',
++          }}
++        />
++        <FloatingBadge
++          label="RÉSIDENTIEL R+1 · DEUX NIVEAUX"
++          sublabel={`${fmtDec(METRICS.surfaces.habitableNet)} m² habitables nets`}
++          position="bottom-left"
++          offsetX={56}
++          offsetY={64}
++          delayInFrames={100}
++          accentColor={PALETTE.gold}
++        />
++      </AbsoluteFill>
++
++      {/* ---------- Phase C : rendu fidèle + métrés réels ---------- */}
++      <AbsoluteFill style={{ opacity: renderOpacity }}>
++        <Img
++          src={staticFile('verandas/images/photor-salle-a-manger.png')}
++          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
++        />
++        <div
++          style={{
++            position: 'absolute',
++            inset: 0,
++            background:
++              'linear-gradient(180deg, rgba(20,34,28,0.45) 0%, rgba(20,34,28,0.0) 42%, rgba(20,34,28,0.82) 100%)',
++          }}
++        />
++        <FloatingBadge
++          label={`RENDU FIDÈLE · SCORE ${fmtScore(livingFidelity.score)}`}
++          sublabel="Murs et ouvertures verrouillés"
++          position="top-left"
++          offsetX={56}
++          offsetY={52}
++          delayInFrames={212}
++          accentColor={PALETTE.gold}
++        />
++        <div
++          style={{
++            position: 'absolute',
++            bottom: 58,
++            left: 0,
++            right: 0,
++            display: 'flex',
++            justifyContent: 'center',
++            gap: 18,
++            opacity: fade(228, 248),
++          }}
++        >
++          {[
++            { k: 'HABITABLES NETS', v: `${fmtDec(METRICS.surfaces.habitableNet)} m²` },
++            { k: 'FOURCHETTE BÂTI', v: `${fmtMillions(METRICS.estimate.built.low)} – ${fmtMillions(METRICS.estimate.built.high)} M FCFA` },
++            { k: 'TARIF MOYEN', v: `${fmtInt(METRICS.estimate.perM2)} FCFA/m²` },
++          ].map((chip) => (
++            <div
++              key={chip.k}
++              style={{
++                padding: '12px 22px',
++                borderRadius: 8,
++                backgroundColor: 'rgba(20,34,28,0.72)',
++                border: `1px solid rgba(200,155,60,0.5)`,
++                textAlign: 'center',
++              }}
++            >
++              <div style={{ fontFamily: FONTS.mono, fontSize: 11, letterSpacing: '0.16em', color: 'rgba(245,242,235,0.75)' }}>
++                {chip.k}
++              </div>
++              <div style={{ fontFamily: FONTS.serif, fontSize: 22, fontWeight: 700, color: PALETTE.paper, marginTop: 4 }}>
++                {chip.v}
++              </div>
++            </div>
++          ))}
++        </div>
++      </AbsoluteFill>
++
++      {/* ---------- Phase D : signature, puis retour à l'état initial (boucle) ---------- */}
++      <AbsoluteFill style={{ opacity: outroOpacity }}>
++        <div
++          style={{
++            position: 'absolute',
++            inset: 0,
++            display: 'flex',
++            flexDirection: 'column',
++            alignItems: 'center',
++            justifyContent: 'center',
++            transform: `translateY(${(1 - outroPop) * 26}px)`,
++          }}
++        >
++          <div style={{ fontFamily: FONTS.serif, fontSize: 74, letterSpacing: '0.22em', color: PALETTE.ink }}>
++            ARCHICAM STUDIO
++          </div>
++          <div
++            style={{
++              width: 220 * underlineP,
++              height: 3,
++              backgroundColor: PALETTE.gold,
++              marginTop: 26,
++              borderRadius: 2,
++            }}
++          />
++          <div
++            style={{
++              fontFamily: FONTS.mono,
++              fontSize: 21,
++              letterSpacing: '0.3em',
++              color: PALETTE.inkMuted,
++              marginTop: 30,
++              opacity: taglineP,
++            }}
++          >
++            DESSINEZ · CHIFFREZ · IMPRESSIONNEZ
++          </div>
++        </div>
++      </AbsoluteFill>
++    </AbsoluteFill>
++  );
++};
+diff --git a/projects/archicam-studio/src/Root.tsx b/projects/archicam-studio/src/Root.tsx
+index 653284f..1e4b51d 100644
+--- a/projects/archicam-studio/src/Root.tsx
++++ b/projects/archicam-studio/src/Root.tsx
+@@ -1,17 +1,45 @@
+ import React from 'react';
+ import { Composition } from 'remotion';
+ import { ArchiCamPresentation } from './ArchiCamPresentation';
++import { ArchiCamHeroLoop } from './HeroLoop';
++import { ArchiCamVertical } from './ArchiCamVertical';
+ import narrationData from './generated/narration.json';
+ 
+ export const RemotionRoot: React.FC = () => {
+   return (
+-    <Composition
+-      id="ArchiCamPresentation"
+-      component={ArchiCamPresentation}
+-      durationInFrames={narrationData.totalFrames}
+-      fps={narrationData.fps}
+-      width={1920}
+-      height={1080}
+-    />
++    <>
++      {/* Film complet : 7 scènes (S0 dormante jusqu'à régénération du TTS),
++          voix off + sous-titres + musique avec ducking. */}
++      <Composition
++        id="ArchiCamPresentation"
++        component={ArchiCamPresentation}
++        durationInFrames={narrationData.totalFrames}
++        fps={narrationData.fps}
++        width={1920}
++        height={1080}
++      />
++
++      {/* Boucle hero 14 s pour la page d'accueil web : muette, sans
++          sous-titres, boucle parfaite (frame finale = frame initiale). */}
++      <Composition
++        id="ArchiCamHeroLoop"
++        component={ArchiCamHeroLoop}
++        durationInFrames={420}
++        fps={30}
++        width={1920}
++        height={1080}
++      />
++
++      {/* Déclinaison verticale 9:16 pour réseaux sociaux : 24 s, musique
++          seule, texte incrusté, re-stagée (pas un recadrage du 16:9). */}
++      <Composition
++        id="ArchiCamVertical"
++        component={ArchiCamVertical}
++        durationInFrames={720}
++        fps={30}
++        width={1080}
++        height={1920}
++      />
++    </>
+   );
+ };
+-- 
+2.39.5
+

@@ -1,0 +1,579 @@
+From 77b871a7a7cbedae9337528e8c6a5fb5fd7a20c3 Mon Sep 17 00:00:00 2001
+From: gervais-afk <gervais-afk@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 17:34:51 +0000
+Subject: [PATCH 5/7] =?UTF-8?q?feat(archicam):=20L3=20=E2=80=94=20aligneme?=
+ =?UTF-8?q?nt=20mot-=C3=A0-mot=20hybride=20(respirations=20r=C3=A9elles=20?=
+ =?UTF-8?q?sur=20les=20WAV)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- scripts/align_narration.py (stdlib + numpy optionnel avec repli pur Python) :
+  détection des bursts de parole par énergie RMS (fenêtres 20 ms, seuil adaptatif
+  robuste aux WAV quasi sans silence), régions de parole séparées par les vraies
+  respirations (>= 110 ms), découpage du texte en clauses (ponctuation de
+  phrase), répartition des mots DANS leur clause/région (poids syllabique) —
+  la dérive ne peut pas traverser une respiration : le dernier mot d'une clause
+  finit au début de la pause, le suivant reprend après. Sortie ms relative au
+  WAV : public/align/narration_aligned.json.
+- --self-test : voix synthétiques à vérité connue (modèle de durées mixte
+  syllabes/caractères indépendant, respirations 260 ms, micro-pauses 90 ms
+  sous le seuil) — validé 3/3 : snap respirations à 2-8 ms près, départs de
+  mots à 22-55 ms de moyenne, 117 ms de maximum.
+- ArchiCamPresentation : chargement optionnel du fichier aligné
+  (fetch + delayRender, repli propre si absent — le rendu ne bloque jamais),
+  mots alignés sinon répartition proportionnelle (comportement inchangé).
+- QA d'intégration : still frame 90 avec fichier aligné fabriqué — état des
+  sous-titres mesurable pixel par pixel (mots passés blancs 1090 -> 142 px,
+  fond doré du mot actif déplacé) : le chemin aligné est bien consommé ;
+  chemin 404 vérifié sans blocage. tsc 0 erreur ; compositions 3/3.
+- Zéro appel API, zéro secret, fichiers de test supprimés.
+---
+ .../scripts/align_narration.py                | 446 ++++++++++++++++++
+ .../src/ArchiCamPresentation.tsx              |  59 ++-
+ 2 files changed, 502 insertions(+), 3 deletions(-)
+ create mode 100644 projects/archicam-studio/scripts/align_narration.py
+
+diff --git a/projects/archicam-studio/scripts/align_narration.py b/projects/archicam-studio/scripts/align_narration.py
+new file mode 100644
+index 0000000..4d2daac
+--- /dev/null
++++ b/projects/archicam-studio/scripts/align_narration.py
+@@ -0,0 +1,446 @@
++#!/usr/bin/env python3
++"""
++L3 — Alignement mot-à-mot hybride de la narration ArchiCam (sans dépendance lourde).
++
++Méthode (100 % locale, zéro appel API) :
++  1. Détection des bursts de parole sur chaque `.wav` de narration par énergie
++     RMS (fenêtres 20 ms, pas 10 ms) et seuil adaptatif : les silences du TTS
++     (respirations entre clauses) délimitent des bursts réels.
++  2. Répartition proportionnelle des mots (poids syllabique : voyelles + 0,3 ×
++     caractères) sur le TEMPS DE PAROLE uniquement — les pauses n'appartiennent
++     à aucun mot.
++  3. Collage des respirations : le mot qui précède une pause détectée finit
++     au début de la pause, le suivant reprend à sa fin — les respirations
++     tombent donc ENTRE les mots, quelle que soit la dérive de la répartition.
++
++Sortie : `public/align/narration_aligned.json` — mots en millisecondes
++RELATIVES AU DÉBUT DU WAV (le consommateur ajoute scene.voiceOffsetFrames/fps).
++Le consommateur Remotion retombe sur la répartition proportionnelle si le
++fichier est absent (fetch 404).
++
++numpy est utilisé s'il est présent, avec repli pur Python (array) sinon.
++
++Usage :
++  python scripts/align_narration.py                # aligne les WAV présents
++  python scripts/align_narration.py --self-test    # valide l'algorithme sur des
++                                                   # voix synthétiques à vérité
++                                                   # connue (rien d'écrit hors tmp)
++  python scripts/align_narration.py --wav-dir <d> --out <fichier.json>
++
++Exécuter APRÈS generate_narration_gemini.py (les WAV doivent exister localement).
++"""
++from __future__ import annotations
++
++import argparse
++import json
++import math
++import random
++import re
++import sys
++import tempfile
++import wave
++from pathlib import Path
++
++try:
++    import numpy as _np  # type: ignore
++except ImportError:  # repli pur Python
++    _np = None
++
++ROOT = Path(__file__).resolve().parents[1]
++NARRATION = ROOT / "src" / "generated" / "narration.json"
++
++WIN_MS = 20
++HOP_MS = 10
++MIN_PAUSE_S = 0.11   # silence >= 110 ms = respiration entre clauses
++MAX_GAP_S = 0.08     # silence < 80 ms à l'intérieur d'un burst = on fusionne
++MIN_BURST_S = 0.07   # burst < 70 ms = artefact, ignoré
++MIN_WORD_MS = 60     # >= 2 frames à 30 fps
++
++VOWELS = r"[aeiouyàâäéèêëîïôöùûü]"
++
++
++# ---------------------------------------------------------------------------
++# Lecture et énergie
++# ---------------------------------------------------------------------------
++def read_wav_mono(path: Path):
++    with wave.open(str(path), "rb") as w:
++        rate = w.getframerate()
++        channels = w.getnchannels()
++        width = w.getsampwidth()
++        n = w.getnframes()
++        if width != 2:
++            raise RuntimeError(f"{path.name} : samples {width * 8} bits non gérés (16 bits attendus)")
++        raw = w.readframes(n)
++    if _np is not None:
++        data = _np.frombuffer(raw, dtype=_np.int16).astype(_np.float64)
++        if channels > 1:
++            data = data.reshape(-1, channels).mean(axis=1)
++        return data, rate
++    import array
++
++    arr = array.array("h")
++    arr.frombytes(raw)
++    if channels > 1:
++        data = [sum(arr[i + ch] for ch in range(channels)) / channels for i in range(0, len(arr), channels)]
++    else:
++        data = list(arr)
++    return data, rate
++
++
++def rms_windows(samples, rate: int):
++    win = max(1, int(rate * WIN_MS / 1000))
++    hop = max(1, int(rate * HOP_MS / 1000))
++    if _np is not None:
++        arr = _np.asarray(samples, dtype=_np.float64)
++        if len(arr) < win:
++            return [], hop / rate
++        frames = _np.lib.stride_tricks.sliding_window_view(arr, win)[::hop]
++        return list(_np.sqrt((frames ** 2).mean(axis=1))), hop / rate
++    out = []
++    for start in range(0, len(samples) - win + 1, hop):
++        acc = 0.0
++        for i in range(start, start + win):
++            v = samples[i]
++            acc += v * v
++        out.append(math.sqrt(acc / win))
++    return out, hop / rate
++
++
++def percentile(values, p: float) -> float:
++    if not values:
++        return 0.0
++    if _np is not None:
++        return float(_np.percentile(_np.asarray(values, dtype=_np.float64), p))
++    s = sorted(values)
++    k = (len(s) - 1) * p / 100.0
++    f = math.floor(k)
++    c = min(f + 1, len(s) - 1)
++    return s[f] + (s[c] - s[f]) * (k - f)
++
++
++# ---------------------------------------------------------------------------
++# Détection des bursts
++# ---------------------------------------------------------------------------
++def detect_bursts(energies, hop_s: float):
++    if not energies:
++        return []
++    quiet = percentile(energies, 2)     # plancher de silence (si présent)
++    loud = percentile(energies, 95)
++    peak = max(energies)
++    median = percentile(energies, 50)
++    # Seuil bas : au-dessus du bruit ; plafonné pour ne jamais tronquer la
++    # parole quand le wav ne contient presque pas de silence.
++    thr = min(max(quiet * 4.0, loud * 0.08, peak * 0.02, 1e-4), median * 0.6)
++
++    marks = [e > thr for e in energies]
++    intervals = []
++    start = None
++    for i, m in enumerate(marks):
++        if m and start is None:
++            start = i
++        elif not m and start is not None:
++            intervals.append((start, i))
++            start = None
++    if start is not None:
++        intervals.append((start, len(marks)))
++
++    # fusion des trous < 80 ms (micro-pauses de ponctuation faible)
++    merged = []
++    for a, b in intervals:
++        if merged and (a - merged[-1][1]) * hop_s < MAX_GAP_S:
++            merged[-1] = (merged[-1][0], b)
++        else:
++            merged.append((a, b))
++    bursts = [(a * hop_s, b * hop_s) for a, b in merged if (b - a) * hop_s >= MIN_BURST_S]
++    # re-fusion après filtrage (un burst court au milieu coupait en deux)
++    out = []
++    for s, e in bursts:
++        if out and s - out[-1][1] < MAX_GAP_S:
++            out[-1] = (out[-1][0], e)
++        else:
++            out.append((s, e))
++    return out
++
++
++# ---------------------------------------------------------------------------
++# Alignement texte -> temps
++# ---------------------------------------------------------------------------
++def word_weight(token: str) -> float:
++    """Poids de durée : voyelles + 0,2 × caractères + base par mot — plus proche
++    des durées réelles de parole (mots courts inclus) qu'un simple décompte."""
++    core = re.sub(r"[.,;:!?«»—'’()]", "", token)
++    sylls = len(re.findall(VOWELS, core, re.IGNORECASE)) or 1
++    return float(sylls) + 0.2 * len(core) + 0.5
++
++
++def split_clauses(tokens):
++    """Claauses = segments terminés par une ponctuation de phrase (. ! ? …)."""
++    clauses, cur = [], []
++    for tok in tokens:
++        cur.append(tok)
++        if tok.endswith((".", "!", "?", "…")):
++            clauses.append(cur)
++            cur = []
++    if cur:
++        clauses.append(cur)
++    return clauses
++
++
++def group_regions(bursts):
++    """Régions de parole = bursts séparés par des pauses < MIN_PAUSE_S (les
++    micro-pauses de virgule restent DANS une région ; une vraie respiration
++    sépare deux régions)."""
++    regions, cur = [], [bursts[0]]
++    for prev, nxt in zip(bursts, bursts[1:]):
++        if nxt[0] - prev[1] >= MIN_PAUSE_S:
++            regions.append(cur)
++            cur = [nxt]
++        else:
++            cur.append(nxt)
++    regions.append(cur)
++    return regions
++
++
++def _map_words_over(clause_tokens, bursts):
++    """Répartit les mots d'une clause sur le temps de PAROLE d'un groupe de
++    bursts (les pauses n'appartiennent à personne)."""
++    weights = [word_weight(t) for t in clause_tokens]
++    total = sum(weights)
++    speech_total = sum(e - s for s, e in bursts)
++
++    def to_wall(st: float) -> float:
++        if st <= 0:
++            return bursts[0][0]
++        walked = 0.0
++        for s, e in bursts:
++            d = e - s
++            if st <= walked + d:
++                return s + (st - walked)
++            walked += d
++        return bursts[-1][1]
++
++    out, acc = [], 0.0
++    for tok, wgt in zip(clause_tokens, weights):
++        a = acc / total * speech_total
++        b = (acc + wgt) / total * speech_total
++        out.append({"w": tok, "start": to_wall(a), "end": to_wall(b)})
++        acc += wgt
++    return out
++
++
++def align_scene(text: str, bursts, wav_dur_s: float):
++    tokens = text.split()
++    if not tokens or not bursts:
++        return [], 0.0
++    speech_total = sum(e - s for s, e in bursts)
++
++    clauses = split_clauses(tokens)
++    regions = group_regions(bursts)
++    if len(clauses) == len(regions):
++        # Cas nominal : chaque clause vit dans sa région de parole. La dérive
++        # de la répartition ne peut pas traverser une respiration : le dernier
++        # mot d'une clause finit à la fin de la région (= début de la pause),
++        # le premier mot de la clause suivante démarre après la pause.
++        words = []
++        for clause, region in zip(clauses, regions):
++            words.extend(_map_words_over(clause, region))
++    else:
++        # Repli (régions et clauses en nombre différent) : répartition globale
++        # sur tout le temps de parole + collage forcé des frontières aux
++        # respirations détectées — elles tombent quand même entre les mots.
++        words = _map_words_over(tokens, bursts)
++        pauses = [
++            (bursts[i][1], bursts[i + 1][0])
++            for i in range(len(bursts) - 1)
++            if bursts[i + 1][0] - bursts[i][1] >= MIN_PAUSE_S
++        ]
++        for pe, ps in pauses:
++            i_prev = -1
++            for i, w in enumerate(words):
++                if w["start"] < pe:
++                    i_prev = i
++                else:
++                    break
++            if i_prev >= 0:
++                words[i_prev]["end"] = pe
++                if i_prev + 1 < len(words) and words[i_prev + 1]["start"] < ps:
++                    words[i_prev + 1]["start"] = ps
++
++    # Monotonie + bornes + durées minimales
++    fixed = []
++    prev_end = 0.0
++    for w in words:
++        s = max(prev_end + 0.001, min(w["start"], wav_dur_s - MIN_WORD_MS / 1000.0))
++        e = max(s + MIN_WORD_MS / 1000.0, min(w["end"], wav_dur_s))
++        fixed.append({"w": w["w"], "startMs": int(round(s * 1000)), "endMs": int(round(e * 1000))})
++        prev_end = e
++    return fixed, speech_total
++
++
++# ---------------------------------------------------------------------------
++# Alignement de la narration complète
++# ---------------------------------------------------------------------------
++def align_narration(wav_dir: Path, out_path: Path) -> int:
++    if not NARRATION.exists():
++        print("[align] narration.json introuvable — lancer d'abord generate_narration_gemini.py", file=sys.stderr)
++        return 1
++    narration = json.loads(NARRATION.read_text(encoding="utf-8"))
++    scenes_out, aligned_count = [], 0
++    for sc in narration.get("scenes", []):
++        wav = wav_dir / Path(sc["audioFile"]).name
++        if not wav.exists():
++            print(f"[align] {sc['id']} : WAV absent ({wav.name}) — scène ignorée (répartition proportionnelle conservée)")
++            continue
++        data, rate = read_wav_mono(wav)
++        energies, hop_s = rms_windows(data, rate)
++        bursts = detect_bursts(energies, hop_s)
++        wav_dur = len(data) / rate
++        words, speech = align_scene(sc["text"], bursts, wav_dur)
++        scenes_out.append({"id": sc["id"], "audioFile": sc["audioFile"], "words": words})
++        aligned_count += 1
++        pauses = sum(1 for i in range(len(bursts) - 1) if bursts[i + 1][0] - bursts[i][1] >= MIN_PAUSE_S)
++        print(
++            f"[align] {sc['id']} : {len(bursts)} bursts, {pauses} respirations, "
++            f"{speech:.2f} s de parole / {wav_dur:.2f} s, {len(words)} mots"
++        )
++    if aligned_count == 0:
++        print("[align] AUCUN WAV trouvé — rien à aligner (les WAV sont générés localement par le script TTS).", file=sys.stderr)
++        return 1
++    out = {
++        "generator": "align_narration.py",
++        "method": "détection de pauses RMS + répartition syllabique intra-burst, respirations collées entre les mots",
++        "fps": narration.get("fps", 30),
++        "unit": "startMs/endMs relatifs au DÉBUT du wav — ajouter scene.voiceOffsetFrames/fps côté consommateur",
++        "scenes": scenes_out,
++    }
++    out_path.parent.mkdir(parents=True, exist_ok=True)
++    out_path.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
++    print(f"[align] {out_path} écrit ({aligned_count} scènes alignées)")
++    return 0
++
++
++# ---------------------------------------------------------------------------
++# Self-test : voix synthétiques à vérité connue
++# ---------------------------------------------------------------------------
++def _synth_case(text: str, seed: int, out_dir: Path):
++    """Synthétise un wav dont les durées par mot suivent un modèle mixte
++    syllabes/caractères (réaliste, différent du poids de l'aligneur — le test
++    n'est pas circulaire), avec respirations de 260 ms après les phrases et
++    micro-pauses de 90 ms (sous le seuil : elles ne doivent PAS créer de pause)."""
++    rng = random.Random(seed)
++    tokens = text.split()
++    gt = []  # (token, start_s, end_s) — vérité terrain
++    t = 0.30  # silence initial
++    for tok in tokens:
++        core = re.sub(r"[.,;:!?«»—'’]", "", tok)
++        sylls = len(re.findall(VOWELS, core, re.IGNORECASE)) or 1
++        d = (0.09 + 0.13 * sylls + 0.022 * len(core)) * (0.92 + 0.16 * rng.random())
++        gt.append((tok, t, t + d))
++        t += d
++        if tok.endswith((".", "!", "?", "…")):
++            t += 0.26  # respiration réelle
++        elif tok.endswith((",", ";", ":")):
++            t += 0.09  # micro-pause sous le seuil
++        else:
++            t += 0.012
++    dur = t + 0.45  # silence final
++
++    rate = 48000
++    n = int(dur * rate)
++    if _np is not None:
++        noise = _np.random.default_rng(seed).uniform(-40, 40, n)
++        phase = _np.arange(n) * (2 * math.pi * 190 / rate)
++        env = _np.zeros(n)
++        for _tok, s0, s1 in gt:
++            i0, i1 = int(s0 * rate), int(s1 * rate)
++            m = i1 - i0
++            if m > 0:
++                env[i0:i1] = 0.55 + 0.45 * _np.sin(_np.linspace(0, 30 * math.pi, m))
++        samples = noise + _np.sin(phase) * env * 5200
++        data = _np.clip(samples, -32768, 32767).astype(_np.int16).tobytes()
++    else:
++        buf = [rng.uniform(-40, 40) for _ in range(n)]
++        ph = 0.0
++        for _tok, s0, s1 in gt:
++            i0, i1 = int(s0 * rate), int(s1 * rate)
++            for i in range(i0, i1):
++                ph += 2 * math.pi * 190 / rate
++                buf[i] += math.sin(ph) * 5200 * (0.55 + 0.45 * math.sin(i / 900.0))
++        data = b"".join(
++            max(-32768, min(32767, round(v))).to_bytes(2, "little", signed=True) for v in buf
++        )
++
++    wav_path = out_dir / f"selftest_{seed}.wav"
++    with wave.open(str(wav_path), "wb") as w:
++        w.setnchannels(1)
++        w.setsampwidth(2)
++        w.setframerate(rate)
++        w.writeframes(data)
++    return wav_path, gt, dur
++
++
++def self_test() -> int:
++    cases = [
++        ("Un croquis au stylo sur la table, ou un plan d’exécution. En quelques secondes, toute la présentation prend vie.", 41),
++        ("Chaque cabinet connaît cette table. Vendredi soir, la présentation est lundi.", 7),
++        ("ArchiCam Studio dessine chiffre et impressionne sans ponctuation aucune", 19),
++    ]
++    tol_start_max, tol_start_mean, tol_snap = 0.18, 0.09, 0.065
++    failures = 0
++    with tempfile.TemporaryDirectory() as tmp:
++        for text, seed in cases:
++            wav_path, gt, dur = _synth_case(text, seed, Path(tmp))
++            data, rate = read_wav_mono(wav_path)
++            energies, hop_s = rms_windows(data, rate)
++            bursts = detect_bursts(energies, hop_s)
++            words, _speech = align_scene(text, bursts, dur)
++
++            n_sentences = sum(1 for tok, _s, _e in gt if tok.endswith((".", "!", "?", "…")))
++            # la pause après la DERNIÈRE phrase n'a pas de burst derrière : elle
++            # ne compte pas comme respiration INTER-bursts
++            expected_pauses = n_sentences - (1 if gt[-1][0].endswith((".", "!", "?", "…")) else 0)
++            n_pauses = sum(1 for i in range(len(bursts) - 1) if bursts[i + 1][0] - bursts[i][1] >= MIN_PAUSE_S)
++
++            start_errs = [abs(w["startMs"] / 1000.0 - s) for w, (tok, s, e) in zip(words, gt)]
++            snap_errs = [
++                abs(words[i]["endMs"] / 1000.0 - e)
++                for i, (tok, s, e) in enumerate(gt)
++                if tok.endswith((".", "!", "?", "…")) and i + 1 < len(gt)
++            ]
++
++            ok_count = len(words) == len(gt)
++            ok_words = max(start_errs) <= tol_start_max and sum(start_errs) / len(start_errs) <= tol_start_mean
++            ok_pauses = (n_pauses == expected_pauses)
++            ok_snap = (max(snap_errs) <= tol_snap) if snap_errs else True
++            ok = ok_count and ok_words and ok_pauses and ok_snap
++            if not ok:
++                failures += 1
++            snap_txt = f" · snap respiration max {max(snap_errs)*1000:.0f} ms (≤ {tol_snap*1000:.0f})" if snap_errs else ""
++            print(
++                f"[self-test] {'OK' if ok else 'ÉCHEC'} · seed {seed} · {len(gt)} mots · "
++                f"bursts {len(bursts)} · respirations {n_pauses}/{expected_pauses} · "
++                f"err départ mot max {max(start_errs)*1000:.0f} ms / moy {sum(start_errs)/len(start_errs)*1000:.0f} ms"
++                f" (≤ {tol_start_max*1000:.0f} / {tol_start_mean*1000:.0f}){snap_txt}"
++            )
++            if not ok_count:
++                print(f"    mots alignés {len(words)} ≠ vérité {len(gt)}")
++    if failures:
++        print(f"[self-test] {failures} échec(s) — algorithme à corriger avant usage.", file=sys.stderr)
++        return 1
++    print("[self-test] algorithme validé sur voix synthétiques (modèle de durées indépendant).")
++    return 0
++
++
++def main() -> int:
++    ap = argparse.ArgumentParser(description="Alignement mot-à-mot hybride de la narration (pauses + proportionnel).")
++    ap.add_argument("--wav-dir", type=Path, default=ROOT / "public" / "audio" / "narration")
++    ap.add_argument("--out", type=Path, default=ROOT / "public" / "align" / "narration_aligned.json")
++    ap.add_argument("--self-test", action="store_true", help="valide l'algorithme sur des voix synthétiques")
++    args = ap.parse_args()
++    if args.self_test:
++        return self_test()
++    return align_narration(args.wav_dir, args.out)
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/projects/archicam-studio/src/ArchiCamPresentation.tsx b/projects/archicam-studio/src/ArchiCamPresentation.tsx
+index bfeef33..ba6e530 100644
+--- a/projects/archicam-studio/src/ArchiCamPresentation.tsx
++++ b/projects/archicam-studio/src/ArchiCamPresentation.tsx
+@@ -1,5 +1,5 @@
+-import React from 'react';
+-import { AbsoluteFill, Audio, Easing, Sequence, staticFile } from 'remotion';
++import React, { useEffect, useState } from 'react';
++import { AbsoluteFill, Audio, Easing, Sequence, continueRender, delayRender, staticFile, useVideoConfig } from 'remotion';
+ import { TransitionSeries, linearTiming } from '@remotion/transitions';
+ import { fade } from '@remotion/transitions/fade';
+ import { slide } from '@remotion/transitions/slide';
+@@ -45,6 +45,52 @@ const SCENE_COMPONENTS: Record<string, React.FC> = {
+   s6_portail: Scene6PortailClosing,
+ };
+ 
++/**
++ * L3 — Alignement mot-à-mot réel (scripts/align_narration.py) : détection des
++ * respirations sur les WAV + répartition syllabique intra-clause. Fichier
++ * optionnel (généré localement) : en son absence, repli sur la répartition
++ * proportionnelle par caractères (buildProportionalWords).
++ */
++interface AlignedWord {
++  w: string;
++  startMs: number;
++  endMs: number;
++}
++
++interface AlignedNarration {
++  generator: string;
++  scenes: { id: string; words: AlignedWord[] }[];
++}
++
++const useAlignedNarration = (): AlignedNarration | null => {
++  const [aligned, setAligned] = useState<AlignedNarration | null>(null);
++  useEffect(() => {
++    const handle = delayRender('Alignement mot-à-mot (public/align/narration_aligned.json)');
++    fetch(staticFile('align/narration_aligned.json'))
++      .then((response) => (response.ok ? response.json() : Promise.reject(new Error('absent'))))
++      .then((data: AlignedNarration) => setAligned(data))
++      .catch(() => undefined)
++      .finally(() => continueRender(handle));
++  }, []);
++  return aligned;
++};
++
++const buildAlignedWords = (
++  scene: { voiceOffsetFrames: number },
++  alignedScene: { words: AlignedWord[] },
++  fps: number,
++): WordToken[] => {
++  const offsetMs = (scene.voiceOffsetFrames * 1000) / fps;
++  return alignedScene.words.map((word) => {
++    const startFrame = Math.round(((word.startMs + offsetMs) / 1000) * fps);
++    return {
++      word: word.w,
++      startFrame,
++      endFrame: Math.max(startFrame + 2, Math.round(((word.endMs + offsetMs) / 1000) * fps)),
++    };
++  });
++};
++
+ /**
+  * Transitions en queue de scène (@remotion/transitions).
+  *
+@@ -82,6 +128,8 @@ const BOUNDARY_PRESENTATIONS: Record<
+ };
+ 
+ export const ArchiCamPresentation: React.FC = () => {
++  const aligned = useAlignedNarration();
++  const { fps } = useVideoConfig();
+   const visualScenes = narrationData.scenes.filter((scene) => Boolean(SCENE_COMPONENTS[scene.id]));
+   const lastVisualIndex = visualScenes.length - 1;
+ 
+@@ -128,7 +176,12 @@ export const ArchiCamPresentation: React.FC = () => {
+           from/duration identiques à narration.json pour chaque scène —
+           inchangés par le refactor des transitions visuelles. */}
+       {narrationData.scenes.map((scene, index) => {
+-        const words = buildProportionalWords(scene.text, scene.voiceDurationFrames, scene.voiceOffsetFrames);
++        // Alignement réel si disponible (respirations calées), sinon proportionnel.
++        const alignedScene = aligned?.scenes.find((entry) => entry.id === scene.id);
++        const words =
++          alignedScene && alignedScene.words.length > 0
++            ? buildAlignedWords(scene, alignedScene, fps)
++            : buildProportionalWords(scene.text, scene.voiceDurationFrames, scene.voiceOffsetFrames);
+         return (
+           <Sequence
+             key={`${scene.id}-audio`}
+-- 
+2.39.5
+

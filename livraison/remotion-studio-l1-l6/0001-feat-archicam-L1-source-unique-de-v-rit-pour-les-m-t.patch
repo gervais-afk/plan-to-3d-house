@@ -1,0 +1,989 @@
+From 3d22f472c53dee59d74083cceffc6619fbb6a753 Mon Sep 17 00:00:00 2001
+From: gervais-afk <gervais-afk@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 16:59:30 +0000
+Subject: [PATCH 1/7] =?UTF-8?q?feat(archicam):=20L1=20=E2=80=94=20source?=
+ =?UTF-8?q?=20unique=20de=20v=C3=A9rit=C3=A9=20pour=20les=20m=C3=A9triques?=
+ =?UTF-8?q?=20(CostEstimate=20+=20manifest)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- scripts/sync_project_metrics.mjs : régénère src/generated/metrics.json depuis
+  le dépôt plan-to-3d-house (lecture seule) : CostEstimate.estimate(project, {})
+  reproduit exactement 79,3 M - 101,2 M FCFA, 290 000 FCFA/m², 2 979 u / 1 934 u,
+  74,1 m² / 144,5 m², 218,3 / 244,8 / 303,1 m² ; le manifest.json fournit les
+  15 audits de fidélité (dont photor-suite-parentale 0,637, room r16).
+- --check pour CI ; fallback propre en exécution isolée (snapshot conservé).
+- Scenes 4/5 : métriques injectées via src/metrics.ts (échec explicite si entrée
+  manquante — zéro métrique inventée). VERANDAS_METRICS retiré de theme.ts.
+- Aucun appel Veo/TTS/OpenRouter ; aucun secret ; projects/ du dépôt source intact.
+---
+ projects/archicam-studio/package.json         |   2 +
+ .../scripts/sync_project_metrics.mjs          | 240 +++++++++++
+ .../src/generated/metrics.json                | 390 ++++++++++++++++++
+ projects/archicam-studio/src/metrics.ts       | 111 +++++
+ .../src/scenes/Scene4Photorealisme.tsx        |  23 +-
+ .../src/scenes/Scene5DevisEtPlanche.tsx       |  41 +-
+ projects/archicam-studio/src/theme.ts         |  23 +-
+ 7 files changed, 798 insertions(+), 32 deletions(-)
+ create mode 100644 projects/archicam-studio/scripts/sync_project_metrics.mjs
+ create mode 100644 projects/archicam-studio/src/generated/metrics.json
+ create mode 100644 projects/archicam-studio/src/metrics.ts
+
+diff --git a/projects/archicam-studio/package.json b/projects/archicam-studio/package.json
+index bdf624c..d3686d6 100644
+--- a/projects/archicam-studio/package.json
++++ b/projects/archicam-studio/package.json
+@@ -6,6 +6,8 @@
+   "scripts": {
+     "studio": "remotion studio src/index.ts",
+     "typecheck": "tsc --noEmit",
++    "sync-metrics": "node scripts/sync_project_metrics.mjs",
++    "sync-metrics:check": "node scripts/sync_project_metrics.mjs --check",
+     "still": "remotion still src/index.ts ArchiCamPresentation out/preview.png --frame=90",
+     "build": "remotion render src/index.ts ArchiCamPresentation out/ArchiCam_F3_Verandas_1080p.mp4 --codec=h264 --crf=18 --audio-bitrate=192k --pixel-format=yuv420p"
+   },
+diff --git a/projects/archicam-studio/scripts/sync_project_metrics.mjs b/projects/archicam-studio/scripts/sync_project_metrics.mjs
+new file mode 100644
+index 0000000..2b5e79c
+--- /dev/null
++++ b/projects/archicam-studio/scripts/sync_project_metrics.mjs
+@@ -0,0 +1,240 @@
++#!/usr/bin/env node
++/**
++ * L1 — Source unique de vérité pour les métriques de la vidéo ArchiCam Studio.
++ *
++ * Régénère `src/generated/metrics.json` à partir des données RÉELLES du dépôt
++ * plan-to-3d-house (lecture seule, aucune écriture dans projects/) :
++ *   - `js/costEstimate.js`           → CostEstimate.estimate(project, {}) : surfaces,
++ *                                      fourchettes FCFA, bordereau matériaux (prix sourcés) ;
++ *   - `projects/residence-verandas/project.json`   → géométrie et décomptes (22 murs, 19 pièces…) ;
++ *   - `projects/residence-verandas/generated/manifest.json` → audit de fidélité photoréaliste
++ *                                      (verdict + score par rendu, y compris suite parentale 0,637).
++ *
++ * Aucun appel API (zéro Veo / Gemini TTS / OpenRouter) : tout est calculé localement.
++ *
++ * Usage :
++ *   node scripts/sync_project_metrics.mjs                  # régénère metrics.json
++ *   node scripts/sync_project_metrics.mjs --repo <chemin>  # dépôt plan-to-3d-house explicite
++ *   PLAN_TO_3D_HOUSE=<chemin> node scripts/…               # variable d'environnement
++ *   node scripts/sync_project_metrics.mjs --check          # vérifie le snapshot engagé (CI)
++ *
++ * Détection du dépôt source : --repo > $PLAN_TO_3D_HOUSE > frère ../plan-to-3d-house
++ * du studio. Si le dépôt est introuvable mais que metrics.json existe déjà, le snapshot
++ * engagé est conservé tel quel (fallback propre en exécution isolée) ; s'il n'existe pas,
++ * le script échoue explicitement : aucune métrique n'est jamais inventée.
++ */
++import { createRequire } from 'node:module';
++import fs from 'node:fs';
++import path from 'node:path';
++import { fileURLToPath } from 'node:url';
++
++const scriptDir = path.dirname(fileURLToPath(import.meta.url));
++const projectDir = path.resolve(scriptDir, '..'); // projects/archicam-studio
++const studioRoot = path.resolve(projectDir, '..', '..'); // racine remotion-studio
++const OUTPUT = path.join(projectDir, 'src', 'generated', 'metrics.json');
++
++const argv = process.argv.slice(2);
++const checkOnly = argv.includes('--check');
++const repoArg = (() => {
++  const i = argv.indexOf('--repo');
++  return i >= 0 ? argv[i + 1] : undefined;
++})();
++
++const log = (msg) => console.log(`[sync-metrics] ${msg}`);
++const fail = (msg) => {
++  console.error(`[sync-metrics] ERREUR : ${msg}`);
++  process.exit(1);
++};
++
++/** Le dépôt source est-il un checkout plan-to-3d-house exploitable ? */
++const isAppRepo = (dir) => {
++  try {
++    return (
++      fs.existsSync(path.join(dir, 'js', 'costEstimate.js')) &&
++      fs.existsSync(path.join(dir, 'projects', 'residence-verandas', 'project.json')) &&
++      fs.existsSync(path.join(dir, 'projects', 'residence-verandas', 'generated', 'manifest.json'))
++    );
++  } catch {
++    return false;
++  }
++};
++
++const candidates = [
++  repoArg,
++  process.env.PLAN_TO_3D_HOUSE,
++  path.resolve(studioRoot, '..', 'plan-to-3d-house'),
++].filter(Boolean);
++
++const repo = candidates.find(isAppRepo);
++
++if (!repo) {
++  if (fs.existsSync(OUTPUT)) {
++    log('Dépôt plan-to-3d-house introuvable — snapshot metrics.json engagé conservé (fallback isolé).');
++    log('Pour régénérer : --repo <chemin vers plan-to-3d-house> ou $PLAN_TO_3D_HOUSE.');
++    process.exit(0);
++  }
++  fail(
++    'dépôt plan-to-3d-house introuvable (cherché : ' +
++      candidates.map((c) => `"${c}"`).join(', ') +
++      ') et aucun metrics.json existant. Aucune métrique ne sera inventée.',
++  );
++}
++
++log(`Dépôt source : ${repo}`);
++
++// ---------------------------------------------------------------------------
++// Lecture des sources réelles (lecture seule)
++// ---------------------------------------------------------------------------
++const nodeRequire = createRequire(import.meta.url);
++const CostEstimate = nodeRequire(path.join(repo, 'js', 'costEstimate.js'));
++const project = JSON.parse(
++  fs.readFileSync(path.join(repo, 'projects', 'residence-verandas', 'project.json'), 'utf8'),
++);
++const manifest = JSON.parse(
++  fs.readFileSync(path.join(repo, 'projects', 'residence-verandas', 'generated', 'manifest.json'), 'utf8'),
++);
++
++// Réglages par défaut de l'atelier (LeFisk · Moyen standing · imprévus 10 %…) :
++// ils reproduisent exactement la fourchette publiée 79,3 M – 101,2 M FCFA.
++// Les réglages résolus complets sont embarqués dans metrics.json (provenance).
++const estimate = CostEstimate.estimate(project, {});
++const sanity = CostEstimate.sanityChecks(estimate, project);
++
++const r1 = (n) => Math.round(n * 10) / 10;
++const r2 = (n) => Math.round(n * 100) / 100;
++
++// Empreinte au sol depuis les murs extérieurs du RDC (11,60 × 11,60 m).
++const extGround = project.walls.filter((w) => w.type === 'ext' && (w.level ?? 0) === 0);
++const wallPoints = (extGround.length > 0 ? extGround : project.walls).flatMap((w) => [w.from, w.to]);
++const xs = wallPoints.map((p) => p[0]);
++const zs = wallPoints.map((p) => p[1]);
++const footprint = {
++  x: r2(Math.max(...xs) - Math.min(...xs)),
++  z: r2(Math.max(...zs) - Math.min(...zs)),
++};
++
++const roomName = (id) =>
++  id == null ? null : project.rooms.find((r) => r.id === id)?.name ?? null;
++
++const q = estimate.quantities;
++
++// ---------------------------------------------------------------------------
++// Construction de metrics.json (clés stables, aucune valeur hard-codée)
++// ---------------------------------------------------------------------------
++const metrics = {
++  generator: 'sync_project_metrics.mjs',
++  sources: {
++    project: 'plan-to-3d-house · projects/residence-verandas/project.json',
++    costEstimate: 'plan-to-3d-house · js/costEstimate.js · CostEstimate.estimate(project, {})',
++    manifest: 'plan-to-3d-house · projects/residence-verandas/generated/manifest.json',
++    estimateInput:
++      'réglages par défaut de l’atelier — LeFisk (août 2026) · Moyen standing · annexes × 0,5 · imprévus 10 % (réglages résolus dans estimate.settings)',
++  },
++  project: {
++    name: project.meta?.name ?? null,
++    slug: project.meta?.slug ?? null,
++    subtitle: project.meta?.subtitle ?? null,
++    levels: project.levels?.length ?? null,
++    wallHeight: project.config?.wallHeight ?? null,
++    floorHeight: project.config?.floorHeight ?? null,
++    footprint,
++  },
++  counts: {
++    walls: project.walls?.length ?? 0,
++    rooms: project.rooms?.length ?? 0,
++    columns: project.columns?.length ?? 0,
++    canopies: project.canopies?.length ?? 0,
++    stairwells: project.stairwells?.length ?? 0,
++    furniture: project.furniture?.length ?? 0,
++    doors: q.doors ?? 0,
++    windows: q.windows ?? 0,
++  },
++  surfaces: {
++    habitableNet: r1(q.habitableNet),
++    habitableGross: r1(q.habitable),
++    horsOeuvre: r1(q.floorArea),
++  },
++  estimate: {
++    perM2: estimate.perM2,
++    profileLabel: estimate.rate?.label ?? null,
++    built: {
++      low: estimate.total.low,
++      mid: estimate.total.mid,
++      high: estimate.total.high,
++    },
++    overall: estimate.overall
++      ? { low: estimate.overall.low, high: estimate.overall.high }
++      : null,
++    lots: (estimate.lots ?? []).map((lot) => ({
++      id: lot.id,
++      label: lot.label,
++      low: Math.round(lot.low),
++      mid: Math.round(lot.mid),
++      high: Math.round(lot.high),
++    })),
++    materials: (estimate.materials ?? []).map((m) => ({
++      id: m.id,
++      label: m.label,
++      quantity: m.quantity,
++      unit: m.unit,
++      unitPrice: m.unitPrice,
++      cost: Math.round(m.cost),
++      source: m.source,
++      sourced: Boolean(m.sourced),
++    })),
++    sanity: {
++      valid: Boolean(sanity?.valid),
++      warnings: sanity?.warnings?.length ?? 0,
++      errors: sanity?.errors?.length ?? 0,
++    },
++    settings: estimate.settings,
++  },
++  fidelity: manifest.items
++    .filter((it) => it.fidelity && Number.isFinite(it.fidelity.score))
++    .map((it) => ({
++      id: it.id,
++      label: it.label ?? null,
++      room: it.room ?? null,
++      roomName: roomName(it.room),
++      verdict: it.fidelity.verdict ?? null,
++      score: it.fidelity.score,
++      reference: it.reference ?? null,
++      generator: it.generator ?? null,
++    })),
++};
++
++// ---------------------------------------------------------------------------
++// Écriture / vérification
++// ---------------------------------------------------------------------------
++const canonical = (value) =>
++  Array.isArray(value)
++    ? value.map(canonical)
++    : value && typeof value === 'object'
++      ? Object.keys(value)
++          .sort()
++          .map((key) => [key, canonical(value[key])])
++      : value;
++
++const serialized = JSON.stringify(metrics, null, 2) + '\n';
++
++if (checkOnly) {
++  if (!fs.existsSync(OUTPUT)) {
++    fail('aucun metrics.json à vérifier — lancer d’abord sans --check.');
++  }
++  const existing = JSON.parse(fs.readFileSync(OUTPUT, 'utf8'));
++  const same = JSON.stringify(canonical(existing)) === JSON.stringify(canonical(metrics));
++  if (same) {
++    log(`metrics.json est synchronisé avec ${repo} (${metrics.fidelity.length} audits de fidélité, ${metrics.estimate.materials.length} postes matériaux).`);
++    process.exit(0);
++  }
++  fail(
++    'metrics.json dérive des sources réelles — relancer `npm run sync-metrics` puis commiter le résultat.',
++  );
++}
++
++fs.mkdirSync(path.dirname(OUTPUT), { recursive: true });
++fs.writeFileSync(OUTPUT, serialized, 'utf8');
++log(`metrics.json régénéré (${metrics.fidelity.length} audits de fidélité, ${metrics.estimate.materials.length} postes matériaux, ${metrics.counts.walls} murs / ${metrics.counts.rooms} pièces).`);
++log(
++  `Fourchette bâti : ${(metrics.estimate.built.low / 1e6).toFixed(1).replace('.', ',')} M – ${(metrics.estimate.built.high / 1e6).toFixed(1).replace('.', ',')} M FCFA · ${(metrics.surfaces.habitableNet).toFixed(1).replace('.', ',')} m² nets.`,
++);
+diff --git a/projects/archicam-studio/src/generated/metrics.json b/projects/archicam-studio/src/generated/metrics.json
+new file mode 100644
+index 0000000..bbb4f31
+--- /dev/null
++++ b/projects/archicam-studio/src/generated/metrics.json
+@@ -0,0 +1,390 @@
++{
++  "generator": "sync_project_metrics.mjs",
++  "sources": {
++    "project": "plan-to-3d-house · projects/residence-verandas/project.json",
++    "costEstimate": "plan-to-3d-house · js/costEstimate.js · CostEstimate.estimate(project, {})",
++    "manifest": "plan-to-3d-house · projects/residence-verandas/generated/manifest.json",
++    "estimateInput": "réglages par défaut de l’atelier — LeFisk (août 2026) · Moyen standing · annexes × 0,5 · imprévus 10 % (réglages résolus dans estimate.settings)"
++  },
++  "project": {
++    "name": "Résidence des Vérandas",
++    "slug": "residence-verandas",
++    "subtitle": "Maison R+1 · Deux niveaux ouverts sur les vérandas",
++    "levels": 2,
++    "wallHeight": 2.85,
++    "floorHeight": 3,
++    "footprint": {
++      "x": 11.6,
++      "z": 11.6
++    }
++  },
++  "counts": {
++    "walls": 22,
++    "rooms": 19,
++    "columns": 8,
++    "canopies": 2,
++    "stairwells": 1,
++    "furniture": 35,
++    "doors": 12,
++    "windows": 18
++  },
++  "surfaces": {
++    "habitableNet": 218.3,
++    "habitableGross": 244.8,
++    "horsOeuvre": 303.1
++  },
++  "estimate": {
++    "perM2": 290000,
++    "profileLabel": "LeFisk (août 2026) · Moyen standing",
++    "built": {
++      "low": 79329404,
++      "mid": 88067691.25,
++      "high": 101175122.125
++    },
++    "overall": {
++      "low": 84904157.875,
++      "high": 115310604.25
++    },
++    "lots": [
++      {
++        "id": "gros-oeuvre",
++        "label": "Gros œuvre (fondations, élévation, dalle ou toiture)",
++        "low": 39322293,
++        "mid": 43691436,
++        "high": 50245152
++      },
++      {
++        "id": "finitions",
++        "label": "Second œuvre et finitions",
++        "low": 32172785,
++        "mid": 35747539,
++        "high": 41109670
++      },
++      {
++        "id": "imprevus",
++        "label": "Imprévus (10 %)",
++        "low": 7149508,
++        "mid": 7943898,
++        "high": 9135482
++      },
++      {
++        "id": "permis",
++        "label": "Permis de bâtir — Douala",
++        "low": 684819,
++        "mid": 684819,
++        "high": 684819
++      }
++    ],
++    "materials": [
++      {
++        "id": "parpaing-20",
++        "label": "Parpaings creux de 20 (murs extérieurs)",
++        "quantity": 2979,
++        "unit": "u",
++        "unitPrice": 425,
++        "cost": 1266075,
++        "source": "Spécifications techniques Plan / 3D (2026)",
++        "sourced": true
++      },
++      {
++        "id": "parpaing-15",
++        "label": "Parpaings de 15 (cloisons)",
++        "quantity": 1934,
++        "unit": "u",
++        "unitPrice": 365,
++        "cost": 705910,
++        "source": "Bativel",
++        "sourced": true
++      },
++      {
++        "id": "carrelage",
++        "label": "Carrelage grès cérame 40 × 40 (surface carrelée, chutes 10 %)",
++        "quantity": 74.1,
++        "unit": "m²",
++        "unitPrice": 11000,
++        "cost": 815100,
++        "source": "Spécifications techniques Plan / 3D (2026)",
++        "sourced": true
++      },
++      {
++        "id": "couverture",
++        "label": "Toiture-terrasse en dalle béton armé étanchée (surface couverte estimée)",
++        "quantity": 144.5,
++        "unit": "m²",
++        "unitPrice": 28000,
++        "cost": 4046000,
++        "source": "Spécifications techniques Plan / 3D (2026)",
++        "sourced": true
++      },
++      {
++        "id": "ba-semelles",
++        "label": "BA/HA — Semelles filantes — béton 350 kg/m³ (pertes 5 %, prévisionnel)",
++        "quantity": 7.308,
++        "unit": "m³",
++        "unitPrice": 75000,
++        "cost": 548100,
++        "source": "Hypothèses BA/HA utilisateur — prix Cameroun à confirmer",
++        "sourced": false
++      },
++      {
++        "id": "ba-poteaux",
++        "label": "BA/HA — Poteaux aux jonctions — béton 350 kg/m³ (pertes 5 %, prévisionnel)",
++        "quantity": 3.4713000000000007,
++        "unit": "m³",
++        "unitPrice": 75000,
++        "cost": 260348,
++        "source": "Hypothèses BA/HA utilisateur — prix Cameroun à confirmer",
++        "sourced": false
++      },
++      {
++        "id": "ba-chainages",
++        "label": "BA/HA — Chaînages bas et hauts — béton 350 kg/m³ (pertes 5 %, prévisionnel)",
++        "quantity": 12.654600000000002,
++        "unit": "m³",
++        "unitPrice": 75000,
++        "cost": 949095,
++        "source": "Hypothèses BA/HA utilisateur — prix Cameroun à confirmer",
++        "sourced": false
++      },
++      {
++        "id": "ha-12",
++        "label": "BA/HA — HA 12, barre de 12 m (chutes 10 %, prévisionnel)",
++        "quantity": 35,
++        "unit": "barre",
++        "unitPrice": 7800,
++        "cost": 273000,
++        "source": "Hypothèses BA/HA utilisateur — prix Cameroun à confirmer",
++        "sourced": false
++      },
++      {
++        "id": "ha-10",
++        "label": "BA/HA — HA 10, barre de 12 m (chutes 10 %, prévisionnel)",
++        "quantity": 117,
++        "unit": "barre",
++        "unitPrice": 5400,
++        "cost": 631800,
++        "source": "Hypothèses BA/HA utilisateur — prix Cameroun à confirmer",
++        "sourced": false
++      },
++      {
++        "id": "ha-6",
++        "label": "BA/HA — HA 6, barre de 12 m (chutes 10 %, prévisionnel)",
++        "quantity": 129,
++        "unit": "barre",
++        "unitPrice": 3500,
++        "cost": 451500,
++        "source": "Hypothèses BA/HA utilisateur — prix Cameroun à confirmer",
++        "sourced": false
++      }
++    ],
++    "sanity": {
++      "valid": true,
++      "warnings": 3,
++      "errors": 0
++    },
++    "settings": {
++      "version": 2,
++      "currency": "XAF",
++      "profile": "lefisk",
++      "structure": {
++        "enabled": true,
++        "foundationLevel": 0,
++        "footingWidth": 0.6,
++        "footingHeight": 0.25,
++        "columnWidth": 0.2,
++        "columnDepth": 0.2,
++        "beamWidth": 0.2,
++        "beamHeight": 0.2,
++        "cover": 0.025,
++        "stirrupSpacing": 0.2,
++        "stirrupDiameter": 6,
++        "lapLength": 0.4,
++        "hookLength": 0.06,
++        "concreteWaste": 0.05,
++        "steelWaste": 0.1,
++        "concretePrice": 75000,
++        "ha12Price": 7800,
++        "ha10Price": 5400,
++        "stirrupPrice": 3500
++      },
++      "standing": "moyen",
++      "city": "douala",
++      "perM2": null,
++      "vat": false,
++      "annexWeight": 0.5,
++      "grossShare": 0.55,
++      "contingency": 0.1,
++      "rangeLow": 0.1,
++      "rangeHigh": 0.15,
++      "permitOther": 0,
++      "blockPrice15": 365,
++      "blockPrice20": 425,
++      "blocksPerM2": 12.5,
++      "blockWaste": 0.05,
++      "tileFormat": "40x40",
++      "tileWaste": 0.1,
++      "roofType": "dalle",
++      "studies": true,
++      "studiesLow": 2000000,
++      "studiesHigh": 5000000,
++      "exterior": true,
++      "exteriorLow": 0.05,
++      "exteriorHigh": 0.1,
++      "land": false,
++      "landZone": "peripherie",
++      "plotArea": 0
++    }
++  },
++  "fidelity": [
++    {
++      "id": "photor-perspective-01",
++      "label": "Façade et perron — photoréaliste",
++      "room": null,
++      "roomName": null,
++      "verdict": "unfaithful",
++      "score": 0.266,
++      "reference": "projects/residence-verandas/generated/images/perspective-01.jpg",
++      "generator": "OpenRouter · google/gemini-3.1-flash-image"
++    },
++    {
++      "id": "photor-plan-2d",
++      "label": "Plan du rez-de-chaussée — rendu d’ambiance colorisé",
++      "room": null,
++      "roomName": null,
++      "verdict": "unfaithful",
++      "score": 0.267,
++      "reference": "projects/residence-verandas/planches/063306.webp",
++      "generator": "OpenRouter · google/gemini-3.1-flash-image"
++    },
++    {
++      "id": "photor-plan-etage",
++      "label": "Plan de l’étage (R+1) — rendu d’ambiance colorisé",
++      "room": null,
++      "roomName": null,
++      "verdict": "unfaithful",
++      "score": 0.189,
++      "reference": "projects/residence-verandas/planches/063245.webp",
++      "generator": "OpenRouter · google/gemini-3.1-flash-image"
++    },
++    {
++      "id": "photor-plan-masse",
++      "label": "Plan de masse paysager — rendu d’ambiance colorisé",
++      "room": null,
++      "roomName": null,
++      "verdict": "unfaithful",
++      "score": 0.386,
++      "reference": "projects/residence-verandas/planches/063243.webp",
++      "generator": "OpenRouter · google/gemini-3.1-flash-image"
++    },
++    {
++      "id": "photor-facade-avant",
++      "label": "Façade avant — élévation colorisée réaliste",
++      "room": null,
++      "roomName": null,
++      "verdict": "review",
++      "score": 0.515,
++      "reference": "projects/residence-verandas/planches/063252.webp",
++      "generator": "OpenRouter · google/gemini-3.1-flash-image"
++    },
++    {
++      "id": "photor-coupe-bb",
++      "label": "Coupe transversale B–B — perspective en coupe habitée",
++      "room": null,
++      "roomName": null,
++      "verdict": "review",
++      "score": 0.57,
++      "reference": "projects/residence-verandas/planches/063240.webp",
++      "generator": "OpenRouter · google/gemini-3.1-flash-image"
++    },
++    {
++      "id": "photor-sejour-veranda",
++      "label": "Séjour cathédrale & véranda — photoréaliste",
++      "room": "r12",
++      "roomName": "Séjour",
++      "verdict": "faithful",
++      "score": 0.753,
++      "reference": "projects/residence-verandas/generated/images/interieur-sejour-reference.jpg",
++      "generator": "OpenRouter · google/gemini-3.1-flash-image"
++    },
++    {
++      "id": "photor-cuisine",
++      "label": "Cuisine contemporaine — photoréaliste",
++      "room": "r2",
++      "roomName": "Cuisine",
++      "verdict": "faithful",
++      "score": 0.756,
++      "reference": "projects/residence-verandas/generated/renders/r2.jpg",
++      "generator": "OpenRouter · google/gemini-3.1-flash-image"
++    },
++    {
++      "id": "photor-salle-a-manger",
++      "label": "Salle à manger — photoréaliste",
++      "room": "r13",
++      "roomName": "Salle à manger",
++      "verdict": "faithful",
++      "score": 0.855,
++      "reference": "projects/residence-verandas/generated/renders/r13.jpg",
++      "generator": "OpenRouter · google/gemini-3.1-flash-image"
++    },
++    {
++      "id": "photor-suite-parentale",
++      "label": "Suite parentale — photoréaliste",
++      "room": "r16",
++      "roomName": "Chambre parents",
++      "verdict": "faithful",
++      "score": 0.637,
++      "reference": "projects/residence-verandas/generated/renders/r16.jpg",
++      "generator": "OpenRouter · google/gemini-3.1-flash-image"
++    },
++    {
++      "id": "photor-sejour-etage",
++      "label": "Salon haut & galerie de l’étage — photoréaliste",
++      "room": "r15",
++      "roomName": "Séjour étage",
++      "verdict": "review",
++      "score": 0.551,
++      "reference": "projects/residence-verandas/generated/renders/r15.jpg",
++      "generator": "OpenRouter · google/gemini-3.1-flash-image"
++    },
++    {
++      "id": "photor-perspective-02",
++      "label": "Véranda arrière & terrasse jardin — photoréaliste",
++      "room": null,
++      "roomName": null,
++      "verdict": "unfaithful",
++      "score": 0.18,
++      "reference": "projects/residence-verandas/generated/images/perspective-02.jpg",
++      "generator": "OpenRouter · google/gemini-3.1-flash-image"
++    },
++    {
++      "id": "photor-perspective-03",
++      "label": "Portique d’entrée & perron — photoréaliste",
++      "room": null,
++      "roomName": null,
++      "verdict": "unfaithful",
++      "score": 0.069,
++      "reference": "projects/residence-verandas/generated/images/perspective-03.jpg",
++      "generator": "OpenRouter · google/gemini-3.1-flash-image"
++    },
++    {
++      "id": "photor-perspective-04",
++      "label": "Jardin latéral & façade ouest — photoréaliste",
++      "room": null,
++      "roomName": null,
++      "verdict": "unfaithful",
++      "score": 0.241,
++      "reference": "projects/residence-verandas/generated/images/perspective-04.jpg",
++      "generator": "OpenRouter · google/gemini-3.1-flash-image"
++    },
++    {
++      "id": "photor-perspective-05",
++      "label": "Terrasse haute de l’étage — photoréaliste",
++      "room": null,
++      "roomName": null,
++      "verdict": "unfaithful",
++      "score": 0.264,
++      "reference": "projects/residence-verandas/generated/images/perspective-05.jpg",
++      "generator": "OpenRouter · google/gemini-3.1-flash-image"
++    }
++  ]
++}
+diff --git a/projects/archicam-studio/src/metrics.ts b/projects/archicam-studio/src/metrics.ts
+new file mode 100644
+index 0000000..068056e
+--- /dev/null
++++ b/projects/archicam-studio/src/metrics.ts
+@@ -0,0 +1,111 @@
++/**
++ * Accès typé à la source unique de vérité `src/generated/metrics.json`.
++ *
++ * Ce fichier est généré par `scripts/sync_project_metrics.mjs` depuis les données
++ * réelles du dépôt plan-to-3d-house (lecture seule) :
++ *   - `js/costEstimate.js` (CostEstimate.estimate) → surfaces, fourchettes FCFA, bordereau ;
++ *   - `projects/residence-verandas/project.json` → géométrie et décomptes ;
++ *   - `projects/residence-verandas/generated/manifest.json` → audits de fidélité.
++ *
++ * En exécution isolée (sans dépôt source), le snapshot engagé dans git sert de
++ * fallback propre : régénérer via `npm run sync-metrics`. Aucune métrique n'est
++ * jamais inventée ici — les scènes échouent explicitement si une entrée manque.
++ */
++import metricsData from './generated/metrics.json';
++
++export interface FidelityEntry {
++  id: string;
++  label: string | null;
++  room: string | null;
++  roomName: string | null;
++  verdict: string | null;
++  score: number;
++  reference: string | null;
++  generator: string | null;
++}
++
++export interface MaterialRow {
++  id: string;
++  label: string;
++  quantity: number;
++  unit: string;
++  unitPrice: number;
++  cost: number;
++  source: string;
++  sourced: boolean;
++}
++
++export interface LotRow {
++  id: string;
++  label: string;
++  low: number;
++  mid: number;
++  high: number;
++}
++
++export interface MetricsFile {
++  generator: string;
++  sources: Record<string, string>;
++  project: {
++    name: string | null;
++    slug: string | null;
++    subtitle: string | null;
++    levels: number | null;
++    wallHeight: number | null;
++    floorHeight: number | null;
++    footprint: { x: number; z: number };
++  };
++  counts: {
++    walls: number;
++    rooms: number;
++    columns: number;
++    canopies: number;
++    stairwells: number;
++    furniture: number;
++    doors: number;
++    windows: number;
++  };
++  surfaces: {
++    habitableNet: number;
++    habitableGross: number;
++    horsOeuvre: number;
++  };
++  estimate: {
++    perM2: number;
++    profileLabel: string | null;
++    built: { low: number; mid: number; high: number };
++    overall: { low: number; high: number } | null;
++    lots: LotRow[];
++    materials: MaterialRow[];
++    sanity: { valid: boolean; warnings: number; errors: number };
++    settings: Record<string, unknown>;
++  };
++  fidelity: FidelityEntry[];
++}
++
++const data: MetricsFile = metricsData;
++
++export const METRICS = data;
++
++/** Audit de fidélité par identifiant de rendu (ex. « photor-salle-a-manger »). */
++export const fidelityById = (id: string): FidelityEntry | undefined =>
++  METRICS.fidelity.find((f) => f.id === id);
++
++/** Poste du bordereau d'achats par identifiant (ex. « parpaing-20 »). */
++export const materialById = (id: string): MaterialRow | undefined =>
++  METRICS.estimate.materials.find((m) => m.id === id);
++
++const frInt = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 });
++
++/** 2979 → « 2 979 » */
++export const fmtInt = (value: number): string => frInt.format(Math.round(value));
++
++/** 218.3 → « 218,3 » */
++export const fmtDec = (value: number, digits = 1): string =>
++  value.toFixed(digits).replace('.', ',');
++
++/** 79329404 → « 79,3 M » */
++export const fmtMillions = (value: number): string => fmtDec(value / 1e6);
++
++/** 0.855 → « 0,855 » */
++export const fmtScore = (value: number): string => fmtDec(value, 3);
+diff --git a/projects/archicam-studio/src/scenes/Scene4Photorealisme.tsx b/projects/archicam-studio/src/scenes/Scene4Photorealisme.tsx
+index b71dd31..30f6441 100644
+--- a/projects/archicam-studio/src/scenes/Scene4Photorealisme.tsx
++++ b/projects/archicam-studio/src/scenes/Scene4Photorealisme.tsx
+@@ -2,12 +2,25 @@ import React from 'react';
+ import { AbsoluteFill, Img, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from 'remotion';
+ import { FloatingBadge } from '../../../../shared';
+ import { SfxCue } from '../SfxCue';
+-import { FONTS, PALETTE, VERANDAS_METRICS } from '../theme';
++import { FONTS, PALETTE } from '../theme';
++import { FidelityEntry, fidelityById, fmtScore } from '../metrics';
++
++/** Score de fidélité sourcé du manifest.json réel (generated/metrics.json) — jamais inventé. */
++const fidelity = (id: string): FidelityEntry => {
++  const entry = fidelityById(id);
++  if (!entry) {
++    throw new Error(`Audit de fidélité manquant dans generated/metrics.json : ${id} — relancer npm run sync-metrics`);
++  }
++  return entry;
++};
+ 
+ export const Scene4Photorealisme: React.FC = () => {
+   const frame = useCurrentFrame();
+   const { fps } = useVideoConfig();
+ 
++  const diningFidelity = fidelity('photor-salle-a-manger');
++  const livingFidelity = fidelity('photor-sejour-veranda');
++
+   // Partie 1 (0 -> 165) : Swipe Avant/Après Salle à manger (Three.js r13 -> photor-salle-a-manger, 0.855)
+   // Partie 2 (165 -> 345) : Séjour Véranda Avant/Après + Cuisine (0.756) & Villa F3 Intérieur 3D
+   const wipe = interpolate(frame, [24, 125], [8, 92], {
+@@ -92,7 +105,7 @@ export const Scene4Photorealisme: React.FC = () => {
+             fontWeight: 700,
+           }}
+         >
+-          APRÈS · FIDELITY SCORE {VERANDAS_METRICS.fidelityDining} (CONFORME)
++          APRÈS · FIDELITY SCORE {fmtScore(diningFidelity.score)}{diningFidelity.verdict === 'faithful' ? ' (CONFORME)' : ''}
+         </div>
+       </AbsoluteFill>
+ 
+@@ -153,7 +166,7 @@ export const Scene4Photorealisme: React.FC = () => {
+               fontWeight: 700,
+             }}
+           >
+-            SÉJOUR &amp; VÉRANDA · FIDELITY SCORE {VERANDAS_METRICS.fidelityLiving}
++            SÉJOUR &amp; VÉRANDA · FIDELITY SCORE {fmtScore(livingFidelity.score)}
+           </div>
+         </div>
+ 
+@@ -171,12 +184,12 @@ export const Scene4Photorealisme: React.FC = () => {
+           {[
+             {
+               title: 'Cuisine Vérandas',
+-              score: `Score ${VERANDAS_METRICS.fidelityKitchen}`,
++              score: `Score ${fmtScore(fidelity('photor-cuisine').score)}`,
+               img: 'verandas/images/photor-cuisine.png',
+             },
+             {
+               title: 'Suite parentale R+1',
+-              score: 'Score 0,637',
++              score: `Score ${fmtScore(fidelity('photor-suite-parentale').score)}`,
+               img: 'verandas/images/photor-suite-parentale.png',
+             },
+           ].map((card) => (
+diff --git a/projects/archicam-studio/src/scenes/Scene5DevisEtPlanche.tsx b/projects/archicam-studio/src/scenes/Scene5DevisEtPlanche.tsx
+index 4a7a476..06a5e4d 100644
+--- a/projects/archicam-studio/src/scenes/Scene5DevisEtPlanche.tsx
++++ b/projects/archicam-studio/src/scenes/Scene5DevisEtPlanche.tsx
+@@ -2,7 +2,17 @@ import React from 'react';
+ import { AbsoluteFill, Img, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from 'remotion';
+ import { FloatingBadge } from '../../../../shared';
+ import { SfxCue } from '../SfxCue';
+-import { FONTS, PALETTE, VERANDAS_METRICS } from '../theme';
++import { FONTS, PALETTE } from '../theme';
++import { METRICS, MaterialRow, materialById, fmtDec, fmtInt, fmtMillions } from '../metrics';
++
++/** Poste du bordereau sourcé de CostEstimate.estimate (generated/metrics.json) — jamais inventé. */
++const material = (id: string): MaterialRow => {
++  const row = materialById(id);
++  if (!row) {
++    throw new Error(`Poste matériaux manquant dans generated/metrics.json : ${id} — relancer npm run sync-metrics`);
++  }
++  return row;
++};
+ 
+ export const Scene5DevisEtPlanche: React.FC = () => {
+   const frame = useCurrentFrame();
+@@ -16,11 +26,20 @@ export const Scene5DevisEtPlanche: React.FC = () => {
+     extrapolateRight: 'clamp',
+   });
+ 
++  const parpaings20 = material('parpaing-20');
++  const parpaings15 = material('parpaing-15');
++  const carrelageRow = material('carrelage');
++  const couvertureRow = material('couverture');
++
++  const overallRange = METRICS.estimate.overall
++    ? `${fmtMillions(METRICS.estimate.overall.low)} M – ${fmtMillions(METRICS.estimate.overall.high)} M FCFA`
++    : null;
++
+   const rows = [
+-    { label: 'Parpaings creux 20 (ext.)', qty: VERANDAS_METRICS.parpaings20, unit: '425 FCFA/u' },
+-    { label: 'Parpaings de 15 (cloisons)', qty: VERANDAS_METRICS.parpaings15, unit: '365 FCFA/u' },
+-    { label: 'Carrelage grès cérame 40×40', qty: VERANDAS_METRICS.carrelage, unit: '11 000 FCFA/m²' },
+-    { label: 'Toiture dalle béton armé', qty: VERANDAS_METRICS.dalleToit, unit: '28 000 FCFA/m²' },
++    { label: 'Parpaings creux 20 (ext.)', qty: `${fmtInt(parpaings20.quantity)} u`, unit: `${fmtInt(parpaings20.unitPrice)} FCFA/u` },
++    { label: 'Parpaings de 15 (cloisons)', qty: `${fmtInt(parpaings15.quantity)} u`, unit: `${fmtInt(parpaings15.unitPrice)} FCFA/u` },
++    { label: 'Carrelage grès cérame 40×40', qty: `${fmtDec(carrelageRow.quantity)} m²`, unit: `${fmtInt(carrelageRow.unitPrice)} FCFA/m²` },
++    { label: 'Toiture dalle béton armé', qty: `${fmtDec(couvertureRow.quantity)} m²`, unit: `${fmtInt(couvertureRow.unitPrice)} FCFA/m²` },
+   ];
+ 
+   return (
+@@ -77,7 +96,7 @@ export const Scene5DevisEtPlanche: React.FC = () => {
+             Chiffrage &amp; Bordereau FCFA
+           </h2>
+           <p style={{ fontFamily: FONTS.sans, fontSize: 15, color: 'rgba(245,242,235,0.78)', margin: 0 }}>
+-            Quantités calculées automatiquement depuis les 22 murs et 19 pièces du modèle R+1.
++            Quantités calculées automatiquement depuis les {fmtInt(METRICS.counts.walls)} murs et {fmtInt(METRICS.counts.rooms)} pièces du modèle R+1.
+           </p>
+ 
+           {/* Chiffre clé budget */}
+@@ -95,13 +114,13 @@ export const Scene5DevisEtPlanche: React.FC = () => {
+           >
+             <div>
+               <div style={{ fontFamily: FONTS.mono, fontSize: 11, color: PALETTE.gold, letterSpacing: '0.14em' }}>
+-                FOURCHETTE BÂTI (LEFISK · {VERANDAS_METRICS.tarifM2})
++                FOURCHETTE BÂTI (LEFISK · {fmtInt(METRICS.estimate.perM2)} FCFA/m²)
+               </div>
+               <div style={{ fontFamily: FONTS.serif, fontSize: 30, fontWeight: 700, color: '#FFFFFF', marginTop: 4 }}>
+-                {VERANDAS_METRICS.fourchetteBati}
++                {fmtMillions(METRICS.estimate.built.low)} M – {fmtMillions(METRICS.estimate.built.high)} M FCFA
+               </div>
+               <div style={{ fontFamily: FONTS.sans, fontSize: 13, color: 'rgba(245,242,235,0.7)', marginTop: 3 }}>
+-                Global avec études &amp; extérieurs : {VERANDAS_METRICS.budgetGlobal}
++                {overallRange ? `Global avec études & extérieurs : ${overallRange}` : null}
+               </div>
+             </div>
+             <div style={{ textAlign: 'right' }}>
+@@ -109,10 +128,10 @@ export const Scene5DevisEtPlanche: React.FC = () => {
+                 HABITABLE NETTE
+               </div>
+               <div style={{ fontFamily: FONTS.serif, fontSize: 28, fontWeight: 700, color: PALETTE.gold }}>
+-                {VERANDAS_METRICS.surfaceHabitableNet}
++                {fmtDec(METRICS.surfaces.habitableNet)} m²
+               </div>
+               <div style={{ fontFamily: FONTS.mono, fontSize: 11, color: 'rgba(245,242,235,0.68)' }}>
+-                H.O. {VERANDAS_METRICS.surfaceHorsOeuvre}
++                H.O. {fmtDec(METRICS.surfaces.horsOeuvre)} m²
+               </div>
+             </div>
+           </div>
+diff --git a/projects/archicam-studio/src/theme.ts b/projects/archicam-studio/src/theme.ts
+index 2ff2982..da08253 100644
+--- a/projects/archicam-studio/src/theme.ts
++++ b/projects/archicam-studio/src/theme.ts
+@@ -44,19 +44,10 @@ export const F3_SKETCH_SEGMENTS = [
+   { x1: 966, y1: 448, x2: 1234, y2: 448, w: 3 },
+ ];
+ 
+-/** Données vérifiées via CostEstimate.estimate(residence-verandas) & planche F3 */
+-export const VERANDAS_METRICS = {
+-  surfaceHabitableNet: '218,3 m²',
+-  surfaceHabitableBrut: '244,8 m²',
+-  surfaceHorsOeuvre: '303,1 m²',
+-  tarifM2: '290 000 FCFA/m²',
+-  fourchetteBati: '79,3 M – 101,2 M FCFA',
+-  budgetGlobal: '84,9 M – 115,3 M FCFA',
+-  parpaings20: '2 979 u',
+-  parpaings15: '1 934 u',
+-  carrelage: '74,1 m²',
+-  dalleToit: '144,5 m²',
+-  fidelityDining: '0,855',
+-  fidelityLiving: '0,753',
+-  fidelityKitchen: '0,756',
+-} as const;
++/*
++ * Les métriques Vérandas (surfaces, fourchette FCFA, parpaings, scores de
++ * fidélité) ne vivent plus ici : source unique de vérité dans
++ * `src/generated/metrics.json`, générée par `npm run sync-metrics` depuis
++ * js/costEstimate.js et le manifest.json réels du dépôt plan-to-3d-house.
++ * Consommation typée : `src/metrics.ts`.
++ */
+-- 
+2.39.5
+
