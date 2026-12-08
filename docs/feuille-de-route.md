@@ -33,7 +33,9 @@ Ce qui reste est surtout du **code d'interface** : plus risqué à déplacer, po
 >
 > **Fait le 2 décembre 2026 (PR #24)** : ligne 4, DESSIN — `js/editorDraw.js` (≈ 600 l.). Filet : contexte 2D espion dans le harnais et `tests/editor-draw.test.cjs`, qui compare chaque instruction de dessin de 17 scénarios à des empreintes de référence (`tests/fixtures/editor-draw.json`, à régénérer avec `UPDATE_DRAW_SNAPSHOTS=1` **seulement** pour un changement de rendu voulu). Vérifié aussi au pixel près dans le navigateur. `editor.js` : 2 520 lignes.
 >
-> **Fait le 2 décembre 2026** : ligne 5, OUTILS, ONGLETS & PANNEAU — extrait en trois fabriques chargées avant `editor.js` (`js/editorPanelProject.js`, `js/editorPanelInspect.js`, `js/editorPanelLibrary.js`), avec fonctions relais déclarées conservées dans `editor.js` (1 726 lignes). Filet de comportement écrit et vérifié avant déplacement (`tests/editor-panel.test.cjs`), empreintes `tests/fixtures/editor-draw.json` intactes. **Prochain : ligne 6, SOURIS & CLAVIER.**
+> **Fait le 2 décembre 2026 (PR #25)** : ligne 5, OUTILS, ONGLETS & PANNEAU — extrait en trois fabriques chargées avant `editor.js` (`js/editorPanelProject.js`, `js/editorPanelInspect.js`, `js/editorPanelLibrary.js`), avec fonctions relais déclarées conservées dans `editor.js` (1 726 lignes). Filet de comportement écrit et vérifié avant déplacement (`tests/editor-panel.test.cjs`), empreintes `tests/fixtures/editor-draw.json` intactes.
+>
+> **Fait le 2 décembre 2026** : ligne 6, SOURIS & CLAVIER — interactions souris, clavier et barre d'état extraites dans `js/editorInput.js` (`EditorInput.create`), inscrit avant `editor.js` qui garde des fonctions relais déclarées (`1 379` lignes, sous l'objectif de 1 500 lignes). Filet de comportement écrit et vérifié avant déplacement (`tests/editor-input.test.cjs`), empreintes `tests/fixtures/editor-draw.json` intactes et comportement vérifié dans le navigateur. **Étape 2 terminée — prochain : étape 3, `aiAssistant.js`.**
 
 | Ordre | Section (lignes actuelles) | Module cible | Risque | Filet à écrire d'abord |
 |---|---|---|---|---|

@@ -41,7 +41,7 @@ Ajouter un script : l'inscrire dans le groupe voulu du manifeste (après les scr
 |---|---|
 | **Visite 3D** | `scene.js`, `realism.js`, `scrollTour.js`, `walkController.js`, `stairTransition.js`, `minimap.js`, `renderStudio.js`, `assets.js`, `app.js` (orchestrateur), `home.js`, `workspace.js`, `presentMode.js` |
 | **Chargement et génération** | `projectLoader.js` (HouseAuto), `houseDataCore.js`, `data.js` (Villa Serena par défaut), `autoFurnish.js`, `multiLevelAlign.js` |
-| **Éditeur** | `editor.js` (expose `window.EditorAPI`), `editorGeometry.js` (géométrie pure : murs, aimantation, testée sous Node), `editorDraw.js` (rendu 2D), `editorPanelProject.js` / `editorPanelInspect.js` / `editorPanelLibrary.js` (panneau droit, onglets et catalogue), `editorAI.js` (lecture du plan par IA), `editorEstimate.js`, `editorAdvanced.js`, `editorPremium.js`, `planCleanup.js` |
+| **Éditeur** | `editor.js` (expose `window.EditorAPI`), `editorGeometry.js` (géométrie pure : murs, aimantation, testée sous Node), `editorDraw.js` (rendu 2D), `editorInput.js` (souris, clavier, barre d'état), `editorPanelProject.js` / `editorPanelInspect.js` / `editorPanelLibrary.js` (panneau droit, onglets et catalogue), `editorAI.js` (lecture du plan par IA), `editorEstimate.js`, `editorAdvanced.js`, `editorPremium.js`, `planCleanup.js` |
 | **Contrôles** | `habitability.js`, `rplus1Checker.js`, `codeCompliance.js`, `aiTopology.js`, `fidelityCheck.js` |
 | **Estimation** | `costEstimate.js` (FCFA, lots, bordereau, béton armé et HA) |
 | **Documents client** | `apsGenerator.js`, `clientBrochurePremium.js`, `clientBrochure.js`, `planBook.js` (cahier de plans A3), `presentationPlan.js`, `sheetClassifier.js` |
