@@ -1080,7 +1080,7 @@ test('Assistant Chat IA : endpoint /api/ai/assistant, validation, RBAC portail e
   assert.match(aiJs, /AGENT_ACTIONS/, 'js/aiAssistant.js doit définir la liste blanche AGENT_ACTIONS');
   assert.match(aiJs, /bindDragging/, 'js/aiAssistant.js doit gérer le déplacement flottant');
   assert.match(aiJs, /exportMessageDeliverable/, 'js/aiAssistant.js doit permettre l’export livrable .md');
-  assert.match(aiJs, /setupVoiceInput/, 'js/aiAssistant.js doit intégrer la dictée vocale');
+  assert.match(aiJs, /voice\.setupDictation\(micBtn\)/, 'js/aiAssistant.js doit intégrer la dictée vocale (js/assistantVoice.js)');
   assert.match(aiJs, /loadDroppedOrPickedImage/, 'js/aiAssistant.js doit gérer le glisser-déposer et l’import d’images');
   assert.match(aiCss, /\.ai-chat-fab/, 'css/aiAssistant.css doit définir la bulle flottante .ai-chat-fab');
   assert.match(aiCss, /\.ai-chat-drawer\.is-floating/, 'css/aiAssistant.css doit définir le mode flottant');

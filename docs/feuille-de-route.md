@@ -51,6 +51,8 @@ Objectif réaliste : `editor.js` sous 1 500 lignes, réduit à l'état, au câbl
 ## Étape 3 — `aiAssistant.js` : sécurité d'abord
 
 > **Fait le 8 décembre 2026** : ligne 1, RENDU MARKDOWN — extrait dans `js/assistantMarkdown.js` (`parse` sans DOM, `render` en DOM natif). La section ne faisait plus que 60 lignes, déjà sûre par construction (aucun `innerHTML` dans l'assistant). Rendu identique à l'ancien sur 56 cas comparés avant extraction. `tests/assistant-markdown.test.cjs` couvre les injections (balises, `onerror`, liens `javascript:`) et vérifie que le module est chargé avant l'assistant sur les 4 pages et servi aux invités du portail (`server/privatePortal.js`). Les balises d'action passent par la liste blanche `AGENT_ACTIONS` et `URLSearchParams` : pas d'autre chemin du texte du modèle vers la page. **Prochain : ligne 4, voix (indépendante), ou ligne 2 après le harnais de l'assistant.**
+>
+> **Fait le 8 décembre 2026** : ligne 4, VOIX — lecture (voix serveur `api/ai/assistant-tts` puis repli `speechSynthesis` fr-FR) et dictée (`SpeechRecognition`) extraites dans `js/assistantVoice.js`, fabrique à dépendances (`AssistantVoice.create({ win, fetch, cleanText, getTextarea })`). Traces d'appels identiques à l'ancien code sur 9 scénarios comparés avant extraction ; `tests/assistant-voice.test.cjs` (7 tests, navigateur simulé `tests/helpers/voiceEnv.cjs`). `aiAssistant.js` : 2 885 → 2 782 lignes. **Prochain : le harnais de l'assistant (DOM minimal, `fetch` simulé), prérequis des lignes 2 et 3.**
 
 | Ordre | Section | Module cible | Pourquoi |
 |---|---|---|---|

@@ -1879,67 +1879,15 @@
     ];
   }
 
-  // --- Lecture vocale (Gemini TTS serveur + repli speechSynthesis navigateur) ---
-  let activeAudio = null;
-  let activeSpeakBtn = null;
-
-  function stopSpeaking() {
-    if (activeAudio) {
-      activeAudio.pause();
-      activeAudio = null;
-    }
-    if (window.speechSynthesis) {
-      try { window.speechSynthesis.cancel(); } catch { /* ignore */ }
-    }
-    if (activeSpeakBtn) {
-      activeSpeakBtn.classList.remove('is-speaking');
-      activeSpeakBtn.textContent = '♪ Écouter';
-      activeSpeakBtn = null;
-    }
-  }
-
-  async function speakText(text, btn) {
-    if (activeSpeakBtn === btn) {
-      stopSpeaking();
-      return;
-    }
-    stopSpeaking();
-    const clean = parseMessageActions(text).cleaned;
-    if (!clean) return;
-
-    activeSpeakBtn = btn;
-    btn.classList.add('is-speaking');
-    btn.textContent = '■ Arrêter';
-
-    try {
-      const res = await fetch('api/ai/assistant-tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: clean.slice(0, 1800) })
-      });
-      if (res.ok && (res.headers.get('content-type') || '').includes('audio/')) {
-        const blob = await res.blob();
-        const url = URL.createObjectURL(blob);
-        const audio = new Audio(url);
-        activeAudio = audio;
-        audio.onended = () => { URL.revokeObjectURL(url); stopSpeaking(); };
-        audio.onerror = () => { URL.revokeObjectURL(url); stopSpeaking(); };
-        await audio.play();
-        return;
-      }
-    } catch { /* fallback navigateur ci-dessous */ }
-
-    if (window.speechSynthesis && typeof SpeechSynthesisUtterance !== 'undefined') {
-      const utt = new SpeechSynthesisUtterance(clean.slice(0, 1600));
-      utt.lang = 'fr-FR';
-      utt.rate = 1.02;
-      utt.onend = stopSpeaking;
-      utt.onerror = stopSpeaking;
-      window.speechSynthesis.speak(utt);
-    } else {
-      stopSpeaking();
-    }
-  }
+  // --- Voix (js/assistantVoice.js) : lecture serveur + repli navigateur, dictée ---
+  const voice = AssistantVoice.create({
+    win: window,
+    fetch: (...args) => fetch(...args),
+    cleanText: text => parseMessageActions(text).cleaned,
+    getTextarea: () => textareaEl
+  });
+  const stopSpeaking = () => voice.stop();
+  const speakText = (text, btn) => voice.speak(text, btn);
 
   // --- État & DOM ---
   let drawer = null;
@@ -2364,57 +2312,6 @@
     }
   }
 
-  // --- Dictée vocale Web Speech API ---
-  let speechRec = null;
-  let isListening = false;
-
-  function setupVoiceInput(btn) {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) {
-      btn.hidden = true;
-      return;
-    }
-    btn.addEventListener('click', () => {
-      if (isListening && speechRec) {
-        try { speechRec.stop(); } catch { /* ignore */ }
-        return;
-      }
-      const rec = new SR();
-      rec.lang = 'fr-FR';
-      rec.interimResults = true;
-      rec.continuous = false;
-      const baseText = textareaEl.value ? `${textareaEl.value.trim()} ` : '';
-
-      rec.onstart = () => {
-        isListening = true;
-        btn.classList.add('is-listening');
-        btn.textContent = '● Écoute…';
-      };
-      rec.onresult = (event) => {
-        let transcript = '';
-        for (let i = 0; i < event.results.length; i++) {
-          transcript += event.results[i][0].transcript;
-        }
-        textareaEl.value = baseText + transcript;
-        textareaEl.style.height = 'auto';
-        textareaEl.style.height = `${Math.min(126, textareaEl.scrollHeight)}px`;
-      };
-      rec.onerror = () => {
-        isListening = false;
-        btn.classList.remove('is-listening');
-        btn.textContent = 'Micro';
-      };
-      rec.onend = () => {
-        isListening = false;
-        btn.classList.remove('is-listening');
-        btn.textContent = 'Micro';
-        textareaEl?.focus();
-      };
-      speechRec = rec;
-      try { rec.start(); } catch { /* ignore */ }
-    });
-  }
-
   // --- Déplacement tactile/souris de la fenêtre flottante ---
   function bindDragging(head) {
     let dragging = false;
@@ -2648,7 +2545,7 @@
     micBtn.textContent = 'Micro';
     micBtn.title = 'Dictée vocale (français)';
     micBtn.setAttribute('aria-label', 'Dicter un message au micro');
-    setupVoiceInput(micBtn);
+    voice.setupDictation(micBtn);
 
     mediaTools.append(captureBtn, uploadBtn, uploadInput, micBtn);
 
