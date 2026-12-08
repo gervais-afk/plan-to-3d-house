@@ -45,7 +45,7 @@ Ajouter un script : l'inscrire dans le groupe voulu du manifeste (après les scr
 | **Contrôles** | `habitability.js`, `rplus1Checker.js`, `codeCompliance.js`, `aiTopology.js`, `fidelityCheck.js` |
 | **Estimation** | `costEstimate.js` (FCFA, lots, bordereau, béton armé et HA) |
 | **Documents client** | `apsGenerator.js`, `clientBrochurePremium.js`, `clientBrochure.js`, `planBook.js` (cahier de plans A3), `presentationPlan.js`, `sheetClassifier.js` |
-| **IA** | `aiEnhance.js` (sublimation), `aiPrompt.js`, `aiSequence.js`, `aiAssistant.js` (assistant), `assistantActions.js` (listes blanches et lecture des actions proposées par l’assistant, testées sous Node) |
+| **IA** | `aiEnhance.js` (sublimation), `aiPrompt.js`, `aiSequence.js`, `aiAssistant.js` (assistant), `assistantActions.js` (listes blanches et lecture des actions proposées par l’assistant, testées sous Node), `assistantMarkdown.js` (rendu Markdown sûr des réponses, DOM natif sans HTML brut, testé sous Node) |
 | **Analyse et export** | `vectorization.js`, `structuralAnalysis.js`, `bimExport.js`, `bioclimaticAnalysis.js`, `smartAnnotations.js`, `variantGenerator.js`, `versionComparison.js`, `realtimeCollaboration.js`, `architectCopilot.js`, `sketchRecognition.js` — API dans [api-modules.md](api-modules.md) |
 | **Client** | `clientTools.js`, `clientFinishes.js`, `clientVariants.js`, `clientFeedback.js`, `clientDecisions.js`, `solarStudy.js`, `solarOptions.js` |
 

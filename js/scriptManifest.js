@@ -37,7 +37,7 @@ const ScriptManifest = (() => {
         'editorAdvanced', 'editorPremium'])
     ],
     // Chargés en `defer` après l'analyse de la page.
-    editorDeferred: js(['commandPalette', 'assistantActions', 'assistantCatalog', 'aiAssistant']),
+    editorDeferred: js(['commandPalette', 'assistantActions', 'assistantMarkdown', 'assistantCatalog', 'aiAssistant']),
 
     visitCommon: js(['motion', 'levelHeights', 'facadeElements', 'houseDataCore', 'viewOrder', 'deliverableGate', 'plateOverlay', 'costEstimate', 'xlsxExport', 'devisPdf',
       'technicalDrawings', 'variantComparator', 'pdfIdentity', 'deliverableChecklist', 'apdDossier', 'meetingMode', 'bioclimaticAudit',
