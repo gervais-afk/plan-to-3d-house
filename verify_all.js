@@ -225,7 +225,8 @@ function verifyTests() {
     const files = fs.readdirSync('tests').filter(f => f.endsWith('.test.cjs')).map(f => `"tests/${f}"`).join(' ');
     let output;
     try {
-      output = execSync(`node --test --test-reporter=tap ${files}`, { encoding: 'utf8', timeout: 180000, stdio: ['ignore', 'pipe', 'pipe'] });
+      // 834 tests dépassent ~160 s sous Windows avec le rapporteur TAP : marge à 5 min.
+      output = execSync(`node --test --test-reporter=tap ${files}`, { encoding: 'utf8', timeout: 300000, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch (error) {
       // Code de sortie non nul quand un test échoue : on lit quand même le résumé.
       output = `${error.stdout || ''}${error.stderr || ''}`;
