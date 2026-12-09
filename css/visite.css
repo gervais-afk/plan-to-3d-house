@@ -1508,7 +1508,7 @@ body.is-presenting .guided-kicker { color: var(--accent-soft); }
 .perspective-dialog img { display:block; width:100%; max-height:77vh; object-fit:contain; margin-top:.7rem }
 .perspective-dialog button { font:inherit; min-height:44px; color:inherit; background:transparent; border:1px solid currentColor; padding-inline:1rem }
 #zone-card:not([hidden]), #cockpit-tools > div, #cockpit-edition[open] { background:var(--paper); color:var(--ink); box-shadow:var(--shadow-2); padding:1rem; border:1px solid var(--rule); font: 500 .85rem/1.45 var(--sans); font-variant-numeric:tabular-nums }
-#zone-card:not([hidden]) { position:fixed; z-index:12; top:5.5rem; left:1rem; display:grid; gap:.3rem; max-width:min(21rem,85vw) }
+#zone-card:not([hidden]) { position:fixed; z-index:9; top:calc(var(--workspace-bar, 0px) + 124px); left:1rem; display:grid; gap:.3rem; max-width:min(21rem,85vw) }
 #zone-card strong,#cockpit-edition h3 { font:500 1.45rem/1.15 var(--serif) }
 /* Téléphone : fiche compacte (nom, puis deux boutons côte à côte) pour laisser voir la 3D. */
 @media (max-width: 640px) {
@@ -1518,7 +1518,7 @@ body.is-presenting .guided-kicker { color: var(--accent-soft); }
   #zone-card:not([hidden]) button { min-height:2.5rem; padding:.3rem .45rem }
 }
 #cockpit-tools { position:relative; pointer-events:auto } #cockpit-tools summary {cursor:pointer} #cockpit-tools > div {position:absolute;bottom:100%;right:0;min-width:11rem;display:grid;gap:.4rem}
-#cockpit-edition { width:min(92vw,68rem); max-height:88vh; overflow:auto } #cockpit-edition img {width:100%;height:min(57vh,42rem);object-fit:contain} #cockpit-edition figure {margin:.7rem 0} #cockpit-edition select {max-width:100%}
+#cockpit-edition { width:min(92vw,68rem); max-height:min(90dvh,860px); margin:auto; box-sizing:border-box; overflow:auto } #cockpit-edition[open] { display:flex; flex-direction:column; gap:.65rem; padding-bottom:1.2rem } #cockpit-edition article { display:flex; flex-direction:column; gap:.55rem; min-height:0 } #cockpit-edition article > div { display:flex; flex-wrap:wrap; align-items:center; gap:.45rem } #cockpit-edition img {display:block;width:100%;height:auto;max-height:min(46dvh,32rem);object-fit:contain} #cockpit-edition figure {margin:.25rem 0} #cockpit-edition figcaption {margin-block:.4rem 0} #cockpit-edition select {flex:1 1 14rem;min-width:0;max-width:100%} #cockpit-edition article > :is(a,button) { align-self:flex-start; margin-top:.15rem }
 :is(#zone-card,#cockpit-tools,#cockpit-edition) :is(button,select),#cockpit-tools summary { min-height:2.75rem; padding:.45rem .65rem; font:inherit; cursor:pointer }
 /* Version d'ambiance IA d'une planche importée */
 .book-sheet-ai { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: start; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--rule-soft); }
@@ -2506,8 +2506,8 @@ body[data-workspace-view="visit"] { --glass-paper:color-mix(in srgb,var(--surfac
 .tour-dock .guided-actions { grid-area: arrows; gap: 4px; }
 .tour-dock #guided-action { grid-area: action; }
 .tour-dock .dock-shortcut-icon { display: none; }
-.tour-dock .dock-shortcuts { grid-area: keys; display: flex; gap: 4px; }
-.tour-dock .btn-toggle, #minimap-toggle { min-height: 44px; border: 1px solid var(--glass-line); border-radius: 12px; padding: .45rem .7rem; justify-content: center; white-space: nowrap; }
+.tour-dock .dock-shortcuts { grid-area: keys; display: flex; gap: 4px; min-width: 0; }
+.tour-dock .btn-toggle, #minimap-toggle { box-sizing: border-box; min-height: 44px; border: 1px solid var(--glass-line); border-radius: 12px; padding: .45rem .7rem; justify-content: center; white-space: nowrap; }
 .tour-dock .dock-arrow { width: 44px; font-size: 1.15rem; padding: 0; }
 .tour-dock .btn-toggle:disabled { opacity: .45; cursor: default; }
 .tour-dock .btn-toggle[aria-pressed="true"] { color: var(--accent-ink); background: var(--accent-wash); border-color: var(--accent); }
@@ -2516,14 +2516,16 @@ body[data-workspace-view="visit"] { --glass-paper:color-mix(in srgb,var(--surfac
 .tour-dock.dock-free :is(.dock-meta,.guided-timeline) { display: none; }
 #visit-workspace .progress-bar-container { display: none; }
 #visit-workspace .minimap-card {
-  position: fixed; top: calc(var(--workspace-bar) + 62px); left: 16px; bottom: auto; right: auto;
-  display: grid; width: max-content; justify-items: start; gap: .6rem; padding: 4px;
+  position: fixed; z-index: 21; top: auto; left: 16px; bottom: calc(max(15px, env(safe-area-inset-bottom)) + 144px); right: auto;
+  display: grid; width: max-content; justify-items: start; gap: .5rem; padding: 4px;
+  max-height: min(44dvh, calc(100dvh - var(--workspace-bar) - 265px)); overflow-y: auto;
 }
+#visit-workspace .minimap-card:has(#minimap-panel[hidden]) { overflow: visible; max-height: none; }
 #minimap-toggle { background: transparent; color: var(--ink); }
 #minimap-toggle:hover { background: var(--paper-2); transform: none; }
 #minimap-toggle .i { width: 19px; height: 19px; }
 #minimap-panel { padding: 3px 5px 6px; }
-#minimap-canvas { width: clamp(108px, 18vw, 174px); height: auto; aspect-ratio: 1; display: block; }
+#minimap-canvas { width: clamp(104px, 15vw, 152px); height: auto; aspect-ratio: 1; display: block; }
 #visit-workspace .minimap-footer { display: block; }
 body.is-presenting .masthead, body.is-presenting .tour-dock .dock-shortcuts { display: none; }
 body.is-presenting[data-workspace-view="visit"] { --workspace-bar: 0px; }
@@ -2546,7 +2548,7 @@ body[data-workspace-view="visit"]:has(.masthead) :is(#portal-account, #viewer-ho
   body[data-workspace-view="visit"]:not(:has(.masthead)) #visit-workspace .viewer-identity { visibility: visible; }
   body[data-workspace-view="visit"]:not(:has(.masthead)) #visit-workspace .minimap-card { top: 62px; }
   #visit-workspace .technical-stamp { justify-content: flex-start; }
-  #visit-workspace .minimap-card { left: 10px; top: calc(var(--workspace-bar) + 5px); }
+  #visit-workspace .minimap-card { left: 10px; top: calc(var(--workspace-bar) + 5px); bottom: auto; }
   .tour-dock.guided-controls { max-width: 640px; }
 }
 @media (max-width: 600px) {

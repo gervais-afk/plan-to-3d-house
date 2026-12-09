@@ -1434,12 +1434,22 @@ window.startProjectViewer = () => {
     photoBtn.setAttribute('aria-label', `Voir la perspective : ${photo.title}`);
     placeZone();
   }
-  // Sur téléphone, la fiche se pose juste sous l'en-tête au lieu de passer dessous.
+  // La fiche de la pièce se pose toujours sous les repères visibles en haut à gauche (cartouche ou radar mobile).
   function placeZone() {
-    if (zone.hidden || !matchMedia('(max-width: 640px)').matches) { zone.style.removeProperty('top'); return; }
-    const bars = [...document.querySelectorAll('.masthead, .top-bar')].map(e => e.getBoundingClientRect())
-      .filter(r => r.height > 0 && r.top < innerHeight / 2);
-    zone.style.top = `${Math.round(Math.max(0, ...bars.map(r => r.bottom)) + 6)}px`;
+    if (zone.hidden) { zone.style.removeProperty('top'); return; }
+    const candidates = [...document.querySelectorAll('.masthead, #visit-workspace .viewer-identity')];
+    const minimap = document.querySelector('#visit-workspace .minimap-card');
+    if (minimap) {
+      const mr = minimap.getBoundingClientRect();
+      if (mr.height > 0 && mr.top < innerHeight / 2) candidates.push(minimap);
+    }
+    const bottoms = candidates
+      .filter(e => getComputedStyle(e).visibility !== 'hidden')
+      .map(e => e.getBoundingClientRect())
+      .filter(r => r.height > 0 && r.top < innerHeight / 2)
+      .map(r => r.bottom);
+    if (bottoms.length) zone.style.top = `${Math.round(Math.max(...bottoms) + 8)}px`;
+    else zone.style.removeProperty('top');
   }
   addEventListener('resize', placeZone);
   levelPicker.hidden = !HOUSE_DATA.edition || Boolean(portalContext?.decision);
