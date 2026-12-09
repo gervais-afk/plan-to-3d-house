@@ -37,7 +37,7 @@ const ScriptManifest = (() => {
         'editorAdvanced', 'editorPremium'])
     ],
     // Chargés en `defer` après l'analyse de la page.
-    editorDeferred: js(['commandPalette', 'assistantActions', 'assistantMarkdown', 'assistantVoice', 'assistantFlows', 'assistantCatalog', 'aiAssistant']),
+    editorDeferred: js(['commandPalette', 'assistantActions', 'assistantMarkdown', 'assistantVoice', 'assistantFlows', 'assistantPipeline', 'assistantCatalog', 'aiAssistant']),
 
     visitCommon: js(['motion', 'levelHeights', 'facadeElements', 'houseDataCore', 'viewOrder', 'deliverableGate', 'plateOverlay', 'costEstimate', 'xlsxExport', 'devisPdf',
       'technicalDrawings', 'variantComparator', 'pdfIdentity', 'deliverableChecklist', 'apdDossier', 'meetingMode', 'bioclimaticAudit',
@@ -70,7 +70,7 @@ const ScriptManifest = (() => {
     'js/clientBrochurePremium.js': ['AiPrompt', 'DeliverableGate'],
     'js/clientBrochure.js': ['AiPrompt'],
     'js/renderStudio.js': ['AiSequence', 'AiPrompt', 'FidelityCheck', 'houseScene'],
-    'js/aiAssistant.js': ['CostEstimate', 'XlsxExport', 'PlanBook'],
+    'js/assistantPipeline.js': ['CostEstimate', 'XlsxExport', 'PlanBook'],
     // Utilisé seulement à l'affichage d'un résultat, après le chargement complet
     'js/solarOptions.js': ['clientNumber'],
     // `houseScene` est aussi un nom de paramètre : la scène est passée à l'appel
