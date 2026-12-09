@@ -161,3 +161,15 @@ test('Chaîne complète : carte des étapes et livrables, rien n’est lancé sa
   assert.ok(card.textContent.includes('1. Conception 2D/3D dans l’éditeur'));
   assert.deepEqual(h.requests.map(r => r.path), ['api/projects/villa-serena/assistant-history'], 'aucun appel de génération');
 }));
+
+test('Lecture vocale : le texte envoyé à la voix est sans marques Markdown ni balises d’action', withHarness({
+  routes: { 'POST api/ai/assistant': () => ({ sse: ['## **Synthèse**\n- **RDC** : version `V2`\n', '[[ACTION:save_project|Enregistrer]]'] }) }
+}, async h => {
+  await h.ask('Résume');
+  const listen = last(h).el.querySelectorAll('button').find(b => /Écouter/.test(b.textContent));
+  assert.ok(listen, 'bouton Écouter sur la réponse');
+  listen.click();
+  await h.settle();
+  const tts = h.requests.find(r => r.path === 'api/ai/assistant-tts');
+  assert.equal(tts.body.text, 'Synthèse\nRDC : version V2');
+}));

@@ -8,24 +8,26 @@
  * Markdown reconnu (volontairement réduit) :
  *   - paragraphes, une ligne vide coupe une liste ;
  *   - puces « - », « * », « • » et listes numérotées « 1. » (rendues en <ul>) ;
- *   - titres « # » à « #### » (rendus en paragraphe gras) ;
- *   - **gras** en ligne.
+ *   - titres « # » à « #### » (rendus en paragraphe gras, sans les ** que le modèle y ajoute souvent) ;
+ *   - **gras** et `code` en ligne (le code est affiché tel quel, sans interpréter son contenu).
+ * toPlainText donne le même texte sans aucune marque, pour la lecture à voix haute.
  * Les balises d'action [[ACTION:…]] sont retirées en amont (AssistantActions.parseActionTags).
  */
 const AssistantMarkdown = (() => {
   const BULLET = /^(?:[-•*]|\d+\.)\s+(.*)$/;
   const HEADING = /^#{1,4}\s+/;
-  const BOLD = /\*\*([^*]+)\*\*/g;
+  // `code` d'abord : ce qu'il contient n'est jamais relu comme du gras.
+  const INLINE = /`([^`\n]+)`|\*\*([^*]+)\*\*/g;
 
-  /** Découpe une ligne en morceaux { text, bold }. */
+  /** Découpe une ligne en morceaux { text, bold } ; le code en ligne porte en plus code: true. */
   function inline(text) {
     const parts = [];
     let last = 0, m;
-    BOLD.lastIndex = 0;
-    while ((m = BOLD.exec(text)) !== null) {
+    INLINE.lastIndex = 0;
+    while ((m = INLINE.exec(text)) !== null) {
       if (m.index > last) parts.push({ text: text.slice(last, m.index), bold: false });
-      parts.push({ text: m[1], bold: true });
-      last = BOLD.lastIndex;
+      parts.push(m[1] !== undefined ? { text: m[1], bold: false, code: true } : { text: m[2], bold: true });
+      last = INLINE.lastIndex;
     }
     if (last < text.length) parts.push({ text: text.slice(last), bold: false });
     return parts;
@@ -48,17 +50,26 @@ const AssistantMarkdown = (() => {
       }
       list = null;
       const heading = line.replace(HEADING, '');
-      blocks.push(heading !== line ? { type: 'heading', text: heading } : { type: 'paragraph', parts: inline(line) });
+      blocks.push(heading !== line ? { type: 'heading', text: plain(inline(heading)) } : { type: 'paragraph', parts: inline(line) });
     }
     return blocks;
   }
 
+  const plain = parts => parts.map(part => part.text).join('');
+
+  /** Texte sans marques Markdown, une ligne par bloc ou par élément de liste (lecture à voix haute). */
+  function toPlainText(text) {
+    return parse(text)
+      .flatMap(block => block.type === 'list' ? block.items.map(plain) : [block.type === 'heading' ? block.text : plain(block.parts)])
+      .join('\n');
+  }
+
   function appendParts(doc, parent, parts) {
     for (const part of parts) {
-      if (!part.bold) { parent.append(doc.createTextNode(part.text)); continue; }
-      const strong = doc.createElement('strong');
-      strong.textContent = part.text;
-      parent.append(strong);
+      if (!part.bold && !part.code) { parent.append(doc.createTextNode(part.text)); continue; }
+      const el = doc.createElement(part.code ? 'code' : 'strong');
+      el.textContent = part.text;
+      parent.append(el);
     }
   }
 
@@ -95,7 +106,7 @@ const AssistantMarkdown = (() => {
     }
   }
 
-  return { parse, render };
+  return { parse, render, toPlainText };
 })();
 
 if (typeof window !== 'undefined') window.AssistantMarkdown = AssistantMarkdown;

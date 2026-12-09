@@ -270,7 +270,8 @@ test('Studio IA, Bible de Style et comparaison de dossiers', async () => {
     assert.equal(await h.api.runAction('sync_style_bible'), true);
     const bible = last(h).text;
     assert.match(bible, /Bible de Style — Tropical chic/);
-    assert.match(bible, /Version Bible : `sb-3` · Version plan : `p-12` · Caméras canoniques : 2/);
+    assert.match(bible, /Version Bible : sb-3 · Version plan : p-12 · Caméras canoniques : 2/);
+    assert.deepEqual(last(h).el.querySelectorAll('.ai-chat-bubble code').map(c => c.textContent), ['sb-3', 'p-12'], 'versions affichées en code, sans accents graves');
     assert.match(bible, /Bois & Sols : iroko · béton ciré/);
 
     assert.equal(await h.api.runAction('compare_projects'), true);

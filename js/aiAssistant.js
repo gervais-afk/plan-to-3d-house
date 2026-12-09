@@ -429,7 +429,8 @@
   const voice = AssistantVoice.create({
     win: window,
     fetch: (...args) => fetch(...args),
-    cleanText: text => parseMessageActions(text).cleaned,
+    // Lu à voix haute : sans balises d'action ni marques Markdown (**, `, #, puces).
+    cleanText: text => AssistantMarkdown.toPlainText(parseMessageActions(text).cleaned),
     getTextarea: () => textareaEl
   });
   const stopSpeaking = () => voice.stop();
