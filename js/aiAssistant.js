@@ -1825,64 +1825,10 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  // --- Rendu Markdown léger 100 % sûr (DOM natif uniquement) ---
-  function appendFormattedInline(parent, text) {
-    const regex = /\*\*([^*]+)\*\*/g;
-    let last = 0;
-    let m;
-    while ((m = regex.exec(text)) !== null) {
-      if (m.index > last) parent.append(document.createTextNode(text.slice(last, m.index)));
-      const strong = document.createElement('strong');
-      strong.textContent = m[1];
-      parent.append(strong);
-      last = regex.lastIndex;
-    }
-    if (last < text.length) parent.append(document.createTextNode(text.slice(last)));
-  }
-
+  // --- Rendu Markdown sûr (js/assistantMarkdown.js) : DOM natif, aucun HTML brut ---
   function renderRichText(container, text, streaming = false) {
-    container.replaceChildren();
     const { cleaned } = parseMessageActions(text);
-    const lines = cleaned.replace(/\r\n/g, '\n').split('\n');
-    let currentList = null;
-
-    for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (!line) {
-        currentList = null;
-        continue;
-      }
-      const bulletMatch = /^(?:[-•*]|\d+\.)\s+(.*)$/.exec(line);
-      if (bulletMatch) {
-        if (!currentList) {
-          currentList = document.createElement('ul');
-          container.append(currentList);
-        }
-        const li = document.createElement('li');
-        appendFormattedInline(li, bulletMatch[1]);
-        currentList.append(li);
-      } else {
-        currentList = null;
-        const p = document.createElement('p');
-        const headingClean = line.replace(/^#{1,4}\s+/, '');
-        if (headingClean !== line) {
-          const strong = document.createElement('strong');
-          strong.textContent = headingClean;
-          p.append(strong);
-        } else {
-          appendFormattedInline(p, line);
-        }
-        container.append(p);
-      }
-    }
-
-    if (streaming) {
-      const cursor = document.createElement('span');
-      cursor.className = 'ai-chat-cursor';
-      cursor.setAttribute('aria-hidden', 'true');
-      const target = container.lastElementChild || container;
-      target.append(cursor);
-    }
+    AssistantMarkdown.render(container, cleaned, { streaming });
   }
 
   const AI_LOGO_SRC = 'assets/archicam-ai-logo.svg';
