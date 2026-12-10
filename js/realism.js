@@ -222,7 +222,8 @@
   // INITIALISATION DE LA COUCHE RÉALISTE
   // ---------------------------------------------------------------------------
   P.initRealism = function () {
-    this.quality = 'high';
+    this.quality = this.ecoMode ? 'eco' : 'high';
+    this._desiredLivingScene = true;
     this.night = 0;
     this.nightTarget = 0;
     this.solarHour = this.solarTarget = SolarStudy.day;
@@ -254,12 +255,15 @@
     this.createPeople();
     this.createDecor();
     this.createContactShadows();
-    this.setupEnvironment();
+    if (!this.ecoMode) {
+      this.setupEnvironment();
+      this._envReady = true;
+    }
     this.collectMaterials();
     this.mergeStatic();
     this._atmoDirty = true;
     this.applyAtmosphere();
-    this.setQuality('high');
+    this.setQuality(this.ecoMode ? 'eco' : 'high');
   };
 
   // Plinthes + chambranles de portes
@@ -627,7 +631,8 @@
   };
 
   P.setLivingScene = function (enabled) {
-    this.livingSceneEnabled = Boolean(enabled);
+    this._desiredLivingScene = Boolean(enabled);
+    this.livingSceneEnabled = !this.ecoMode && this._desiredLivingScene;
     (this.animatedPeople || []).forEach(p => {
       if (p.userData.ambientGenerated) p.visible = this.livingSceneEnabled;
     });
@@ -792,15 +797,30 @@
 
   P.setQuality = function (q) {
     this.quality = q;
+    this.ecoMode = q === 'eco';
     const high = q === 'high';
+    if (!this.ecoMode && !this._envReady) {
+      this.setupEnvironment();
+      this._envReady = true;
+      this.collectMaterials();
+      this._atmoDirty = true;
+    }
+    this.renderer.shadowMap.enabled = !this.ecoMode;
+    this.sunLight.castShadow = !this.ecoMode;
     this.renderer.setPixelRatio(high ? Math.min(window.devicePixelRatio, 1.5) : 1);
-    const size = high ? 2048 : 1024;
+    const size = high ? 2048 : this.ecoMode ? 512 : 1024;
     if (this.sunLight.shadow.mapSize.width !== size) {
       this.sunLight.shadow.mapSize.set(size, size);
       if (this.sunLight.shadow.map) { this.sunLight.shadow.map.dispose(); this.sunLight.shadow.map = null; }
     }
+    this.setLivingScene(this._desiredLivingScene !== false);
     this.onResize();
     return q;
+  };
+
+  P.setEcoMode = function (enabled, restoreQuality = 'high') {
+    if (enabled) return this.setQuality('eco');
+    return this.setQuality(restoreQuality === 'normal' ? 'normal' : 'high');
   };
 
   P.setSolarHour = function (hour) {
@@ -1002,6 +1022,10 @@
   };
 
   P.updateRealism = function (dt) {
+    if (this.ecoMode) {
+      if (this._atmoDirty) { this._atmoDirty = false; this.applyAtmosphere(); }
+      return;
+    }
     this._windTime = (this._windTime || 0) + dt;
     const t = this._windTime;
     const living = this.livingSceneEnabled !== false;

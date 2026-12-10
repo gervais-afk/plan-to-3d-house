@@ -123,6 +123,10 @@ function normalizeHouseData(data) {
   (data.columns || []).forEach(item => { item.level = Math.max(0, Number(item.level) || 0); });
   (data.canopies || []).forEach(item => { item.level = Math.max(0, Number(item.level) || 0); });
   (data.stairwells || []).forEach(item => { item.level = Math.max(1, Number(item.level) || 1); });
+  if (data.site && typeof SiteVrd !== 'undefined' && typeof SiteVrd.normalizeSite === 'function') {
+    const normSite = SiteVrd.normalizeSite(data.site);
+    if (normSite) data.site = normSite; else delete data.site;
+  }
   data.config.floorHeight = Number(data.config.floorHeight) || 3;
   data.totals = { habitable, habitableLabel: '≈ ' + Math.round(habitable) + ' m² habitables' };
   return data;

@@ -16,6 +16,7 @@
  */
 const CostEstimate = (() => {
   const LH = typeof LevelHeights !== 'undefined' ? LevelHeights : typeof require === 'function' ? require('./levelHeights.js') : null;
+  const SV = typeof SiteVrd !== 'undefined' ? SiteVrd : typeof require === 'function' ? require('./siteVrd.js') : null;
   const SPEC = 'Spécifications techniques Plan / 3D (2026)';
   const SOURCES = [
     { label: 'LeFisk — Construire au Cameroun : prix au m², permis de bâtir (août 2026)', url: 'https://lefisk.cm/blog/construire-au-cameroun-prix-m2-permis-batir-etapes-guide' },
@@ -260,15 +261,49 @@ const CostEstimate = (() => {
   const clamp = (value, min, max, fallback) => Math.min(max, Math.max(min, finite(value, fallback)));
   const pick = (table, key, fallback) => (Object.hasOwn(table, key) ? key : fallback);
   const bool = (value, fallback) => (typeof value === 'boolean' ? value : fallback);
+  let cabinetMercuriale = null;
+
+  function setCabinetMercuriale(mercuriale) {
+    if (!mercuriale || typeof mercuriale !== 'object') { cabinetMercuriale = null; return null; }
+    const prices = mercuriale.prices && typeof mercuriale.prices === 'object' ? mercuriale.prices : mercuriale;
+    cabinetMercuriale = { city: mercuriale.city || null, prices: { ...prices } };
+    return getCabinetMercuriale();
+  }
+  function getCabinetMercuriale() {
+    return cabinetMercuriale ? { city: cabinetMercuriale.city, prices: { ...cabinetMercuriale.prices } } : { city: null, prices: {} };
+  }
+  function effectiveMercuriale(input) {
+    const base = cabinetMercuriale || { city: null, prices: {} };
+    const extra = input?.mercuriale && typeof input.mercuriale === 'object' ? input.mercuriale : null;
+    if (!extra) return base;
+    const ep = extra.prices && typeof extra.prices === 'object' ? extra.prices : extra;
+    return { city: extra.city || base.city, prices: { ...base.prices, ...ep } };
+  }
 
   /** Couverture déduite du modèle : une toiture en pente dessinée n'est pas une dalle. */
   function defaultRoofType(project) {
     const roofed = (project?.canopies || []).some(c => ['hip', 'gable', 'roof'].includes(c?.type));
     return roofed || ['hip', 'gable'].includes(project?.config?.roofStyle) ? 'aluzinc' : DEFAULTS.roofType;
   }
-  /** Réglages d'un projet : ceux saisis, complétés par ce que le modèle indique. */
+  /** Réglages d'un projet : ceux saisis, complétés par la mercuriale du cabinet et le modèle. */
   function projectSettings(project, input = project?.estimate) {
-    return settings({ ...input, roofType: pick(ROOFS, input?.roofType, defaultRoofType(project)) });
+    const merc = effectiveMercuriale(input);
+    const mp = merc.prices || {};
+    const mergedStructure = {
+      ...(mp.concretePrice != null ? { concretePrice: mp.concretePrice } : {}),
+      ...(mp.ha12Price != null ? { ha12Price: mp.ha12Price } : {}),
+      ...(mp.ha10Price != null ? { ha10Price: mp.ha10Price } : {}),
+      ...(mp.stirrupPrice != null ? { stirrupPrice: mp.stirrupPrice } : {}),
+      ...(input?.structure || {})
+    };
+    return settings({
+      ...(merc.city ? { city: merc.city } : {}),
+      ...(mp.blockPrice15 != null ? { blockPrice15: mp.blockPrice15 } : {}),
+      ...(mp.blockPrice20 != null ? { blockPrice20: mp.blockPrice20 } : {}),
+      ...input,
+      structure: mergedStructure,
+      roofType: pick(ROOFS, input?.roofType, defaultRoofType(project))
+    });
   }
 
   /** Réglages complets et bornés : toute valeur absente ou aberrante reprend sa valeur par défaut. */
@@ -661,13 +696,19 @@ const CostEstimate = (() => {
     // Utilise les valeurs NETTES (après déduplication des jonctions et nu intérieur) pour éviter
     // la surfacturation : on ne commande que ce qu'on pose réellement.
     const blocks = area => Math.ceil(area * s.blocksPerM2 * (1 + s.blockWaste));
+    const merc = effectiveMercuriale(input);
+    const mp = merc.prices || {};
     const tile = TILES[s.tileFormat], roof = ROOFS[s.roofType];
+    const tilePrice = s.tileFormat === '60x60' ? finite(mp.tile60Price, tile.price) : finite(mp.tile40Price, tile.price);
+    const roofKeyMap = { dalle: 'roofDallePrice', aluzinc: 'roofAluzincPrice', galva: 'roofGalvaPrice', prelaquee: 'roofPrelaqueePrice' };
+    const roofPrice = finite(mp[roofKeyMap[s.roofType]], roof.price);
+    const matSource = id => (mp[id] != null ? 'Mercuriale cabinet' : SPEC);
     const row = (id, label, quantity, unit, unitPrice, source, sourced = true) => ({ id, label, quantity, unit, unitPrice, cost: quantity * unitPrice, source, sourced });
     const materials = [
-      row('parpaing-20', 'Parpaings creux de 20 (murs extérieurs)', blocks(q.wall20), 'u', s.blockPrice20, SPEC),
-      row('parpaing-15', 'Parpaings de 15 (cloisons)', blocks(q.wall15), 'u', s.blockPrice15, 'Bativel'),
-      row('carrelage', `${tile.label} (surface carrelée, chutes ${Math.round(s.tileWaste * 100)} %)`, Math.ceil(q.tiledArea * (1 + s.tileWaste) * 10) / 10, 'm²', tile.price, SPEC),
-      row('couverture', `${roof.label} (surface couverte estimée)`, Math.ceil(q.roofArea * 10) / 10, 'm²', roof.price, SPEC)
+      row('parpaing-20', 'Parpaings creux de 20 (murs extérieurs)', blocks(q.wall20), 'u', s.blockPrice20, mp.blockPrice20 != null ? 'Mercuriale cabinet' : SPEC),
+      row('parpaing-15', 'Parpaings de 15 (cloisons)', blocks(q.wall15), 'u', s.blockPrice15, mp.blockPrice15 != null ? 'Mercuriale cabinet' : 'Bativel'),
+      row('carrelage', `${tile.label} (surface carrelée, chutes ${Math.round(s.tileWaste * 100)} %)`, Math.ceil(q.tiledArea * (1 + s.tileWaste) * 10) / 10, 'm²', tilePrice, matSource(s.tileFormat === '60x60' ? 'tile60Price' : 'tile40Price')),
+      row('couverture', `${roof.label} (surface couverte estimée)`, Math.ceil(q.roofArea * 10) / 10, 'm²', roofPrice, matSource(roofKeyMap[s.roofType]))
     ].filter(item => item.quantity > 0);
     const structure = reinforcedConcrete(project, s.structure);
     if (s.structure.enabled) {
@@ -690,12 +731,29 @@ const CostEstimate = (() => {
     materials.forEach(item => { item.count = item.quantity; }); // compatibilité avec l'ancien champ « count »
 
     // Budget global : postes facultatifs souvent oubliés (FUSUCOB 2026), en fourchette.
+    const vrd = project?.site && SV ? SV.computeQuantities(project.site, mp) : null;
+    const effectivePlotArea = s.plotArea > 0 ? s.plotArea : (vrd?.plotArea || 0);
     const annexes = [];
     if (s.studies) annexes.push({ id: 'etudes', label: 'Études, plans et dossiers techniques', low: s.studiesLow, high: s.studiesHigh });
-    if (s.exterior) annexes.push({ id: 'exterieurs', label: `Clôture, assainissement et extérieurs (${Math.round(s.exteriorLow * 100)} à ${Math.round(s.exteriorHigh * 100)} % des travaux)`, low: works.low * s.exteriorLow, high: works.high * s.exteriorHigh });
-    if (s.land && s.plotArea > 0) {
+    if (s.exterior) {
+      if (vrd && vrd.totalCost > 0) {
+        const parts = [`clôture ${Math.round(vrd.fenceLength)} ml`];
+        if (vrd.pavingArea > 0) parts.push(`pavés ${Math.round(vrd.pavingArea)} m²`);
+        if (vrd.hasSepticTank) parts.push('assainissement');
+        annexes.push({
+          id: 'exterieurs',
+          label: `VRD métrés sur parcelle (${parts.join(' · ')})`,
+          low: vrd.lowCost,
+          high: vrd.highCost,
+          vrdItems: vrd.items
+        });
+      } else {
+        annexes.push({ id: 'exterieurs', label: `Clôture, assainissement et extérieurs (${Math.round(s.exteriorLow * 100)} à ${Math.round(s.exteriorHigh * 100)} % des travaux)`, low: works.low * s.exteriorLow, high: works.high * s.exteriorHigh });
+      }
+    }
+    if (s.land && effectivePlotArea > 0) {
       const zone = LAND[s.landZone];
-      annexes.push({ id: 'terrain', label: `Terrain : ${Math.round(s.plotArea)} m² en ${zone.label.toLowerCase()} (${zone.low.toLocaleString('fr-FR')} à ${zone.high.toLocaleString('fr-FR')} FCFA/m²)`, low: s.plotArea * zone.low, high: s.plotArea * zone.high });
+      annexes.push({ id: 'terrain', label: `Terrain : ${Math.round(effectivePlotArea)} m² en ${zone.label.toLowerCase()} (${zone.low.toLocaleString('fr-FR')} à ${zone.high.toLocaleString('fr-FR')} FCFA/m²)`, low: effectivePlotArea * zone.low, high: effectivePlotArea * zone.high });
     }
     const overall = annexes.length ? { low: total.low + annexes.reduce((sum, a) => sum + a.low, 0), high: total.high + annexes.reduce((sum, a) => sum + a.high, 0) } : null;
 
@@ -712,7 +770,7 @@ const CostEstimate = (() => {
         { id: 'permis', label: `Permis de bâtir — ${CITIES[s.city].label}`, ...fixed(permit) }
       ],
       phases,
-      total, materials, annexes, overall, structure,
+      total, materials, annexes, overall, structure, vrd,
       habitableNet, habitableNetLabel,
       excluded: overall ? 'Hors branchements ENEO et CAMWATER et honoraires de maîtrise d’œuvre.'
         : 'Hors terrain, clôture, branchements ENEO et CAMWATER, aménagements extérieurs et honoraires.'
@@ -886,7 +944,7 @@ const CostEstimate = (() => {
     };
   }
 
-  return { STRUCTURE_DEFAULTS, STRUCTURE_WARNINGS, structureSettings, structuralGeometry, reinforcedConcrete, steelKgPerMeter, PROFILES, STANDINGS, CITIES, TILES, ROOFS, LAND, VAT, DEFAULTS, SOURCES, EUR_PARITY_XAF, settings, defaultRoofType, projectSettings, quantities, priceRange, buildPhases, estimate, roomArea, roomAreaNet, deduplicateWallLengths, computeStairwellExclusion, formatXAF, toEUR, formatEUR, formatXAFWithEUR, bordereauCSV, sanityChecks };
+  return { STRUCTURE_DEFAULTS, STRUCTURE_WARNINGS, structureSettings, structuralGeometry, reinforcedConcrete, steelKgPerMeter, PROFILES, STANDINGS, CITIES, TILES, ROOFS, LAND, VAT, DEFAULTS, SOURCES, EUR_PARITY_XAF, setCabinetMercuriale, getCabinetMercuriale, settings, defaultRoofType, projectSettings, quantities, priceRange, buildPhases, estimate, roomArea, roomAreaNet, deduplicateWallLengths, computeStairwellExclusion, formatXAF, toEUR, formatEUR, formatXAFWithEUR, bordereauCSV, sanityChecks };
 })();
 
 if (typeof module !== 'undefined') module.exports = CostEstimate;

@@ -7,6 +7,7 @@ const slugPattern = /^[a-z0-9-]{1,60}$/;
 function paths(root) {
   return {
     profile: path.join(root, '.cabinet', 'profile.json'),
+    mercuriale: path.join(root, '.cabinet', 'mercuriale.json'),
     logo: path.join(root, '.cabinet', 'logo.png'),
     legacyLogo: path.join(root, 'assets', 'cabinet', 'logo.png')
   };
@@ -131,4 +132,80 @@ function projectSheetsValid(sheets) {
       (typeof sheet[key] === 'string' && sheet[key].length <= (key === 'title' ? 160 : 80)))));
 }
 
-module.exports = { read, save, readLogo, migrateLegacyLogo, slugPattern, projectSheetsValid };
+const MERCURIALE_FIELDS = {
+  blockPrice15: [0, 1e5],
+  blockPrice20: [0, 1e5],
+  tile40Price: [0, 1e6],
+  tile60Price: [0, 1e6],
+  roofDallePrice: [0, 1e6],
+  roofAluzincPrice: [0, 1e6],
+  roofGalvaPrice: [0, 1e6],
+  roofPrelaqueePrice: [0, 1e6],
+  concretePrice: [0, 1e7],
+  ha12Price: [0, 1e6],
+  ha10Price: [0, 1e6],
+  stirrupPrice: [0, 1e6],
+  fenceWallPrice: [0, 1e6],
+  gatePrice: [0, 5e7],
+  pavingPrice: [0, 1e6],
+  septicTankPrice: [0, 5e7],
+  soakawayPrice: [0, 5e7]
+};
+
+function sanitizeMercuriale(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw Object.assign(new Error('Mercuriale invalide.'), { status: 422 });
+  }
+  const prices = {};
+  for (const [key, [min, max]] of Object.entries(MERCURIALE_FIELDS)) {
+    if (input[key] === undefined || input[key] === null || input[key] === '') continue;
+    const v = Number(input[key]);
+    if (!Number.isFinite(v) || v < min || v > max) {
+      throw Object.assign(new Error(`Tarif invalide pour ${key}.`), { status: 422 });
+    }
+    prices[key] = Math.round(v);
+  }
+  const city = typeof input.city === 'string' && /^[a-z0-9-]{2,32}$/.test(input.city) ? input.city : undefined;
+  return { prices, ...(city ? { city } : {}) };
+}
+
+function readMercuriale(root) {
+  const file = paths(root).mercuriale;
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      const clean = sanitizeMercuriale({ ...(raw.prices || raw), ...(raw.city ? { city: raw.city } : {}) });
+      return {
+        custom: Object.keys(clean.prices).length > 0 || Boolean(clean.city),
+        updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : null,
+        city: clean.city || null,
+        prices: clean.prices
+      };
+    }
+  } catch { /* aucune mercuriale enregistrée */ }
+  return { custom: false, updatedAt: null, city: null, prices: {} };
+}
+
+function saveMercuriale(root, input) {
+  const file = paths(root).mercuriale;
+  if (input && input.reset === true) {
+    fs.rmSync(file, { force: true });
+    return { custom: false, updatedAt: null, city: null, prices: {} };
+  }
+  const src = input?.prices && typeof input.prices === 'object' ? { ...input.prices, ...(input.city ? { city: input.city } : {}) } : input;
+  const clean = sanitizeMercuriale(src);
+  const payload = {
+    updatedAt: new Date().toISOString(),
+    ...(clean.city ? { city: clean.city } : {}),
+    prices: clean.prices
+  };
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), { flag: 'wx' });
+    fs.renameSync(tmp, file);
+  } finally { fs.rmSync(tmp, { force: true }); }
+  return readMercuriale(root);
+}
+
+module.exports = { read, save, readLogo, migrateLegacyLogo, slugPattern, projectSheetsValid, readMercuriale, saveMercuriale, MERCURIALE_FIELDS };

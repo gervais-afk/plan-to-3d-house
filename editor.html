@@ -53,6 +53,7 @@
           <div class="ed-menu-panel">
             <label class="ed-btn-file" for="file-plan" title="Importer une image ou un PDF de plan">Plan PDF / image…</label><input id="file-plan" type="file" hidden accept="application/pdf,.pdf,image/png,image/jpeg,.png,.jpg,.jpeg">
             <label class="ed-btn-file" for="file-dxf" title="Importer directement un plan CAO ASCII DXF (AutoCAD, ArchiCAD, LibreCAD — hors ligne, 0 $)">Plan DXF (CAO)…</label><input id="file-dxf" type="file" hidden accept=".dxf,application/dxf,image/vnd.dxf">
+            <label class="ed-btn-file" for="file-ifc" title="Importer une maquette BIM IFC (IFC2X3 / IFC4 — Archicad, Revit, hors ligne, 0 $)">Maquette IFC (BIM)…</label><input id="file-ifc" type="file" hidden accept=".ifc,application/step">
             <button id="btn-vector-pdf" type="button" title="Extraire directement les murs, portes et fenêtres d’un PDF CAO vectoriel (hors ligne, 0 $)">PDF vectoriel (CAO)</button>
             <button id="btn-ai-read" type="button" title="Lecture automatique du plan par IA (OpenRouter)"><svg class="i" aria-hidden="true"><use href="#i-sparkle"></use></svg> Lecture du plan par IA</button>
             <button id="btn-plan-cleanup" type="button" disabled title="Importez d’abord une image de plan">Nettoyer le plan importé…</button>
@@ -112,7 +113,9 @@
         <nav class="ed-level-tabs" aria-label="Niveau du plan">
           <button type="button" data-level="0" class="active">Rez-de-chaussée</button>
           <button type="button" data-level="1">Étage 1</button>
-          <label><input id="ed-ghost-toggle" type="checkbox" checked> RDC fantôme</label>
+          <button type="button" id="btn-add-level" title="Ajouter un niveau supérieur (R+2, R+3…)">+ Étage</button>
+          <button type="button" id="btn-dup-level" title="Dupliquer l’étage courant vers l’étage au-dessus en conservant l’alignement des poteaux et trémies">Dupliquer l’étage</button>
+          <label><input id="ed-ghost-toggle" type="checkbox" checked> <span id="ed-ghost-label">RDC fantôme</span></label>
         </nav>
 
         <div id="ed-draft-banner" class="ed-draft-banner" hidden role="status">
@@ -280,6 +283,19 @@
             <div class="ed-field"><label for="est-tileWaste">Chutes de carrelage (%)</label><input id="est-tileWaste" name="tileWaste" type="number" min="0" max="50" step="1" data-percent></div>
             <div class="ed-field"><label for="est-roofType">Couverture</label><select id="est-roofType" name="roofType"></select></div>
           </fieldset>
+          <fieldset class="ed-est-group" id="est-mercuriale-box"><legend>Mercuriale personnalisée du cabinet (.cabinet/)</legend>
+            <div class="ed-field"><label for="merc-blockPrice20">Agglo 20 (FCFA/u)</label><input id="merc-blockPrice20" data-merc="blockPrice20" type="number" min="0" step="5" placeholder="425"></div>
+            <div class="ed-field"><label for="merc-blockPrice15">Agglo 15 (FCFA/u)</label><input id="merc-blockPrice15" data-merc="blockPrice15" type="number" min="0" step="5" placeholder="365"></div>
+            <div class="ed-field"><label for="merc-concretePrice">Béton 350 kg (FCFA/m³)</label><input id="merc-concretePrice" data-merc="concretePrice" type="number" min="0" step="1000" placeholder="75000"></div>
+            <div class="ed-field"><label for="merc-ha12Price">Barre HA12 / 12 m (FCFA)</label><input id="merc-ha12Price" data-merc="ha12Price" type="number" min="0" step="100" placeholder="7800"></div>
+            <div class="ed-field"><label for="merc-fenceWallPrice">Clôture enduite (FCFA/m²)</label><input id="merc-fenceWallPrice" data-merc="fenceWallPrice" type="number" min="0" step="500" placeholder="18500"></div>
+            <div class="ed-field"><label for="merc-pavingPrice">Pavés posés (FCFA/m²)</label><input id="merc-pavingPrice" data-merc="pavingPrice" type="number" min="0" step="500" placeholder="12500"></div>
+            <div class="ed-row" style="grid-column:1/-1;margin-top:6px;">
+              <button type="button" id="merc-save" class="ed-primary">Enregistrer pour le cabinet</button>
+              <button type="button" id="merc-reset">Réinitialiser repères</button>
+              <span id="merc-status" class="ed-note" role="status"></span>
+            </div>
+          </fieldset>
         </div>
         <div id="est-phases-result" aria-live="polite"></div>
       </section>
@@ -382,8 +398,9 @@
       </div>
 
       <div class="ed-advanced-card" id="adv-bim">
-        <h4>Export BIM (IFC / gbXML)</h4>
-        <p class="ed-note">Exporter le projet en format IFC (Revit/ArchiCAD) ou gbXML (analyse thermique).</p>
+        <h4>Import / Export BIM (IFC / gbXML)</h4>
+        <p class="ed-note">Importer une maquette IFC (Archicad / Revit) ou exporter le projet en format IFC2X3 / gbXML.</p>
+        <button id="btn-import-ifc" type="button">Importer un IFC…</button>
         <button id="btn-export-ifc" type="button">Exporter IFC</button>
         <button id="btn-export-gbxml" type="button">Exporter gbXML</button>
         <div id="bim-result" class="ed-advanced-result"></div>
@@ -761,6 +778,7 @@
   <script src="js/motion.js"></script>
   <script src="js/levelHeights.js"></script>
   <script src="js/facadeElements.js"></script>
+  <script src="js/siteVrd.js"></script>
   <script src="js/houseDataCore.js"></script>
   <script src="js/data.js"></script>
   <script src="js/projectLoader.js"></script>
@@ -772,6 +790,7 @@
   <script src="js/habitability.js"></script>
   <script src="js/vectorization.js"></script>
   <script src="js/dxfImport.js"></script>
+  <script src="js/ifcImport.js"></script>
   <script src="js/structuralAnalysis.js"></script>
   <script src="js/bimExport.js"></script>
   <script src="js/bioclimaticAudit.js"></script>

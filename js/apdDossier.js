@@ -91,7 +91,10 @@
     const hasLocation = Boolean(String(meta.location || '').trim());
     const hasClient = Boolean(String(meta.client || '').trim());
     const hasAgency = Boolean(String(meta.agency || cabinet?.name || '').trim());
-    const hasMasse = savedPlanches.some(pl => /masse|situation/i.test(`${pl.title || ''} ${pl.category || ''}`))
+    const SiteVrdApi = resolveDep(deps, 'SiteVrd', 'SiteVrd', './siteVrd.js');
+    const siteStats = p.site && SiteVrdApi ? SiteVrdApi.computeSetbacks(p.site, p) : null;
+    const hasSiteModel = Boolean(siteStats && siteStats.plotArea > 0);
+    const hasMasse = hasSiteModel || savedPlanches.some(pl => /masse|situation/i.test(`${pl.title || ''} ${pl.category || ''}`))
       || images.some(im => /plan-masse/i.test(im.id || im.file || ''));
     const hasFacades = images.some(im => /facade|perspective-01|perspective-03/i.test(im.id || im.file || ''))
       || renders.length >= 2
@@ -110,9 +113,11 @@
         code: 'PC-02',
         title: 'Plan de masse & implantation',
         status: hasMasse ? 'ready' : (roof.valid ? 'partial' : 'missing'),
-        detail: hasMasse
-          ? 'Plan de masse présent dans les planches du dossier.'
-          : (roof.valid ? `Emprise calculée (${nf.format(roof.outer.w)} × ${nf.format(roof.outer.d)} m) — importer le plan de masse cadastral.` : 'Importer un plan de masse ou tracer l’emprise.')
+        detail: hasSiteModel
+          ? `Parcelle ${nf.format(siteStats.plotArea)} m² · Recul avant ${siteStats.setbacks ? nf.format(siteStats.setbacks.front) + ' m' : '—'}${p.site?.sanitation?.septicTank ? ' · Fosse septique positionnée' : ''}`
+          : hasMasse
+            ? 'Plan de masse présent dans les planches du dossier.'
+            : (roof.valid ? `Emprise calculée (${nf.format(roof.outer.w)} × ${nf.format(roof.outer.d)} m) — activer la parcelle & VRD ou importer le plan de masse.` : 'Importer un plan de masse ou tracer l’emprise.')
       },
       {
         code: 'PC-03',

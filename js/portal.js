@@ -15,6 +15,16 @@
     const projectName = meta?.projectName || meta?.project || 'votre projet';
     const role = roleLabel(meta?.role);
     const expiry = meta?.expiresAt ? new Date(meta.expiresAt).toLocaleString('fr-FR') : '';
+    const eco = Boolean(el('portal-eco-mode')?.checked);
+    if (typeof SharePack !== 'undefined') {
+      return SharePack.buildWhatsAppMessage({
+        project: { meta: { name: projectName } },
+        portalUrl: href,
+        roleLabel: role,
+        expiry,
+        eco
+      });
+    }
     const lines = [
       `Bonjour,`,
       `Voici votre lien privé pour consulter la maquette 3D et le dossier « ${projectName} » (${role}) :`,
@@ -248,12 +258,32 @@
         await navigator.clipboard.writeText(msg);
         status.textContent = 'Message prêt pour WhatsApp / e-mail copié dans le presse-papiers.';
         window.ConfirmDialog?.toast('Message d’envoi copié (WhatsApp / e-mail).', { tone: 'success' });
-        const prev = copyMsgBtn.textContent;
-        copyMsgBtn.textContent = 'Message copié';
-        setTimeout(() => { copyMsgBtn.textContent = prev; }, 2200);
-      } catch {
-        link.focus(); link.select(); status.textContent = 'Copie automatique indisponible : copiez le lien sélectionné.';
-      }
+      const prev = copyMsgBtn.textContent;
+      copyMsgBtn.textContent = 'Message copié';
+      setTimeout(() => { copyMsgBtn.textContent = prev; }, 2200);
+    } catch {
+      link.focus(); link.select(); status.textContent = 'Copie automatique indisponible : copiez le lien sélectionné.';
+    }
+  });
+}
+  const whatsappBtn = el('whatsapp');
+  const ecoCheck = el('eco-mode');
+  if (ecoCheck) {
+    ecoCheck.addEventListener('change', () => {
+      const link = el('link');
+      if (!link?.value || typeof SharePack === 'undefined') return;
+      link.value = SharePack.withEcoParam(link.value, ecoCheck.checked);
+    });
+  }
+  if (whatsappBtn) {
+    whatsappBtn.addEventListener('click', async () => {
+      const link = el('link');
+      if (!link?.value) return;
+      const msg = formatInviteMessage(currentInviteMeta, link.value);
+      const waUrl = typeof SharePack !== 'undefined' ? SharePack.buildWhatsAppUrl(msg) : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+      try { await navigator.clipboard.writeText(msg); } catch { /* optionnel */ }
+      window.open(waUrl, '_blank', 'noopener,noreferrer');
+      status.textContent = 'Partage WhatsApp prêt (message également copié).';
     });
   }
   api('session').then(display).catch(error => {

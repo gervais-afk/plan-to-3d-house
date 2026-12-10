@@ -360,11 +360,105 @@
   }
 
   // =====================================================================
-  // EXPORT BIM
+  // IMPORT / EXPORT BIM
   // =====================================================================
 
+  const btnImportIFC = document.getElementById('btn-import-ifc');
+  const fileIFC = document.getElementById('file-ifc');
   const btnExportIFC = document.getElementById('btn-export-ifc');
   const btnExportGbXML = document.getElementById('btn-export-gbxml');
+
+  async function applyIfcImport(text, filename) {
+    if (typeof IfcImport === 'undefined') {
+      showToast('Module IfcImport non chargé');
+      return;
+    }
+    const E = window.EditorAPI;
+    if (!E || !E.S || !E.S.p) {
+      showToast('Éditeur non initialisé');
+      return;
+    }
+    try {
+      const parsed = IfcImport.parseIFC(text, { filename });
+      if (!parsed.walls.length) {
+        throw new Error('Aucun mur exploitable n’a été détecté dans ce fichier IFC.');
+      }
+      const existingWalls = typeof E.allLevelItems === 'function' ? E.allLevelItems('walls').length : E.S.p.walls.length;
+      if (existingWalls > 0) {
+        const ok = window.ConfirmDialog
+          ? await window.ConfirmDialog.ask({
+            eyebrow: 'IMPORT BIM · IFC',
+            title: 'Remplacer le projet ouvert par la maquette IFC ?',
+            message: `Le projet ouvert contient ${existingWalls} mur(s). Il sera remplacé par les ${parsed.stats.wallsCreated} mur(s) sur ${parsed.stats.levelsCount} niveau(x) de « ${filename} ».`,
+            detail: 'Les étages, ouvertures, pièces, poteaux et escaliers détectés seront chargés.',
+            confirmLabel: 'Importer l’IFC',
+            cancelLabel: 'Annuler',
+            tone: 'danger'
+          })
+          : false;
+        if (!ok) return;
+      }
+
+      const incoming = {
+        meta: {
+          name: parsed.meta.name || filename.replace(/\.ifc$/i, '').slice(0, 60) || 'Maquette IFC',
+          subtitle: `Maquette ${parsed.schema} importée (${parsed.stats.levelsCount} niveau(x))`
+        },
+        config: parsed.config,
+        levels: parsed.levels,
+        walls: parsed.walls,
+        rooms: parsed.rooms,
+        columns: parsed.columns,
+        canopies: [],
+        stairwells: parsed.stairwells,
+        furniture: []
+      };
+      E.loadProject(incoming, { keepExtras: false });
+      E.S.dirty = true;
+      E.fitView();
+      E.draw();
+
+      const summary = `${parsed.stats.wallsCreated} murs, ${parsed.stats.openingsImported} ouvertures, ${parsed.stats.roomsCreated} pièces, ${parsed.stats.levelsCount} niveau(x) (${parsed.stats.widthM} × ${parsed.stats.depthM} m, ${parsed.schema})`;
+      E.toast(`IFC importé : ${summary}`);
+      const warnHtml = parsed.warnings.length
+        ? `<div style="margin-top:6px;font-size:12px;">${parsed.warnings.map(w => `• ${escapeText(w)}`).join('<br>')}</div>`
+        : '';
+      formatResult('bim-result', {
+        html: `<div class="ed-advanced-success">
+          <strong>Import IFC réussi : ${escapeText(filename)}</strong><br>
+          <strong>${parsed.stats.wallsCreated}</strong> murs,
+          <strong>${parsed.stats.openingsImported}</strong> ouvertures,
+          <strong>${parsed.stats.roomsCreated}</strong> pièces,
+          <strong>${parsed.stats.columnsCreated}</strong> poteaux,
+          <strong>${parsed.stats.stairwellsCreated}</strong> escalier(s)/trémie(s) —
+          emprise <strong>${parsed.stats.widthM} × ${parsed.stats.depthM} m</strong> (${escapeText(parsed.schema)}, unité : ${escapeText(parsed.unit)})
+          ${warnHtml}
+        </div>`
+      });
+    } catch (e) {
+      showToast('Import IFC : ' + e.message, 4500);
+      formatResult('bim-result', {
+        html: `<div class="ed-advanced-error">Import IFC impossible : ${escapeText(e.message)}</div>`
+      });
+    }
+  }
+
+  if (btnImportIFC && fileIFC) {
+    btnImportIFC.addEventListener('click', () => fileIFC.click());
+  }
+  if (fileIFC) {
+    fileIFC.addEventListener('change', async () => {
+      const file = fileIFC.files && fileIFC.files[0];
+      fileIFC.value = '';
+      if (!file) return;
+      try {
+        const text = await file.text();
+        await applyIfcImport(text, file.name || 'maquette.ifc');
+      } catch (e) {
+        showToast('Lecture du fichier IFC impossible : ' + e.message, 4500);
+      }
+    });
+  }
 
   if (btnExportIFC) {
     btnExportIFC.addEventListener('click', () => {

@@ -2,7 +2,7 @@
 // Chaque route : `method` (facultatif), puis `path` (égalité), `prefix` (début) ou `pattern` (expression régulière).
 const { readBody, sendJson } = require('./http');
 const { presentationApi, clientFeedback, clientDecisions } = require('./routes/client');
-const { listProjects, cabinetApi, cabinetLogoApi, saveProject, projectDraftApi, compareProjectsApi,
+const { listProjects, cabinetApi, cabinetLogoApi, cabinetMercurialeApi, saveProject, projectDraftApi, compareProjectsApi,
   planchesApi, revisionsApi, variantsApi } = require('./routes/projects');
 const { aiAutoFurnish, aiStatus, aiBioclimaticCctp, aiSiteInsertionAdvice, aiVoiceover, aiChat, aiImage,
   aiSemanticCheck, styleBibleApi } = require('./routes/ai');
@@ -23,6 +23,7 @@ const routes = [
   { path: '/api/client-decisions', handle: c => clientDecisions(c.req, c.res, c.url) },
   { path: '/api/cabinet/profile', handle: c => cabinetApi(c.req, c.res) },
   { path: '/api/cabinet/logo', handle: c => cabinetLogoApi(c.req, c.res) },
+  { path: '/api/cabinet/mercuriale', handle: c => cabinetMercurialeApi(c.req, c.res) },
   { prefix: '/api/presentation/', handle: c => presentationApi(c.req, c.res, c.url, c.urlPath) },
 
   // IA
