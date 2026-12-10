@@ -140,9 +140,11 @@ body.is-presenting #visit-workspace .brand-tag, body.is-presenting #visit-worksp
 
 /* Ergonomie du dock de visite : la zone de lecture et le bouton d'action ne se chevauchent jamais */
 .tour-dock.guided-controls {
-  width: min(100%, 860px);
-  grid-template-columns: auto minmax(180px, 1fr) auto auto;
+  box-sizing: border-box;
+  width: min(100%, 960px);
+  grid-template-columns: auto minmax(150px, 1fr) auto minmax(0, auto);
 }
+.tour-dock .dock-shortcuts { min-width: 0; }
 #cockpit-tools:not([hidden]) {
   grid-column: 1 / -1;
   margin-top: 4px;

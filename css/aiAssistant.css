@@ -995,3 +995,23 @@
     resize: none;
   }
 }
+
+/* Dans l'éditeur, le bouton d'en-tête (.ed-actions) suffit : la bulle évite de recouvrir le panneau droit. */
+body:has(.ed-actions .ai-chat-launcher) .ai-chat-fab {
+  display: none;
+}
+
+/* En visite 3D sous 1460 px, la bulle passe au-dessus du dock (Atlas de visite) pour ne jamais le chevaucher. */
+@media (max-width: 1460px) {
+  body[data-workspace-view="visit"] .ai-chat-fab {
+    right: 16px;
+    bottom: calc(max(15px, env(safe-area-inset-bottom)) + 154px);
+  }
+}
+
+@media (max-width: 600px) {
+  body[data-workspace-view="visit"] .ai-chat-fab {
+    right: 10px;
+    bottom: calc(max(15px, env(safe-area-inset-bottom)) + 288px);
+  }
+}

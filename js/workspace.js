@@ -49,6 +49,12 @@
   }
   function message(text) { status.textContent = text; status.hidden = !text; }
 
+  function syncBarHeight() {
+    const header = document.querySelector('body[data-workspace-view] .masthead');
+    if (!header) { document.body.style.removeProperty('--workspace-bar'); return; }
+    const h = Math.ceil(header.getBoundingClientRect().height);
+    if (h > 0) document.body.style.setProperty('--workspace-bar', `${h}px`);
+  }
   async function mountCover() {
     if (targeted) return;
     if (!el('home-cover')) {
@@ -57,10 +63,12 @@
       if (!content) throw new Error('Couverture indisponible');
       el('editorial-workspace').replaceChildren(...Array.from(content.children, node => document.importNode(node, true)));
     }
+    syncBarHeight();
     // Start loading the project data after the static editorial content has appeared.
     if (active !== 'visit') message('');
     await load([...scriptGroups.visitCommon, ...scriptGroups.cover]);
     await window.ProjectCoverReady;
+    syncBarHeight();
   }
 
   async function mountViewer() {
@@ -186,6 +194,7 @@
       }).finally(() => { button.disabled = false; });
     }
   });
+  window.addEventListener('resize', syncBarHeight);
   window.addEventListener('popstate', event => {
     scrollEntryEnabled = false;
     void open(event.state?.projectView || (directVisit ? 'visit' : 'cover'), { record: false });
