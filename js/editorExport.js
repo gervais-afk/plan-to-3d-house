@@ -66,6 +66,11 @@ const EditorExport = (() => {
         if (p.tourPlanVersion) out.tourPlanVersion = p.tourPlanVersion;
       }
       if (Array.isArray(p.facade) && p.facade.length) out.facade = p.facade;
+      if (p.site && typeof p.site === 'object') {
+        const SV = typeof SiteVrd !== 'undefined' ? SiteVrd : typeof require === 'function' ? require('./siteVrd.js') : null;
+        const norm = SV ? SV.normalizeSite(p.site) : p.site;
+        if (norm) out.site = norm;
+      }
       if (p.estimate && typeof CostEstimate !== 'undefined') out.estimate = CostEstimate.projectSettings(out, p.estimate);
       const pi = p.config.planImage;
       if (pi && pi.url) out.config.planImage = { url: pi.url.startsWith('data:') ? '' : pi.url, pxPerMeter: pi.pxPerMeter, originPx: pi.originPx, calibrated: !!pi.calibrated };

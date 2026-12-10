@@ -15,7 +15,7 @@
 const EditorLoad = (() => {
   const LH = typeof LevelHeights !== 'undefined' ? LevelHeights : typeof require === 'function' ? require('./levelHeights.js') : null;
   /** Clés gérées par l'éditeur ; les autres sont des « extras » conservés tels quels. */
-  const EDITABLE = ['meta', 'config', 'walls', 'rooms', 'columns', 'canopies', 'furniture', 'stairwells', 'facade', 'levels', 'tourWaypoints', 'tourPlanVersion', 'estimate'];
+  const EDITABLE = ['meta', 'config', 'walls', 'rooms', 'columns', 'canopies', 'furniture', 'stairwells', 'facade', 'site', 'levels', 'tourWaypoints', 'tourPlanVersion', 'estimate'];
 
   /**
    * @param {object} data            project.json brut
@@ -83,6 +83,11 @@ const EditorLoad = (() => {
 
     // Façade (arcs, pignons…) : gardée même si « Garder caméras & abords » est décoché.
     if (Array.isArray(src.facade) && src.facade.length) p.facade = src.facade;
+    if (src.site && typeof src.site === 'object' && !Array.isArray(src.site)) {
+      const SV = typeof SiteVrd !== 'undefined' ? SiteVrd : typeof require === 'function' ? require('./siteVrd.js') : null;
+      const norm = SV ? SV.normalizeSite(src.site) : src.site;
+      if (norm) p.site = norm;
+    }
     if (Array.isArray(src.tourWaypoints)) p.tourWaypoints = JSON.parse(JSON.stringify(src.tourWaypoints));
     if (typeof src.tourPlanVersion === 'string' && /^[0-9a-f]{8}$/.test(src.tourPlanVersion)) p.tourPlanVersion = src.tourPlanVersion;
     if (src.estimate && typeof src.estimate === 'object' && !Array.isArray(src.estimate)) p.estimate = src.estimate;

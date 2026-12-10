@@ -552,8 +552,10 @@ const CodeCompliance = (() => {
       .reduce((sum, r) => sum + projectRoomArea(r), 0);
     const totalArea = rooms.reduce((sum, r) => sum + projectRoomArea(r), 0);
 
-    // 1. Emprise au sol (CES) et COS si la surface de parcelle est renseignée
-    const plotArea = Number(options.terrain?.area) || Number(project?.estimate?.plotArea) || 0;
+    // 1. Emprise au sol (CES) et COS si la surface de parcelle est renseignée (ou issue de project.site)
+    const SV = typeof SiteVrd !== 'undefined' ? SiteVrd : typeof require === 'function' ? require('./siteVrd.js') : null;
+    const siteStats = project?.site && SV ? SV.computeSetbacks(project.site, project) : null;
+    const plotArea = Number(options.terrain?.area) || Number(project?.estimate?.plotArea) || Number(siteStats?.plotArea) || 0;
     let ces = null;
     let cos = null;
     if (plotArea > 0 && totalArea > 0) {
@@ -574,6 +576,24 @@ const CodeCompliance = (() => {
           limit: rules.maxCOS,
           message: `COS estimé (${cos.toFixed(2)}) supérieur au repère usuel ${rules.maxCOS} — vérifier le POS local`
         });
+      }
+      if (siteStats?.setbacks) {
+        if (siteStats.setbacks.front < rules.minFrontSetback) {
+          warnings.push({
+            rule: 'Recul façade avant',
+            value: `${siteStats.setbacks.front}m`,
+            limit: `${rules.minFrontSetback}m`,
+            message: `Recul côté portail (${siteStats.setbacks.front.toFixed(2)} m) inférieur au repère usuel ${rules.minFrontSetback.toFixed(2)} m`
+          });
+        }
+        if (siteStats.setbacks.minSide < rules.minSideSetback) {
+          warnings.push({
+            rule: 'Reculs latéraux/arrière',
+            value: `${siteStats.setbacks.minSide}m`,
+            limit: `${rules.minSideSetback}m`,
+            message: `Recul sur limite (${siteStats.setbacks.minSide.toFixed(2)} m) inférieur au repère usuel ${rules.minSideSetback.toFixed(2)} m`
+          });
+        }
       }
     } else {
       warnings.push({

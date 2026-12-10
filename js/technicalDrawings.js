@@ -180,6 +180,8 @@ const TechnicalDrawings = (() => {
       xMin: num(c.xMin), xMax: num(c.xMax), zMin: num(c.zMin), zMax: num(c.zMax)
     }));
 
+    const SV = typeof SiteVrd !== 'undefined' ? SiteVrd : typeof require === 'function' ? require('./siteVrd.js') : null;
+    const siteNorm = data?.site && SV ? SV.normalizeSite(data.site) : null;
     const planArea = r2(outer.w * outer.d);
     const roofArea = r2(planArea / Math.max(0.5, Math.cos(pitchRad)));
 
@@ -189,6 +191,7 @@ const TechnicalDrawings = (() => {
       typeLabel: rp.type === 'hip' ? 'Toiture 4 pentes (croupes)' : rp.type === 'gable' ? 'Toiture 2 pentes (pignons)' : 'Toiture terrasse',
       footprint: foot,
       outer,
+      site: siteNorm,
       corners,
       ridge,
       hips,
@@ -418,6 +421,13 @@ const TechnicalDrawings = (() => {
     parts.push(`<rect x="18" y="18" width="${W - 36}" height="${H - 36}" fill="none" stroke="#161C19" stroke-width="1"/>`);
     // Emprise murs extérieurs (pointillés sous débord)
     parts.push(`<rect x="${X(f.xMin)}" y="${Z(f.zMin)}" width="${r2(f.w * scale)}" height="${r2(f.d * scale)}" fill="#EAE4D8" stroke="#6E6A60" stroke-width="1.2" stroke-dasharray="6 4"/>`);
+    if (roof.site) {
+      const sp = roof.site.parcel;
+      parts.push(`<rect x="${X(sp.xMin)}" y="${Z(sp.zMin)}" width="${r2((sp.xMax - sp.xMin) * scale)}" height="${r2((sp.zMax - sp.zMin) * scale)}" fill="none" stroke="#3F6246" stroke-width="1.4" stroke-dasharray="8 4"/>`);
+      if (roof.site.sanitation?.septicTank) {
+        parts.push(`<rect x="${X(roof.site.sanitation.x - 1)}" y="${Z(roof.site.sanitation.z - 0.6)}" width="${r2(2 * scale)}" height="${r2(1.2 * scale)}" fill="rgba(63,98,70,0.18)" stroke="#3F6246" stroke-width="1"/>`);
+      }
+    }
     // Contour toiture avec débords
     parts.push(`<rect x="${X(o.xMin)}" y="${Z(o.zMin)}" width="${r2(o.w * scale)}" height="${r2(o.d * scale)}" fill="rgba(179,134,70,0.08)" stroke="#161C19" stroke-width="2.4"/>`);
     // Auvents
@@ -572,6 +582,13 @@ const TechnicalDrawings = (() => {
     if (typeof doc.setLineDashPattern === 'function') doc.setLineDashPattern([1.6, 1.2], 0);
     doc.rect(X(f.xMin), Z(f.zMin), f.w * effK, f.d * effK, 'S');
     if (typeof doc.setLineDashPattern === 'function') doc.setLineDashPattern([], 0);
+    if (roof.site) {
+      const sp = roof.site.parcel;
+      doc.setDrawColor('#3f6246').setLineWidth(0.28);
+      if (typeof doc.setLineDashPattern === 'function') doc.setLineDashPattern([2.2, 1.4], 0);
+      doc.rect(X(sp.xMin), Z(sp.zMin), (sp.xMax - sp.xMin) * effK, (sp.zMax - sp.zMin) * effK, 'S');
+      if (typeof doc.setLineDashPattern === 'function') doc.setLineDashPattern([], 0);
+    }
 
     // Auvents / pergolas secondaires
     if (roof.canopies?.length) {

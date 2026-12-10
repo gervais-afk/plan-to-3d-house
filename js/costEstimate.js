@@ -16,6 +16,7 @@
  */
 const CostEstimate = (() => {
   const LH = typeof LevelHeights !== 'undefined' ? LevelHeights : typeof require === 'function' ? require('./levelHeights.js') : null;
+  const SV = typeof SiteVrd !== 'undefined' ? SiteVrd : typeof require === 'function' ? require('./siteVrd.js') : null;
   const SPEC = 'Spécifications techniques Plan / 3D (2026)';
   const SOURCES = [
     { label: 'LeFisk — Construire au Cameroun : prix au m², permis de bâtir (août 2026)', url: 'https://lefisk.cm/blog/construire-au-cameroun-prix-m2-permis-batir-etapes-guide' },
@@ -690,12 +691,29 @@ const CostEstimate = (() => {
     materials.forEach(item => { item.count = item.quantity; }); // compatibilité avec l'ancien champ « count »
 
     // Budget global : postes facultatifs souvent oubliés (FUSUCOB 2026), en fourchette.
+    const vrd = project?.site && SV ? SV.computeQuantities(project.site, s.vrdPrices || {}) : null;
+    const effectivePlotArea = s.plotArea > 0 ? s.plotArea : (vrd?.plotArea || 0);
     const annexes = [];
     if (s.studies) annexes.push({ id: 'etudes', label: 'Études, plans et dossiers techniques', low: s.studiesLow, high: s.studiesHigh });
-    if (s.exterior) annexes.push({ id: 'exterieurs', label: `Clôture, assainissement et extérieurs (${Math.round(s.exteriorLow * 100)} à ${Math.round(s.exteriorHigh * 100)} % des travaux)`, low: works.low * s.exteriorLow, high: works.high * s.exteriorHigh });
-    if (s.land && s.plotArea > 0) {
+    if (s.exterior) {
+      if (vrd && vrd.totalCost > 0) {
+        const parts = [`clôture ${Math.round(vrd.fenceLength)} ml`];
+        if (vrd.pavingArea > 0) parts.push(`pavés ${Math.round(vrd.pavingArea)} m²`);
+        if (vrd.hasSepticTank) parts.push('assainissement');
+        annexes.push({
+          id: 'exterieurs',
+          label: `VRD métrés sur parcelle (${parts.join(' · ')})`,
+          low: vrd.lowCost,
+          high: vrd.highCost,
+          vrdItems: vrd.items
+        });
+      } else {
+        annexes.push({ id: 'exterieurs', label: `Clôture, assainissement et extérieurs (${Math.round(s.exteriorLow * 100)} à ${Math.round(s.exteriorHigh * 100)} % des travaux)`, low: works.low * s.exteriorLow, high: works.high * s.exteriorHigh });
+      }
+    }
+    if (s.land && effectivePlotArea > 0) {
       const zone = LAND[s.landZone];
-      annexes.push({ id: 'terrain', label: `Terrain : ${Math.round(s.plotArea)} m² en ${zone.label.toLowerCase()} (${zone.low.toLocaleString('fr-FR')} à ${zone.high.toLocaleString('fr-FR')} FCFA/m²)`, low: s.plotArea * zone.low, high: s.plotArea * zone.high });
+      annexes.push({ id: 'terrain', label: `Terrain : ${Math.round(effectivePlotArea)} m² en ${zone.label.toLowerCase()} (${zone.low.toLocaleString('fr-FR')} à ${zone.high.toLocaleString('fr-FR')} FCFA/m²)`, low: effectivePlotArea * zone.low, high: effectivePlotArea * zone.high });
     }
     const overall = annexes.length ? { low: total.low + annexes.reduce((sum, a) => sum + a.low, 0), high: total.high + annexes.reduce((sum, a) => sum + a.high, 0) } : null;
 
@@ -712,7 +730,7 @@ const CostEstimate = (() => {
         { id: 'permis', label: `Permis de bâtir — ${CITIES[s.city].label}`, ...fixed(permit) }
       ],
       phases,
-      total, materials, annexes, overall, structure,
+      total, materials, annexes, overall, structure, vrd,
       habitableNet, habitableNetLabel,
       excluded: overall ? 'Hors branchements ENEO et CAMWATER et honoraires de maîtrise d’œuvre.'
         : 'Hors terrain, clôture, branchements ENEO et CAMWATER, aménagements extérieurs et honoraires.'

@@ -17,7 +17,7 @@ const ScriptManifest = (() => {
   const groups = {
     editor: [
       // Socle : icônes, animations, modèle de données et chargement du projet
-      ...js(['icons', 'motion', 'levelHeights', 'facadeElements', 'houseDataCore', 'data', 'projectLoader']),
+      ...js(['icons', 'motion', 'levelHeights', 'facadeElements', 'siteVrd', 'houseDataCore', 'data', 'projectLoader']),
       'assets/vendor/pdf.min.js',
       // Métré, estimation et exports
       ...js(['costEstimate', 'xlsxExport', 'devisPdf', 'promoterAnalysis', 'habitability']),
@@ -39,7 +39,7 @@ const ScriptManifest = (() => {
     // Chargés en `defer` après l'analyse de la page.
     editorDeferred: js(['commandPalette', 'assistantActions', 'assistantMarkdown', 'assistantVoice', 'assistantFlows', 'assistantPipeline', 'assistantCatalog', 'aiAssistant']),
 
-    visitCommon: js(['motion', 'levelHeights', 'facadeElements', 'houseDataCore', 'viewOrder', 'deliverableGate', 'plateOverlay', 'costEstimate', 'xlsxExport', 'devisPdf',
+    visitCommon: js(['motion', 'levelHeights', 'facadeElements', 'siteVrd', 'houseDataCore', 'viewOrder', 'deliverableGate', 'plateOverlay', 'costEstimate', 'xlsxExport', 'devisPdf',
       'technicalDrawings', 'variantComparator', 'pdfIdentity', 'deliverableChecklist', 'apdDossier', 'meetingMode', 'bioclimaticAudit',
       'validationPvPdf', 'confirmDialog']),
     cover: js(['coverImage', 'home']),

@@ -276,6 +276,53 @@ const EditorPanelProject = (() => {
       const idPrefix = inDialog ? 'dlg-proj-' : '';
       const extrasNote = S.extras ? `<div class="ed-field"><label>Garder caméras & abords</label><input type="checkbox" id="${idPrefix}chk-extras" data-proj="chk-extras" ${S.keepExtras ? 'checked' : ''}></div>
       <p class="ed-note">Décochez pour régénérer automatiquement le parcours caméra, les vues de rendu, les lampes et le jardin après des modifications importantes.</p>` : '';
+      const siteApi = typeof SiteVrd !== 'undefined' ? SiteVrd : null;
+      const siteNorm = p.site && siteApi ? siteApi.normalizeSite(p.site) : null;
+      const siteSetbacks = siteNorm && siteApi ? siteApi.computeSetbacks(siteNorm, p) : null;
+      const siteVrd = siteNorm && siteApi ? siteApi.computeQuantities(siteNorm) : null;
+      const siteHtml = siteNorm ? `
+      <fieldset class="ed-sheet-fields" data-site-fieldset><legend>Parcelle, clôture &amp; VRD</legend>
+        <p class="ed-note">Parcelle <strong>${Math.round(siteSetbacks.plotArea)} m²</strong>${siteSetbacks.ces != null ? ` · CES <strong>${Math.round(siteSetbacks.ces * 100)} %</strong>` : ''}${siteVrd ? ` · VRD env. <strong>${siteVrd.totalCost.toLocaleString('fr-FR')} FCFA</strong>` : ''}</p>
+        <div class="ed-row">
+          <div class="ed-field"><label>X min (m)</label><input type="number" step="0.5" data-site="xMin" value="${siteNorm.parcel.xMin}"></div>
+          <div class="ed-field"><label>X max (m)</label><input type="number" step="0.5" data-site="xMax" value="${siteNorm.parcel.xMax}"></div>
+        </div>
+        <div class="ed-row">
+          <div class="ed-field"><label>Z min (m)</label><input type="number" step="0.5" data-site="zMin" value="${siteNorm.parcel.zMin}"></div>
+          <div class="ed-field"><label>Z max (m)</label><input type="number" step="0.5" data-site="zMax" value="${siteNorm.parcel.zMax}"></div>
+        </div>
+        <div class="ed-row">
+          <div class="ed-field"><label><input type="checkbox" data-site="fenceEnabled" ${siteNorm.fence.enabled ? 'checked' : ''}> Clôture</label></div>
+          <div class="ed-field"><label>Hauteur clôture (m)</label><input type="number" step="0.1" min="1" max="3.5" data-site="fenceHeight" value="${siteNorm.fence.height}"></div>
+        </div>
+        <div class="ed-row">
+          <div class="ed-field"><label>Portail (côté)</label><select data-site="gateSide">
+            <option value="south" ${siteNorm.fence.gateSide === 'south' ? 'selected' : ''}>Sud (avant)</option>
+            <option value="north" ${siteNorm.fence.gateSide === 'north' ? 'selected' : ''}>Nord (arrière)</option>
+            <option value="west" ${siteNorm.fence.gateSide === 'west' ? 'selected' : ''}>Ouest (gauche)</option>
+            <option value="east" ${siteNorm.fence.gateSide === 'east' ? 'selected' : ''}>Est (droite)</option>
+          </select></div>
+          <div class="ed-field"><label>Largeur portail (m)</label><input type="number" step="0.2" min="0" max="8" data-site="gateWidth" value="${siteNorm.fence.gateWidth}"></div>
+        </div>
+        <div class="ed-row">
+          <div class="ed-field"><label><input type="checkbox" data-site="septicTank" ${siteNorm.sanitation.septicTank ? 'checked' : ''}> Fosse septique</label></div>
+          <div class="ed-field"><label><input type="checkbox" data-site="soakaway" ${siteNorm.sanitation.soakaway ? 'checked' : ''}> Puisard</label></div>
+        </div>
+        <div class="ed-row">
+          <div class="ed-field"><label>Fosse X (m)</label><input type="number" step="0.5" data-site="sanX" value="${siteNorm.sanitation.x}"></div>
+          <div class="ed-field"><label>Fosse Z (m)</label><input type="number" step="0.5" data-site="sanZ" value="${siteNorm.sanitation.z}"></div>
+        </div>
+        <div class="ed-row">
+          <button type="button" data-site-action="add-paving">+ Zone pavée</button>
+          <button type="button" data-site-action="reset">Recadrer</button>
+          <button type="button" data-site-action="remove">Désactiver</button>
+        </div>
+        ${siteNorm.paving.length ? `<ul class="ed-note" style="margin:6px 0 0;padding-left:16px;">${siteNorm.paving.map((pv, idx) => `<li>${escapeHtml(pv.name)} (${((pv.xMax - pv.xMin) * (pv.zMax - pv.zMin)).toFixed(1)} m²) <button type="button" data-site-del-paving="${idx}" style="margin-left:4px;">×</button></li>`).join('')}</ul>` : ''}
+      </fieldset>` : `
+      <fieldset class="ed-sheet-fields" data-site-fieldset><legend>Parcelle, clôture &amp; VRD</legend>
+        <p class="ed-note">Ajoutez les limites de parcelle, le mur de clôture, le portail, les pavés et la fosse septique pour le plan de masse 3D et le métré VRD FCFA.</p>
+        <button type="button" data-site-action="enable">Activer la parcelle &amp; VRD</button>
+      </fieldset>`;
       const warn = !p.walls.some(w => w.openings.some(o => o.type === 'door' && w.type === 'ext')) && p.walls.length
         ? '<p class="ed-note warn">Aucune porte sur un mur extérieur : l\'entrée de la visite sera devinée.</p>' : '';
       form(inDialog ? '' : 'Projet', p.meta, [
@@ -312,6 +359,7 @@ const EditorPanelProject = (() => {
       <div class="ed-field"><label>Hauteur sous plafond</label><input type="number" id="${idPrefix}num-height" data-proj="num-height" step="0.05" value="${p.config.wallHeight}"></div>
       ${levelHeightField()}
       ${extrasNote}
+      ${siteHtml}
       <p class="ed-note">${pi && S.planImg ? `Échelle du plan : <strong>${pi.pxPerMeter} px/m</strong>${pi.calibrated ? ' (calibré)' : ' (non calibré)'}${pi.rectified ? ' · redressé' : ''}` : 'Commencez par importer l\'image du plan, puis calibrez l\'échelle (K).'}</p>
       ${pi && pi.controlCheck ? `<p class="ed-note ${pi.controlCheck.alert ? 'warn' : ''}">${escapeHtml(pi.controlCheck.message)}</p>` : ''}
       ${pi && S.planImg ? `<div class="ed-row"><button type="button" data-proj="btn-rectify">Redresser perspective (4 pts)</button>${pi.calibrated ? '<button type="button" data-proj="btn-verify-scale">Contrôler sur 2ᵉ cote</button>' : ''}${pi.originalUrl ? '<button type="button" data-proj="btn-restore-plan">Plan d’origine</button>' : ''}</div>` : ''}
@@ -352,6 +400,53 @@ const EditorPanelProject = (() => {
       if (numHeight) numHeight.onchange = e => { const v = parseFloat(e.target.value); if (v > 2) { commit(); p.config.wallHeight = v; refreshPanel(); } };
       const chk = container.querySelector('[data-proj="chk-extras"]');
       if (chk) chk.onchange = e => { S.keepExtras = e.target.checked; };
+      if (siteApi) {
+        const updateSite = mutator => {
+          commit();
+          if (!p.site) p.site = siteApi.suggestSite({ walls: allLevelItems('walls'), rooms: allLevelItems('rooms') });
+          mutator(p.site);
+          p.site = siteApi.normalizeSite(p.site) || p.site;
+          refreshPanel();
+          draw();
+        };
+        container.querySelector('[data-site-action="enable"]')?.addEventListener('click', () => {
+          commit();
+          p.site = siteApi.suggestSite({ walls: allLevelItems('walls'), rooms: allLevelItems('rooms') });
+          refreshPanel(); fitView(); draw();
+        });
+        container.querySelector('[data-site-action="reset"]')?.addEventListener('click', () => {
+          commit();
+          p.site = siteApi.suggestSite({ walls: allLevelItems('walls'), rooms: allLevelItems('rooms') });
+          refreshPanel(); fitView(); draw();
+        });
+        container.querySelector('[data-site-action="remove"]')?.addEventListener('click', () => {
+          commit(); delete p.site; refreshPanel(); draw();
+        });
+        container.querySelector('[data-site-action="add-paving"]')?.addEventListener('click', () => updateSite(st => {
+          st.paving = st.paving || [];
+          st.paving.push({ name: `Terrasse / allée ${st.paving.length + 1}`, xMin: st.parcel.xMin + 1, xMax: st.parcel.xMin + 5, zMin: st.parcel.zMax - 4, zMax: st.parcel.zMax - 0.2 });
+        }));
+        container.querySelectorAll('[data-site-del-paving]').forEach(btn => btn.addEventListener('click', () => {
+          const idx = Number(btn.dataset.siteDelPaving);
+          updateSite(st => { if (Array.isArray(st.paving)) st.paving.splice(idx, 1); });
+        }));
+        const bindSiteInput = (attr, fn) => {
+          const el = container.querySelector(`[data-site="${attr}"]`);
+          if (el) el.onchange = () => updateSite(st => fn(st, el));
+        };
+        bindSiteInput('xMin', (st, el) => { const v = parseFloat(el.value); if (Number.isFinite(v) && v < st.parcel.xMax - 2) st.parcel.xMin = v; });
+        bindSiteInput('xMax', (st, el) => { const v = parseFloat(el.value); if (Number.isFinite(v) && v > st.parcel.xMin + 2) st.parcel.xMax = v; });
+        bindSiteInput('zMin', (st, el) => { const v = parseFloat(el.value); if (Number.isFinite(v) && v < st.parcel.zMax - 2) st.parcel.zMin = v; });
+        bindSiteInput('zMax', (st, el) => { const v = parseFloat(el.value); if (Number.isFinite(v) && v > st.parcel.zMin + 2) st.parcel.zMax = v; });
+        bindSiteInput('fenceEnabled', (st, el) => { st.fence.enabled = el.checked; });
+        bindSiteInput('fenceHeight', (st, el) => { const v = parseFloat(el.value); if (Number.isFinite(v)) st.fence.height = v; });
+        bindSiteInput('gateSide', (st, el) => { st.fence.gateSide = el.value; });
+        bindSiteInput('gateWidth', (st, el) => { const v = parseFloat(el.value); if (Number.isFinite(v)) st.fence.gateWidth = v; });
+        bindSiteInput('septicTank', (st, el) => { st.sanitation.septicTank = el.checked; });
+        bindSiteInput('soakaway', (st, el) => { st.sanitation.soakaway = el.checked; });
+        bindSiteInput('sanX', (st, el) => { const v = parseFloat(el.value); if (Number.isFinite(v)) st.sanitation.x = v; });
+        bindSiteInput('sanZ', (st, el) => { const v = parseFloat(el.value); if (Number.isFinite(v)) st.sanitation.z = v; });
+      }
       const btnFit = container.querySelector('[data-proj="btn-fit"]');
       if (btnFit) btnFit.onclick = () => { fitView(); draw(); };
       const btnCenter = container.querySelector('[data-proj="btn-center"]');

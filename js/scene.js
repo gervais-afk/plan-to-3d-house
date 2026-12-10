@@ -19,6 +19,8 @@ class HouseScene {
     this.slabMeshes = [];
     this.foundationMeshes = [];
     this.finishFloorMeshes = [];
+    this.vrdGroup = null;
+    this.vrdMaterials = [];
     this.clearanceGuidesVisible = false;
     this.clearanceGroup = null;
 
@@ -28,6 +30,7 @@ class HouseScene {
     this.initThree();
     this.setupLighting();
     this.createFloors();
+    this.createSiteVRD();
     this.createWalls();
     this.createColumns();
     this.createArchitecturalContactShadows();
@@ -432,6 +435,67 @@ class HouseScene {
       mesh.userData = { baseY: levelY - slabThickness, nominalHeight: slabThickness, room };
       this.scene.add(mesh); this.slabMeshes.push(mesh);
     });
+  }
+
+  /** Parcelle, mur de clôture, portail, pavés et fosse septique en 3D (conditionnels à HOUSE_DATA.site). */
+  createSiteVRD() {
+    if (!HOUSE_DATA?.site || typeof SiteVrd === 'undefined') return;
+    const site = SiteVrd.normalizeSite(HOUSE_DATA.site);
+    if (!site) return;
+    this.vrdGroup = new THREE.Group();
+    const fenceMat = new THREE.MeshStandardMaterial({ color: 0xe6e0d4, roughness: 0.86, transparent: true, opacity: 0 });
+    const capMat = new THREE.MeshStandardMaterial({ color: 0x6f6c64, roughness: 0.65, transparent: true, opacity: 0 });
+    const gateMat = new THREE.MeshStandardMaterial({ color: 0x2c3438, roughness: 0.35, metalness: 0.72, transparent: true, opacity: 0 });
+    const pavingMat = new THREE.MeshStandardMaterial({ color: 0xbeb5a4, roughness: 0.88, transparent: true, opacity: 0 });
+    this.vrdMaterials = [fenceMat, capMat, gateMat, pavingMat];
+
+    (site.paving || []).forEach(pv => {
+      const w = pv.xMax - pv.xMin, d = pv.zMax - pv.zMin;
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, 0.04, d), pavingMat);
+      mesh.position.set((pv.xMin + pv.xMax) / 2, 0.02, (pv.zMin + pv.zMax) / 2);
+      mesh.receiveShadow = true;
+      this.vrdGroup.add(mesh);
+    });
+
+    const fg = SiteVrd.fenceSegments(site);
+    const h = site.fence.height, t = site.fence.thick;
+    fg.segments.forEach(seg => {
+      const dx = seg.to[0] - seg.from[0], dz = seg.to[1] - seg.from[1];
+      const len = Math.hypot(dx, dz);
+      if (len < 0.05) return;
+      const wall = new THREE.Mesh(new THREE.BoxGeometry(len, h, t), fenceMat);
+      wall.position.set((seg.from[0] + seg.to[0]) / 2, h / 2, (seg.from[1] + seg.to[1]) / 2);
+      wall.rotation.y = -Math.atan2(dz, dx);
+      wall.castShadow = true; wall.receiveShadow = true;
+      this.vrdGroup.add(wall);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(len + 0.04, 0.06, t + 0.06), capMat);
+      cap.position.set(wall.position.x, h + 0.03, wall.position.z);
+      cap.rotation.y = wall.rotation.y;
+      this.vrdGroup.add(cap);
+    });
+    if (fg.gate) {
+      const dx = fg.gate.to[0] - fg.gate.from[0], dz = fg.gate.to[1] - fg.gate.from[1];
+      const angle = -Math.atan2(dz, dx), gh = Math.min(2.1, h);
+      [fg.gate.from, fg.gate.to].forEach(pt => {
+        const pil = new THREE.Mesh(new THREE.BoxGeometry(0.35, h + 0.15, 0.35), capMat);
+        pil.position.set(pt[0], (h + 0.15) / 2, pt[1]);
+        pil.castShadow = true;
+        this.vrdGroup.add(pil);
+      });
+      const leaf = new THREE.Mesh(new THREE.BoxGeometry(fg.gate.width - 0.12, gh - 0.15, 0.06), gateMat);
+      leaf.position.set((fg.gate.from[0] + fg.gate.to[0]) / 2, gh / 2, (fg.gate.from[1] + fg.gate.to[1]) / 2);
+      leaf.rotation.y = angle;
+      leaf.castShadow = true;
+      this.vrdGroup.add(leaf);
+    }
+    if (site.sanitation.septicTank) {
+      const cover = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.06, 1.4), capMat);
+      cover.position.set(site.sanitation.x, 0.03, site.sanitation.z);
+      cover.receiveShadow = true;
+      this.vrdGroup.add(cover);
+    }
+    this.vrdGroup.visible = false;
+    this.scene.add(this.vrdGroup);
   }
 
   // ---------------------------------------------------------------------------
@@ -1273,6 +1337,11 @@ class HouseScene {
 
     const foundationProgress = Math.max(0, Math.min(1, e / 0.12));
     this.foundationMeshes.forEach(mesh => { mesh.visible = foundationProgress > 0.01; mesh.material.opacity = foundationProgress; });
+    if (this.vrdGroup) {
+      const vrdProgress = Math.max(0, Math.min(1, (e - 0.72) / 0.2));
+      this.vrdGroup.visible = vrdProgress > 0.01;
+      (this.vrdMaterials || []).forEach(mat => { mat.opacity = vrdProgress; });
+    }
     const wallProgress = Math.max(0, Math.min(1, (e - 0.10) / 0.36));
     this.buildingProgress = wallProgress;
     const s = Math.max(0.015, wallProgress);

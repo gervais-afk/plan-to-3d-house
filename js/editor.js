@@ -1108,6 +1108,9 @@
     allLevelItems('columns').forEach(c => { c.x = r2(c.x + dx); c.z = r2(c.z + dz); });
     ['canopies', 'stairwells'].forEach(key => allLevelItems(key).forEach(c => { c.xMin = r2(c.xMin + dx); c.xMax = r2(c.xMax + dx); c.zMin = r2(c.zMin + dz); c.zMax = r2(c.zMax + dz); }));
     allLevelItems('furniture').forEach(f => { f.x = r2(f.x + dx); f.z = r2(f.z + dz); });
+    if (p.site && typeof SiteVrd !== 'undefined' && typeof SiteVrd.shiftSite === 'function') {
+      p.site = SiteVrd.shiftSite(p.site, dx, dz);
+    }
     if (typeof FacadeElements !== 'undefined') FacadeElements.translate(p, dx, dz);
     // Le parcours suit la maison : sans ce décalage, les caméras enregistrées resteraient à côté des murs.
     (p.tourWaypoints || []).forEach(wp => {

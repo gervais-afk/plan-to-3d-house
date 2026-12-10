@@ -85,6 +85,61 @@ const EditorDraw = (() => {
       ctx.strokeStyle = 'rgba(23,121,110,0.5)';
       ctx.beginPath(); ctx.moveTo(o.x - 8, o.y); ctx.lineTo(o.x + 8, o.y); ctx.moveTo(o.x, o.y - 8); ctx.lineTo(o.x, o.y + 8); ctx.stroke();
 
+      // Parcelle, clôture & VRD (uniquement si S.p.site.parcel est défini : zéro changement sinon)
+      const siteApi = typeof SiteVrd !== 'undefined' ? SiteVrd : null;
+      const siteNorm = S.p.site && siteApi ? siteApi.normalizeSite(S.p.site) : null;
+      if (siteNorm) {
+        const sp = siteNorm.parcel;
+        const pTL = toScreen(sp.xMin, sp.zMin), pBR = toScreen(sp.xMax, sp.zMax);
+        ctx.save();
+        ctx.fillStyle = 'rgba(130,152,118,0.08)';
+        ctx.fillRect(pTL.x, pTL.y, pBR.x - pTL.x, pBR.y - pTL.y);
+        ctx.setLineDash([8, 5]);
+        ctx.strokeStyle = '#3f6246';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(pTL.x, pTL.y, pBR.x - pTL.x, pBR.y - pTL.y);
+        ctx.setLineDash([]);
+        // Zones pavées / voirie
+        (siteNorm.paving || []).forEach(pv => {
+          const a = toScreen(pv.xMin, pv.zMin), b = toScreen(pv.xMax, pv.zMax);
+          ctx.fillStyle = 'rgba(186,174,150,0.42)';
+          ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
+          ctx.strokeStyle = '#7c725e';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+        });
+        // Clôture et portail
+        const fg = siteApi.fenceSegments(siteNorm);
+        if (fg.segments.length) {
+          ctx.strokeStyle = '#2d3330';
+          ctx.lineWidth = Math.max(2, siteNorm.fence.thick * k);
+          fg.segments.forEach(seg => {
+            const a = toScreen(seg.from[0], seg.from[1]), b = toScreen(seg.to[0], seg.to[1]);
+            ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+          });
+        }
+        if (fg.gate) {
+          const ga = toScreen(fg.gate.from[0], fg.gate.from[1]), gb = toScreen(fg.gate.to[0], fg.gate.to[1]);
+          ctx.strokeStyle = '#b45309';
+          ctx.lineWidth = 2.5;
+          ctx.beginPath(); ctx.moveTo(ga.x, ga.y); ctx.lineTo(gb.x, gb.y); ctx.stroke();
+          label('PORTAIL', (ga.x + gb.x) / 2, (ga.y + gb.y) / 2 - 10, 9, '#9a6f2a', 700);
+        }
+        // Fosse septique & puisard
+        if (siteNorm.sanitation.septicTank) {
+          const fsPt = toScreen(siteNorm.sanitation.x, siteNorm.sanitation.z);
+          ctx.fillStyle = 'rgba(85,107,95,0.22)';
+          ctx.strokeStyle = '#2d4a3e';
+          ctx.lineWidth = 1.4;
+          ctx.fillRect(fsPt.x - Math.max(8, 0.9 * k), fsPt.y - Math.max(6, 0.6 * k), Math.max(16, 1.8 * k), Math.max(12, 1.2 * k));
+          ctx.strokeRect(fsPt.x - Math.max(8, 0.9 * k), fsPt.y - Math.max(6, 0.6 * k), Math.max(16, 1.8 * k), Math.max(12, 1.2 * k));
+          label(siteNorm.sanitation.soakaway ? 'FS + P' : 'FS', fsPt.x, fsPt.y, 9, '#1f3a2e', 700);
+        }
+        const plotArea = (sp.xMax - sp.xMin) * (sp.zMax - sp.zMin);
+        label(`PARCELLE ${plotArea.toFixed(0)} m²`, (pTL.x + pBR.x) / 2, pTL.y - 10, 10, '#3f6246', 700);
+        ctx.restore();
+      }
+
       // Calque fantôme du rez-de-chaussée : rendu seul, exclu du hit-test et de l'aimantation.
       const ghostToggle = $('ed-ghost-toggle');
       S.ghostLevel = !!(ghostToggle && ghostToggle.checked);
