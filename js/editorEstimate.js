@@ -21,8 +21,48 @@
   options($('est-landZone'), Object.entries(C.LAND).map(([id, z]) => [id, `${z.label} (${num.format(z.low)} à ${num.format(z.high)} FCFA/m²)`]));
 
   // Tous les niveaux, pas seulement celui affiché dans l'éditeur.
-  const project = () => ({ config: E.S.p.config, walls: E.allLevelItems('walls'), rooms: E.allLevelItems('rooms'), canopies: E.allLevelItems('canopies') });
+  const project = () => ({ config: E.S.p.config, walls: E.allLevelItems('walls'), rooms: E.allLevelItems('rooms'), canopies: E.allLevelItems('canopies'), site: E.S.p.site });
   const current = () => C.projectSettings(project(), E.S.p.estimate);
+
+  function fillMercuriale() {
+    const merc = C.getCabinetMercuriale ? C.getCabinetMercuriale() : { prices: {} };
+    document.querySelectorAll('[data-merc]').forEach(el => {
+      const k = el.dataset.merc;
+      el.value = merc.prices && merc.prices[k] != null ? String(merc.prices[k]) : '';
+    });
+  }
+  async function loadCabinetMercuriale() {
+    try {
+      const r = await fetch('api/cabinet/mercuriale', { cache: 'no-store' });
+      if (!r.ok) return;
+      const data = await r.json();
+      if (C.setCabinetMercuriale) C.setCabinetMercuriale(data);
+      fillMercuriale();
+    } catch { /* mode hors ligne */ }
+  }
+  async function saveCabinetMercuriale(reset = false) {
+    const st = $('merc-status');
+    const body = reset ? { reset: true } : { prices: {} };
+    if (!reset) {
+      document.querySelectorAll('[data-merc]').forEach(el => {
+        const v = parseFloat(String(el.value).replace(',', '.'));
+        if (Number.isFinite(v) && v >= 0) body.prices[el.dataset.merc] = Math.round(v);
+      });
+    }
+    try {
+      const r = await fetch('api/cabinet/mercuriale', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.error || 'Enregistrement impossible');
+      if (C.setCabinetMercuriale) C.setCabinetMercuriale(data);
+      fillMercuriale();
+      fill(current());
+      render();
+      if (st) st.textContent = reset ? 'Repères publics rétablis.' : 'Mercuriale du cabinet enregistrée.';
+      E.toast(reset ? 'Mercuriale réinitialisée' : 'Mercuriale cabinet enregistrée pour tous les projets');
+    } catch (err) {
+      if (st) st.textContent = err.message;
+    }
+  }
 
   function standingLabel(profile, standing) {
     if (standing.low) return `${standing.label} — ${num.format(standing.low)} à ${num.format(standing.high)} FCFA/m²`;
@@ -286,5 +326,8 @@
   if ($('est-devis-pdf')) $('est-devis-pdf').onclick = () => { void downloadDevisPdf(); };
   if ($('est-promoter-pdf')) $('est-promoter-pdf').onclick = () => { void downloadPromoterPdf(); };
   $('est-close').onclick = () => dialog.close();
-  $('btn-estimate').onclick = () => { fill(current()); render(); dialog.showModal(); };
+  if ($('merc-save')) $('merc-save').onclick = () => { void saveCabinetMercuriale(false); };
+  if ($('merc-reset')) $('merc-reset').onclick = () => { void saveCabinetMercuriale(true); };
+  void loadCabinetMercuriale();
+  $('btn-estimate').onclick = () => { fillMercuriale(); fill(current()); render(); dialog.showModal(); };
 })();

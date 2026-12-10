@@ -43,6 +43,18 @@ function cabinetApi(req, res) {
   });
 }
 
+function cabinetMercurialeApi(req, res) {
+  if (portal.enabled && portal.roleForProject(req) !== 'architect') {
+    return sendJson(res, 403, { error: 'La mercuriale interne est réservée au cabinet.' });
+  }
+  if (req.method === 'GET') return sendJson(res, 200, cabinetStore.readMercuriale(ROOT));
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Méthode non autorisée.' });
+  return readBody(req, res, 64 * 1024, body => {
+    try { return sendJson(res, 200, cabinetStore.saveMercuriale(ROOT, body)); }
+    catch (error) { return sendJson(res, error.status || 500, { error: error.status ? error.message : 'Enregistrement de la mercuriale impossible.' }); }
+  });
+}
+
 function cabinetLogoApi(req, res) {
   if (!['GET', 'HEAD'].includes(req.method)) return sendJson(res, 405, { error: 'Méthode non autorisée.' });
   const logo = typeof cabinetStore.readLogo === 'function' ? cabinetStore.readLogo(ROOT) : null;
@@ -314,4 +326,4 @@ function variantsApi(req, res, url, urlPath, access) {
   return sendJson(res, 405, { error: 'Méthode non autorisée.' });
 }
 
-module.exports = { listProjects, cabinetApi, cabinetLogoApi, saveProject, projectDraftApi, compareProjectsApi, planchesApi, revisionsApi, variantsApi };
+module.exports = { listProjects, cabinetApi, cabinetLogoApi, cabinetMercurialeApi, saveProject, projectDraftApi, compareProjectsApi, planchesApi, revisionsApi, variantsApi };

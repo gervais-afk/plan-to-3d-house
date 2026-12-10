@@ -281,6 +281,19 @@
             <div class="ed-field"><label for="est-tileWaste">Chutes de carrelage (%)</label><input id="est-tileWaste" name="tileWaste" type="number" min="0" max="50" step="1" data-percent></div>
             <div class="ed-field"><label for="est-roofType">Couverture</label><select id="est-roofType" name="roofType"></select></div>
           </fieldset>
+          <fieldset class="ed-est-group" id="est-mercuriale-box"><legend>Mercuriale personnalisée du cabinet (.cabinet/)</legend>
+            <div class="ed-field"><label for="merc-blockPrice20">Agglo 20 (FCFA/u)</label><input id="merc-blockPrice20" data-merc="blockPrice20" type="number" min="0" step="5" placeholder="425"></div>
+            <div class="ed-field"><label for="merc-blockPrice15">Agglo 15 (FCFA/u)</label><input id="merc-blockPrice15" data-merc="blockPrice15" type="number" min="0" step="5" placeholder="365"></div>
+            <div class="ed-field"><label for="merc-concretePrice">Béton 350 kg (FCFA/m³)</label><input id="merc-concretePrice" data-merc="concretePrice" type="number" min="0" step="1000" placeholder="75000"></div>
+            <div class="ed-field"><label for="merc-ha12Price">Barre HA12 / 12 m (FCFA)</label><input id="merc-ha12Price" data-merc="ha12Price" type="number" min="0" step="100" placeholder="7800"></div>
+            <div class="ed-field"><label for="merc-fenceWallPrice">Clôture enduite (FCFA/m²)</label><input id="merc-fenceWallPrice" data-merc="fenceWallPrice" type="number" min="0" step="500" placeholder="18500"></div>
+            <div class="ed-field"><label for="merc-pavingPrice">Pavés posés (FCFA/m²)</label><input id="merc-pavingPrice" data-merc="pavingPrice" type="number" min="0" step="500" placeholder="12500"></div>
+            <div class="ed-row" style="grid-column:1/-1;margin-top:6px;">
+              <button type="button" id="merc-save" class="ed-primary">Enregistrer pour le cabinet</button>
+              <button type="button" id="merc-reset">Réinitialiser repères</button>
+              <span id="merc-status" class="ed-note" role="status"></span>
+            </div>
+          </fieldset>
         </div>
         <div id="est-phases-result" aria-live="polite"></div>
       </section>
