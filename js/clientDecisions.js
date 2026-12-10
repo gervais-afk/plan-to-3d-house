@@ -186,9 +186,39 @@ class ClientDecisions {
       copy.type = 'button'; copy.className = 'btn-toggle btn-small'; copy.textContent = 'Copier le lien';
       const copyMsg = document.createElement('button');
       copyMsg.type = 'button'; copyMsg.className = 'btn-toggle btn-small'; copyMsg.textContent = 'Copier le message';
+      const whatsapp = document.createElement('button');
+      whatsapp.type = 'button'; whatsapp.className = 'btn-toggle btn-small'; whatsapp.textContent = 'WhatsApp';
       const status = document.createElement('span');
       status.setAttribute('role', 'status');
       status.setAttribute('aria-live', 'polite');
+      const buildMsg = () => {
+        const projectName = HOUSE_DATA?.meta?.name || this.variants.project;
+        const ref = item.id.slice(0, 8).toUpperCase();
+        const expiry = new Date(invitation.expiresAt).toLocaleString('fr-FR');
+        if (typeof SharePack !== 'undefined') {
+          const estimate = HOUSE_DATA?.meta?.budgetShared === true && typeof CostEstimate !== 'undefined'
+            ? CostEstimate.estimate(HOUSE_DATA, HOUSE_DATA.estimate)
+            : null;
+          return SharePack.buildWhatsAppMessage({
+            project: HOUSE_DATA,
+            portalUrl: field.value,
+            variantName: item.variant.name,
+            ref,
+            expiry,
+            totals: HOUSE_DATA?.totals,
+            estimate,
+            eco: SharePack.isEcoModeEnabled(window)
+          });
+        }
+        return [
+          'Bonjour,',
+          `La version « ${item.variant.name} » (réf. ${ref}) du projet « ${projectName} » est prête pour votre validation :`,
+          field.value,
+          '',
+          'Ouvrez le lien sur téléphone ou ordinateur, examinez la vue 3D puis choisissez « Valider cette version » ou « Demander une modification ».',
+          `Ce lien expire le ${expiry}.`
+        ].join('\n');
+      };
       copy.addEventListener('click', async () => {
         try {
           await navigator.clipboard.writeText(field.value);
@@ -200,17 +230,7 @@ class ClientDecisions {
         }
       });
       copyMsg.addEventListener('click', async () => {
-        const projectName = HOUSE_DATA?.meta?.name || this.variants.project;
-        const ref = item.id.slice(0, 8).toUpperCase();
-        const expiry = new Date(invitation.expiresAt).toLocaleString('fr-FR');
-        const msg = [
-          'Bonjour,',
-          `La version « ${item.variant.name} » (réf. ${ref}) du projet « ${projectName} » est prête pour votre validation :`,
-          field.value,
-          '',
-          'Ouvrez le lien sur téléphone ou ordinateur, examinez la vue 3D puis choisissez « Valider cette version » ou « Demander une modification ».',
-          `Ce lien expire le ${expiry}.`
-        ].join('\n');
+        const msg = buildMsg();
         try {
           await navigator.clipboard.writeText(msg);
           status.textContent = 'Message prêt pour WhatsApp / e-mail copié dans le presse-papiers.';
@@ -220,7 +240,14 @@ class ClientDecisions {
           status.textContent = 'Copie automatique indisponible : copiez le lien sélectionné.';
         }
       });
-      result.replaceChildren(field, copy, copyMsg);
+      whatsapp.addEventListener('click', async () => {
+        const msg = buildMsg();
+        try { await navigator.clipboard.writeText(msg); } catch { /* optionnel */ }
+        const waUrl = typeof SharePack !== 'undefined' ? SharePack.buildWhatsAppUrl(msg) : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+        window.open(waUrl, '_blank', 'noopener,noreferrer');
+        status.textContent = 'Message WhatsApp préparé et copié.';
+      });
+      result.replaceChildren(field, copy, copyMsg, whatsapp);
       result.setAttribute('role', 'group');
       result.setAttribute('aria-label', `Lien de validation ${item.variant.name}`);
       const note = document.createElement('span');

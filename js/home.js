@@ -1135,6 +1135,24 @@ window.ProjectCoverReady = (() => {
     else if (event.key === 'ArrowRight') { event.preventDefault(); void showView(current + 1); }
   });
   el('sheet-open-deliverables')?.addEventListener('click', () => el('home-deliverables')?.click());
+  el('sheet-share-whatsapp')?.addEventListener('click', async () => {
+    if (!loadedProjectRecord || typeof SharePack === 'undefined') return;
+    const slug = currentProject || select?.value || '';
+    const link = new URL(`/?project=${encodeURIComponent(slug)}`, location.href);
+    const estimate = loadedProjectRecord?.meta?.budgetShared === true && typeof CostEstimate !== 'undefined'
+      ? CostEstimate.estimate(loadedProjectRecord, loadedProjectRecord.estimate)
+      : null;
+    const msg = SharePack.buildWhatsAppMessage({
+      project: loadedProjectRecord,
+      url: link.href,
+      totals: loadedProjectData?.totals,
+      estimate,
+      eco: SharePack.isEcoModeEnabled(window)
+    });
+    try { await navigator.clipboard?.writeText(msg); } catch { /* optionnel */ }
+    window.open(SharePack.buildWhatsAppUrl(msg), '_blank', 'noopener,noreferrer');
+    status.textContent = 'Message WhatsApp préparé et copié.';
+  });
   el('btn-meeting-mode')?.addEventListener('click', () => {
     if (typeof window.MeetingMode === 'undefined' || !loadedProjectRecord) return;
     stopCoverAutoplay();

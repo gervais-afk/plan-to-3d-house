@@ -41,7 +41,7 @@ const ScriptManifest = (() => {
 
     visitCommon: js(['motion', 'levelHeights', 'facadeElements', 'siteVrd', 'houseDataCore', 'viewOrder', 'deliverableGate', 'plateOverlay', 'costEstimate', 'xlsxExport', 'devisPdf',
       'technicalDrawings', 'variantComparator', 'pdfIdentity', 'deliverableChecklist', 'apdDossier', 'meetingMode', 'bioclimaticAudit',
-      'validationPvPdf', 'confirmDialog']),
+      'validationPvPdf', 'confirmDialog', 'sharePack']),
     cover: js(['coverImage', 'home']),
     three: ['assets/vendor/three/three.min.js'],
     // Facultatifs : la visite reste utilisable si l'un d'eux manque.

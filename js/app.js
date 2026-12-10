@@ -71,10 +71,12 @@ window.startProjectViewer = () => {
 
   // Modèles glTF CC0 (si présents dans HOUSE_DATA.assets) : remplacent les volumes de repli
   // puis fusion du mobilier pour limiter les appels de dessin
-  const assetsReady = new AssetLibrary(houseScene).load().then(n => {
-    if (n) console.info(`${n} modèles glTF chargés`);
-    houseScene.mergeFurniture();
-  });
+  const assetsReady = houseScene.ecoMode
+    ? Promise.resolve(0).then(() => houseScene.mergeFurniture())
+    : new AssetLibrary(houseScene).load().then(n => {
+      if (n) console.info(`${n} modèles glTF chargés`);
+      houseScene.mergeFurniture();
+    });
 
   // Style du plan initial : rendu de présentation (Photoshop) ou plan encre
   const btnPlanStyle = document.getElementById('btn-plan-style');
@@ -1196,6 +1198,7 @@ window.startProjectViewer = () => {
   // Boutons Jour / Soir & Qualité
   const btnNight = document.getElementById('btn-night');
   const btnQuality = document.getElementById('btn-quality');
+  const btnEcoMode = document.getElementById('btn-eco-mode');
   const btnSection = document.getElementById('btn-section');
   const btnExplode = document.getElementById('btn-explode');
   const btnTimelapse = document.getElementById('btn-timelapse');
@@ -2026,13 +2029,35 @@ window.startProjectViewer = () => {
     const nightPreset = geo ? 22 : SolarStudy.evening;
     clientTools.setHour(houseScene.solarTarget >= nightPreset ? SolarStudy.day : nightPreset);
   }
+  let preferredQuality = houseScene.ecoMode ? 'high' : houseScene.quality;
+  function syncEcoButton() {
+    if (!btnEcoMode) return;
+    const active = Boolean(houseScene.ecoMode);
+    btnEcoMode.classList.toggle('is-active', active);
+    btnEcoMode.setAttribute('aria-pressed', String(active));
+    btnEcoMode.textContent = active ? 'Mode 4G léger : Actif' : 'Mode 4G léger';
+  }
   function setQuality(q) {
     if (tourRecording) return;
+    if (q !== 'eco') preferredQuality = q;
     houseScene.setQuality(q);
-    btnQuality.textContent = q === 'high' ? 'Qualité : Haute' : 'Qualité : Normale';
+    btnQuality.textContent = q === 'high' ? 'Qualité : Haute' : q === 'eco' ? 'Qualité : 4G léger' : 'Qualité : Normale';
+    syncEcoButton();
+  }
+  function setEcoMode(enabled) {
+    if (tourRecording) return;
+    if (typeof SharePack !== 'undefined') SharePack.setEcoModePreference(enabled, window);
+    houseScene.setEcoMode(enabled, preferredQuality);
+    btnQuality.textContent = houseScene.quality === 'high' ? 'Qualité : Haute' : houseScene.quality === 'eco' ? 'Qualité : 4G léger' : 'Qualité : Normale';
+    syncEcoButton();
   }
   btnNight.addEventListener('click', toggleNight);
   btnQuality.addEventListener('click', () => setQuality(houseScene.quality === 'high' ? 'normal' : 'high'));
+  if (btnEcoMode) {
+    syncEcoButton();
+    btnQuality.textContent = houseScene.quality === 'high' ? 'Qualité : Haute' : houseScene.quality === 'eco' ? 'Qualité : 4G léger' : 'Qualité : Normale';
+    btnEcoMode.addEventListener('click', () => setEcoMode(!houseScene.ecoMode));
+  }
 
   // 2. Initialisation du contrôleur de visite au scroll
   const scrollTour = new ScrollTour(houseScene, (room) => {
@@ -2858,7 +2883,7 @@ window.startProjectViewer = () => {
     if (!inVisit() && !tourRecording) return;
 
     // Garde-fou 60 FPS : repli automatique en qualité normale si < 45 FPS pendant 3 s (onglet visible)
-    if (!tourRecording && houseScene.quality === 'high' && now > 5000 && document.visibilityState === 'visible' && document.hasFocus()) {
+    if (!tourRecording && !houseScene.ecoMode && houseScene.quality === 'high' && now > 5000 && document.visibilityState === 'visible' && document.hasFocus()) {
       if (dt < 0.09) slowTime = dt > 1 / 45 ? slowTime + dt : Math.max(0, slowTime - dt);
       if (slowTime > 3) { setQuality('normal'); slowTime = 0; }
     }

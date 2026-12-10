@@ -19,6 +19,7 @@ class ClientVariants {
     for (const id of ['client-floor', 'client-facade']) document.getElementById(id).addEventListener('change', () => this.resetComparison());
     el('save').addEventListener('click', () => this.save());
     el('link').addEventListener('click', () => this.copy());
+    el('whatsapp')?.addEventListener('click', () => this.shareWhatsApp());
     el('delete').addEventListener('click', () => this.remove());
     el('load').addEventListener('click', () => { if (this.selected(this.a)) this.apply(this.selected(this.a)); });
     el('pdf').addEventListener('click', () => { void exportPDF(this.capture(true)); });
@@ -139,5 +140,28 @@ class ClientVariants {
       this.status.textContent = 'Copiez le lien sélectionné.';
     }
     return href;
+  }
+
+  async shareWhatsApp() {
+    const state = this.capture(true);
+    if (!state) return;
+    const href = VariantState.link(location.href, state, null);
+    const estimate = typeof HOUSE_DATA !== 'undefined' && HOUSE_DATA?.meta?.budgetShared === true && typeof CostEstimate !== 'undefined'
+      ? CostEstimate.estimate(HOUSE_DATA, HOUSE_DATA.estimate)
+      : null;
+    const msg = typeof SharePack !== 'undefined'
+      ? SharePack.buildWhatsAppMessage({
+        project: typeof HOUSE_DATA !== 'undefined' ? HOUSE_DATA : { meta: { name: this.project } },
+        url: href,
+        variantName: state.name,
+        totals: typeof HOUSE_DATA !== 'undefined' ? HOUSE_DATA.totals : null,
+        estimate,
+        eco: typeof SharePack !== 'undefined' && SharePack.isEcoModeEnabled(window)
+      })
+      : `${state.name || this.project} : ${href}`;
+    try { await navigator.clipboard?.writeText(msg); } catch { /* optionnel */ }
+    const waUrl = typeof SharePack !== 'undefined' ? SharePack.buildWhatsAppUrl(msg) : `https://wa.me/?text=${encodeURIComponent(msg)}`;
+    window.open(waUrl, '_blank', 'noopener,noreferrer');
+    this.status.textContent = 'Message WhatsApp préparé et copié.';
   }
 }

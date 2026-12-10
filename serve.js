@@ -30,5 +30,5 @@ http.createServer((req, res) => {
   if (!access) return;
   if (dispatch({ req, res, url: requestUrl, urlPath, access })) return;
   if (!['GET', 'HEAD'].includes(req.method)) { res.writeHead(405); return res.end(); }
-  serveStatic(req, res, file, relative, access);
+  serveStatic(req, res, file, relative, access, { root: ROOT, portalEnabled: portal.enabled, url: requestUrl });
 }).listen(PORT, process.env.HOST || '127.0.0.1', () => console.log("ArchiCam Studio : http://localhost:" + PORT + "/"));

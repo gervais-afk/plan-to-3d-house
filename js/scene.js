@@ -26,6 +26,7 @@ class HouseScene {
 
     this.elevationProgress = 0.0;
     this.ceilingsVisible = false;
+    this.ecoMode = typeof SharePack !== 'undefined' && SharePack.isEcoModeEnabled(window);
 
     this.initThree();
     this.setupLighting();
@@ -61,9 +62,9 @@ class HouseScene {
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
     this.renderer.setSize(this.width, this.height);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    this.renderer.setPixelRatio(this.ecoMode ? 1 : Math.min(window.devicePixelRatio, 1.5));
     if ('outputEncoding' in this.renderer) this.renderer.outputEncoding = THREE.sRGBEncoding;
-    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.enabled = !this.ecoMode;
     this.renderer.localClippingEnabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -81,9 +82,9 @@ class HouseScene {
     this.sunLight = new THREE.DirectionalLight(0xffc783, 1.22);
     const azimuth = 244 * Math.PI / 180, altitude = 45 * Math.PI / 180;
     this.sunLight.position.set(Math.sin(azimuth) * Math.cos(altitude), Math.sin(altitude), -Math.cos(azimuth) * Math.cos(altitude)).multiplyScalar(30);
-    this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.width = 2048;
-    this.sunLight.shadow.mapSize.height = 2048;
+    this.sunLight.castShadow = !this.ecoMode;
+    this.sunLight.shadow.mapSize.width = this.ecoMode ? 512 : 2048;
+    this.sunLight.shadow.mapSize.height = this.ecoMode ? 512 : 2048;
     this.sunLight.shadow.camera.near = 0.5;
     this.sunLight.shadow.camera.far = 60;
     const d = window.HouseAuto ? Math.max(10, HouseAuto.bbox(HOUSE_DATA).max * 0.85 + 1) : 10; // emprise du projet
@@ -111,9 +112,14 @@ class HouseScene {
 
   getFloorTextureBase(type = 'concrete') {
     this._texCache = this._texCache || {};
-    if (this._texCache[type]) return this._texCache[type];
+    const texKey = this.ecoMode ? `${type}:eco` : type;
+    if (this._texCache[texKey]) return this._texCache[texKey];
 
     const S = 1024;
+    return this._buildFloorTexture(type, texKey, this.ecoMode ? 256 : S);
+  }
+
+  _buildFloorTexture(type, texKey, S) {
     const c = this.makeCanvas(S);
     const g = c.getContext('2d');
     let meters = 2;
@@ -211,8 +217,8 @@ class HouseScene {
     if (THREE.sRGBEncoding !== undefined) tex.encoding = THREE.sRGBEncoding;
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
     tex.anisotropy = this.maxAnisotropy;
-    this._texCache[type] = { tex, meters };
-    return this._texCache[type];
+    this._texCache[texKey] = { tex, meters };
+    return this._texCache[texKey];
   }
 
   levelOffset(level = 0) {
@@ -221,35 +227,37 @@ class HouseScene {
 
   getPbrMaps(texture, cacheKey) {
     this._pbrMapCache = this._pbrMapCache || {};
-    if (this._pbrMapCache[cacheKey]) return this._pbrMapCache[cacheKey];
+    const pbrKey = this.ecoMode ? `${cacheKey}:eco` : cacheKey;
+    if (this._pbrMapCache[pbrKey]) return this._pbrMapCache[pbrKey];
     const source = texture.image;
     const size = 512;
-    const canvas = document.createElement('canvas'); canvas.width = canvas.height = size;
+    const mapSize = this.ecoMode ? 64 : size;
+    const canvas = document.createElement('canvas'); canvas.width = canvas.height = mapSize;
     const cg = canvas.getContext('2d', { willReadFrequently: true });
-    cg.drawImage(source, 0, 0, size, size);
-    const pixels = cg.getImageData(0, 0, size, size), normal = cg.createImageData(size, size), rough = cg.createImageData(size, size);
+    cg.drawImage(source, 0, 0, mapSize, mapSize);
+    const pixels = cg.getImageData(0, 0, mapSize, mapSize), normal = cg.createImageData(mapSize, mapSize), rough = cg.createImageData(mapSize, mapSize);
     const lum = (x, y) => {
-      const i = ((y + size) % size * size + (x + size) % size) * 4;
+      const i = ((y + mapSize) % mapSize * mapSize + (x + mapSize) % mapSize) * 4;
       return (pixels.data[i] * 0.299 + pixels.data[i + 1] * 0.587 + pixels.data[i + 2] * 0.114) / 255;
     };
-    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-      const i = (y * size + x) * 4, dx = (lum(x + 1, y) - lum(x - 1, y)) * 2.1, dy = (lum(x, y + 1) - lum(x, y - 1)) * 2.1;
+    for (let y = 0; y < mapSize; y++) for (let x = 0; x < mapSize; x++) {
+      const i = (y * mapSize + x) * 4, dx = (lum(x + 1, y) - lum(x - 1, y)) * 2.1, dy = (lum(x, y + 1) - lum(x, y - 1)) * 2.1;
       const nx = -dx, ny = -dy, nz = 1, n = Math.hypot(nx, ny, nz);
       normal.data[i] = (nx / n * 0.5 + 0.5) * 255; normal.data[i + 1] = (ny / n * 0.5 + 0.5) * 255; normal.data[i + 2] = (nz / n * 0.5 + 0.5) * 255; normal.data[i + 3] = 255;
       const value = Math.max(130, Math.min(240, 214 - Math.abs(lum(x, y) - 0.5) * 44));
       rough.data[i] = rough.data[i + 1] = rough.data[i + 2] = value; rough.data[i + 3] = 255;
     }
-    const nc = document.createElement('canvas'); nc.width = nc.height = size; nc.getContext('2d').putImageData(normal, 0, 0);
-    const rc = document.createElement('canvas'); rc.width = rc.height = size; rc.getContext('2d').putImageData(rough, 0, 0);
+    const nc = document.createElement('canvas'); nc.width = nc.height = mapSize; nc.getContext('2d').putImageData(normal, 0, 0);
+    const rc = document.createElement('canvas'); rc.width = rc.height = mapSize; rc.getContext('2d').putImageData(rough, 0, 0);
     const normalMap = new THREE.CanvasTexture(nc), roughnessMap = new THREE.CanvasTexture(rc);
     [normalMap, roughnessMap].forEach(t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = this.maxAnisotropy; });
-    this._pbrMapCache[cacheKey] = { normalMap, roughnessMap };
-    return this._pbrMapCache[cacheKey];
+    this._pbrMapCache[pbrKey] = { normalMap, roughnessMap };
+    return this._pbrMapCache[pbrKey];
   }
 
   getWallTexture() {
     if (this._wallTexture) return this._wallTexture;
-    const S = 512;
+    const S = this.ecoMode ? 256 : 512;
     const c = document.createElement('canvas'); c.width = c.height = S;
     const g = c.getContext('2d');
     g.fillStyle = '#f6f4ef';
