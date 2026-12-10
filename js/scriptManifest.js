@@ -22,7 +22,7 @@ const ScriptManifest = (() => {
       // Métré, estimation et exports
       ...js(['costEstimate', 'xlsxExport', 'devisPdf', 'promoterAnalysis', 'habitability']),
       // Modules stratégiques
-      ...js(['vectorization', 'dxfImport', 'structuralAnalysis', 'bimExport', 'bioclimaticAudit', 'bioclimaticAnalysis',
+      ...js(['vectorization', 'dxfImport', 'ifcImport', 'structuralAnalysis', 'bimExport', 'bioclimaticAudit', 'bioclimaticAnalysis',
         'smartAnnotations', 'realtimeCollaboration', 'versionComparison', 'sketchRecognition', 'variantGenerator',
         'codeCompliance', 'architectCopilot']),
       // Modules PDF premium et livrables

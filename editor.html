@@ -53,6 +53,7 @@
           <div class="ed-menu-panel">
             <label class="ed-btn-file" for="file-plan" title="Importer une image ou un PDF de plan">Plan PDF / image…</label><input id="file-plan" type="file" hidden accept="application/pdf,.pdf,image/png,image/jpeg,.png,.jpg,.jpeg">
             <label class="ed-btn-file" for="file-dxf" title="Importer directement un plan CAO ASCII DXF (AutoCAD, ArchiCAD, LibreCAD — hors ligne, 0 $)">Plan DXF (CAO)…</label><input id="file-dxf" type="file" hidden accept=".dxf,application/dxf,image/vnd.dxf">
+            <label class="ed-btn-file" for="file-ifc" title="Importer une maquette BIM IFC (IFC2X3 / IFC4 — Archicad, Revit, hors ligne, 0 $)">Maquette IFC (BIM)…</label><input id="file-ifc" type="file" hidden accept=".ifc,application/step">
             <button id="btn-vector-pdf" type="button" title="Extraire directement les murs, portes et fenêtres d’un PDF CAO vectoriel (hors ligne, 0 $)">PDF vectoriel (CAO)</button>
             <button id="btn-ai-read" type="button" title="Lecture automatique du plan par IA (OpenRouter)"><svg class="i" aria-hidden="true"><use href="#i-sparkle"></use></svg> Lecture du plan par IA</button>
             <button id="btn-plan-cleanup" type="button" disabled title="Importez d’abord une image de plan">Nettoyer le plan importé…</button>
@@ -382,8 +383,9 @@
       </div>
 
       <div class="ed-advanced-card" id="adv-bim">
-        <h4>Export BIM (IFC / gbXML)</h4>
-        <p class="ed-note">Exporter le projet en format IFC (Revit/ArchiCAD) ou gbXML (analyse thermique).</p>
+        <h4>Import / Export BIM (IFC / gbXML)</h4>
+        <p class="ed-note">Importer une maquette IFC (Archicad / Revit) ou exporter le projet en format IFC2X3 / gbXML.</p>
+        <button id="btn-import-ifc" type="button">Importer un IFC…</button>
         <button id="btn-export-ifc" type="button">Exporter IFC</button>
         <button id="btn-export-gbxml" type="button">Exporter gbXML</button>
         <div id="bim-result" class="ed-advanced-result"></div>
@@ -772,6 +774,7 @@
   <script src="js/habitability.js"></script>
   <script src="js/vectorization.js"></script>
   <script src="js/dxfImport.js"></script>
+  <script src="js/ifcImport.js"></script>
   <script src="js/structuralAnalysis.js"></script>
   <script src="js/bimExport.js"></script>
   <script src="js/bioclimaticAudit.js"></script>

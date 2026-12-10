@@ -6,7 +6,7 @@
  * - gbXML (Green Building XML) : format pour l'analyse énergétique
  * 
  * Limites documentées :
- * - IFC2X3 : niveaux, murs percés, portes, fenêtres, dalles, pièces, colonnes, toitures (pas d'escalier ni de mobilier)
+ * - IFC2X3 : niveaux, murs percés, portes, fenêtres, dalles, pièces, colonnes, escaliers, toitures (pas de mobilier)
  * - gbXML basique (zones thermiques, surfaces)
  * - Ne gère pas les attributs avancés (phases, propriétés personnalisées)
  * 
@@ -55,7 +55,7 @@ const BIMExport = (() => {
 
   /**
    * Exporte le projet au format IFC2X3 (STEP) : niveaux, murs percés, portes, fenêtres, dalles avec trémies,
-   * pièces, colonnes et toitures. Repère IFC : X = x du plan, Y = −z, Z = altitude.
+   * pièces, colonnes, escaliers et toitures. Repère IFC : X = x du plan, Y = −z, Z = altitude.
    * @param {object} project
    * @param {object} options
    * @returns {string} — contenu IFC
@@ -106,8 +106,9 @@ const BIMExport = (() => {
     const sitePlace = `#${Number(site.slice(1)) - 1}`;
     const buildingPlace = place(sitePlace);
     const building = add(`IFCBUILDING(${head(opts.buildingName)},$,${buildingPlace},$,$,.ELEMENT.,$,$,$)`);
-    const walls = project.walls || [], rooms = project.rooms || [], columns = project.columns || [], canopies = project.canopies || [];
-    const levels = [...new Set([0, ...walls.map(levelOf), ...rooms.map(levelOf), ...canopies.map(levelOf)])].sort((a, b) => a - b);
+    const walls = project.walls || [], rooms = project.rooms || [], columns = project.columns || [], canopies = project.canopies || [], stairwells = project.stairwells || [];
+    const levels = [...new Set([0, ...walls.map(levelOf), ...rooms.map(levelOf), ...canopies.map(levelOf),
+      ...stairwells.map(s => Math.max(0, levelOf(s) - 1)), ...stairwells.map(s => Math.max(1, levelOf(s)))])].sort((a, b) => a - b);
     const storeys = new Map(levels.map(level => {
       const elevation = H.floor(level), placement = place(buildingPlace, 0, 0, elevation);
       const ref = add(`IFCBUILDINGSTOREY(${head(level ? `Niveau ${level}` : 'Rez-de-chaussée')},$,${placement},$,$,.ELEMENT.,${real(elevation)})`);
@@ -169,6 +170,41 @@ const BIMExport = (() => {
       const storey = storeys.get(levelOf(c)) || storeys.get(0), size = Number(c.size) || 0.3;
       storey.items.push(add(`IFCCOLUMN(${head(`Colonne ${i + 1}`)},$,${place(storey.placement, c.x, -c.z, 0)},${
         boxShape(0, 0, size, size, Number(c.h) || H.wall(levelOf(c)))},$)`));
+    });
+
+    const STAIR_ENUM = { straight: '.STRAIGHT_RUN_STAIR.', return: '.HALF_TURN_STAIR.', quarter: '.QUARTER_TURN_STAIR.', winder: '.QUARTER_WINDING_STAIR.', helical: '.SPIRAL_STAIR.' };
+    const HA = typeof HouseAuto !== 'undefined' ? HouseAuto : null;
+    stairwells.forEach((s, i) => {
+      if (!s || ![s.xMin, s.xMax, s.zMin, s.zMax].every(Number.isFinite) || s.xMax <= s.xMin || s.zMax <= s.zMin) return;
+      if (HA?.stairFits && !HA.stairFits(s)) return;
+      const upper = Math.max(1, Math.floor(Number(s.level) || 1)), lower = upper - 1;
+      const storey = storeys.get(lower) || storeys.get(levels[0]);
+      const upperStorey = storeys.get(upper);
+      const rise = Math.max(0.5, (upperStorey ? upperStorey.elevation : H.floor(upper)) - storey.elevation);
+      let blocks = [];
+      if (HA?.stairGeometry) {
+        const g = HA.stairGeometry(s, rise);
+        blocks = [...g.flights.flatMap(f => f.treads), ...(g.landings || [])];
+      } else {
+        const risers = 16, dx = s.xMax - s.xMin, dz = s.zMax - s.zMin, alongX = dx >= dz;
+        for (let k = 0; k < risers; k++) {
+          const y = (k + 1) * rise / risers;
+          blocks.push(alongX
+            ? { xMin: s.xMin + k * dx / risers, xMax: s.xMin + (k + 1) * dx / risers, zMin: s.zMin, zMax: s.zMax, y }
+            : { xMin: s.xMin, xMax: s.xMax, zMin: s.zMin + k * dz / risers, zMax: s.zMin + (k + 1) * dz / risers, y });
+        }
+      }
+      const stepH = Math.min(0.18, rise / 16);
+      const solids = blocks.map(b => {
+        const z0 = Math.max(0, b.y - stepH), h = Math.max(0.04, b.y - z0);
+        if (Array.isArray(b.poly) && b.poly.length >= 3) return extrude(polyProfile(b.poly), h, z0);
+        const w = b.xMax - b.xMin, d = b.zMax - b.zMin;
+        if (!(w > 0.02 && d > 0.02)) return null;
+        return extrude(rectProfile((b.xMin + b.xMax) / 2, -(b.zMin + b.zMax) / 2, w, d), h, z0);
+      }).filter(Boolean);
+      if (!solids.length) return;
+      const shapeEnum = STAIR_ENUM[s.stairType] || '.HALF_TURN_STAIR.';
+      storey.items.push(add(`IFCSTAIR(${head(s.name || `Escalier ${i + 1}`)},$,${place(storey.placement)},${shape('SweptSolid', solids)},$,${shapeEnum})`));
     });
 
     canopies.forEach((c, i) => {

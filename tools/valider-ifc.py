@@ -26,8 +26,8 @@ except ImportError:
     print("ifcopenshell est absent : pip install ifcopenshell")
     sys.exit(2)
 
-PRODUCTS = ("IfcWall", "IfcDoor", "IfcWindow", "IfcSlab", "IfcColumn", "IfcRoof", "IfcSpace")
-SOLIDS = ("IfcWall", "IfcSlab", "IfcDoor", "IfcWindow", "IfcColumn", "IfcRoof")
+PRODUCTS = ("IfcWall", "IfcDoor", "IfcWindow", "IfcSlab", "IfcColumn", "IfcStair", "IfcRoof", "IfcSpace")
+SOLIDS = ("IfcWall", "IfcSlab", "IfcDoor", "IfcWindow", "IfcColumn", "IfcStair", "IfcRoof")
 
 
 class Collect:

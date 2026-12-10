@@ -199,6 +199,27 @@ test('BIMExport - workflow complet export IFC', () => {
   assert.ok(ifc.includes('IFCSLAB'));
 });
 
+test('BIMExport - exportToIFC() exporte les escaliers (IFCSTAIR) depuis les trémies', () => {
+  const project = {
+    name: 'Duplex Escalier',
+    config: { wallHeight: 2.8, floorHeight: 3.0 },
+    rooms: [
+      { id: 'r0', name: 'Séjour', level: 0, bounds: { xMin: 0, xMax: 6, zMin: 0, zMax: 5 } },
+      { id: 'r1', name: 'Palier', level: 1, bounds: { xMin: 0, xMax: 6, zMin: 0, zMax: 5 } }
+    ],
+    walls: [
+      { level: 0, from: [0, 0], to: [6, 0], thick: 0.2, type: 'ext', openings: [] },
+      { level: 1, from: [0, 0], to: [6, 0], thick: 0.2, type: 'ext', openings: [] }
+    ],
+    stairwells: [
+      { level: 1, xMin: 0.5, xMax: 3.5, zMin: 0.5, zMax: 2.5, stairType: 'return', dir: '-x' }
+    ]
+  };
+  const ifc = BIMExport.exportToIFC(project);
+  assert.ok(ifc.includes('IFCSTAIR('));
+  assert.ok(ifc.includes('.HALF_TURN_STAIR.'));
+});
+
 test('BIMExport - workflow complet export gbXML', () => {
   const project = {
     name: 'Integration Test',
