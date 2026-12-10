@@ -98,7 +98,8 @@ const EditorLoad = (() => {
       if (!levelData[level]) levelData[level] = Object.fromEntries(LEVEL_ARRAYS.map(k => [k, []]));
       levelData[level][key].push(item);
     }));
-    p.levels = levelMetadata.length ? levelMetadata : [levelMeta(0), levelMeta(1)];
+    const maxLvl = Math.max(1, ...Object.keys(levelData).map(Number));
+    p.levels = levelMetadata.length ? levelMetadata : Array.from({ length: maxLvl + 1 }, (_, i) => levelMeta(i));
     const extras = {};
     Object.keys(src).forEach(k => { if (!EDITABLE.includes(k) && k !== 'totals') extras[k] = src[k]; });
     return { project: p, levelData, extras: Object.keys(extras).length ? extras : null };

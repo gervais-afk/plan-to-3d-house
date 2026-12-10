@@ -30,12 +30,14 @@ const EditorExport = (() => {
       const canopies = JSON.parse(JSON.stringify(allLevelItems('canopies')));
       const furniture = JSON.parse(JSON.stringify(allLevelItems('furniture')));
       const stairwells = JSON.parse(JSON.stringify(allLevelItems('stairwells')));
+      const maxLevel = Math.max(1, ...[walls, rooms, columns, canopies, furniture, stairwells]
+        .flatMap(arr => arr.map(item => Math.max(0, Number(item?.level) || 0))));
       const out = {
         meta: { name: p.meta.name, slug: p.meta.slug, subtitle: p.meta.subtitle || '', client: p.meta.client || '', clientVisible: p.meta.clientVisible === true, updated,
           ...Object.fromEntries(['architect', 'location', 'phase', 'revision', 'reference', 'issueDate', 'status', 'concept', 'contact', 'description'].filter(key => p.meta[key]).map(key => [key, String(p.meta[key])])),
           ...(Array.isArray(p.meta.sheets) ? { sheets: p.meta.sheets.map(sheet => Object.fromEntries(['title', 'number', 'level', 'revision', 'date', 'status', 'scale'].filter(key => sheet?.[key]).map(key => [key, String(sheet[key])]))) } : {}) },
         config: { wallHeight: p.config.wallHeight, floorHeight: p.config.floorHeight || 3 },
-        levels: [levelMeta(0), levelMeta(1)],
+        levels: Array.from({ length: maxLevel + 1 }, (_, i) => levelMeta(i)),
         walls: walls.map(w => ({ from: w.from, to: w.to, thick: w.thick, type: w.type, level: Number(w.level) || 0,
           openings: w.openings.slice().sort((a, b) => a.at - b.at).map(o => {
             const c = { type: o.type, level: Number(o.level === undefined ? w.level : o.level) || 0, at: r2(o.at), w: o.w, h: o.h, sill: o.sill || 0 };

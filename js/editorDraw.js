@@ -140,17 +140,18 @@ const EditorDraw = (() => {
         ctx.restore();
       }
 
-      // Calque fantôme du rez-de-chaussée : rendu seul, exclu du hit-test et de l'aimantation.
+      // Calque fantôme du niveau inférieur : rendu seul, exclu du hit-test et de l'aimantation.
       const ghostToggle = $('ed-ghost-toggle');
       S.ghostLevel = !!(ghostToggle && ghostToggle.checked);
-      if (S.activeLevel === 1 && S.ghostLevel && S.levelData[0]) {
+      const ghostSource = S.activeLevel >= 1 && S.ghostLevel ? S.levelData[S.activeLevel - 1] : null;
+      if (ghostSource) {
         ctx.save();
         ctx.globalAlpha = 0.24;
         ctx.setLineDash([5, 4]);
         ctx.strokeStyle = '#9a6f2a';
         ctx.lineWidth = 1.5;
-        (S.levelData[0].rooms || []).forEach(r => { roomPath(r); ctx.stroke(); });
-        (S.levelData[0].walls || []).forEach(w => {
+        (ghostSource.rooms || []).forEach(r => { roomPath(r); ctx.stroke(); });
+        (ghostSource.walls || []).forEach(w => {
           const a = toScreen(w.from[0], w.from[1]), b = toScreen(w.to[0], w.to[1]);
           ctx.lineWidth = Math.max(2, (w.thick || 0.15) * k);
           ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();

@@ -113,7 +113,9 @@
         <nav class="ed-level-tabs" aria-label="Niveau du plan">
           <button type="button" data-level="0" class="active">Rez-de-chaussée</button>
           <button type="button" data-level="1">Étage 1</button>
-          <label><input id="ed-ghost-toggle" type="checkbox" checked> RDC fantôme</label>
+          <button type="button" id="btn-add-level" title="Ajouter un niveau supérieur (R+2, R+3…)">+ Étage</button>
+          <button type="button" id="btn-dup-level" title="Dupliquer l’étage courant vers l’étage au-dessus en conservant l’alignement des poteaux et trémies">Dupliquer l’étage</button>
+          <label><input id="ed-ghost-toggle" type="checkbox" checked> <span id="ed-ghost-label">RDC fantôme</span></label>
         </nav>
 
         <div id="ed-draft-banner" class="ed-draft-banner" hidden role="status">

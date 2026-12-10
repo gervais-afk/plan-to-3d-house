@@ -100,9 +100,37 @@
   function levelMeta(level) {
     return { id: level, name: level === 0 ? 'Rez-de-chaussée' : `Étage ${level}`, elevation: LevelHeights.floorElevation(S.p && S.p.config, level) };
   }
+  function syncLevelTabs() {
+    const nav = document.querySelector('.ed-level-tabs');
+    if (!nav) return;
+    const maxDataLevel = Math.max(1, ...Object.keys(S.levelData || {}).map(k => Number(k) || 0), S.activeLevel || 0);
+    const addBtn = $('btn-add-level');
+    // Supprimer les onglets dynamiques (>= 2) obsolètes puis recréer dans l'ordre jusqu'à maxDataLevel
+    nav.querySelectorAll('[data-level]').forEach(btn => {
+      if (Number(btn.dataset.level) >= 2) btn.remove();
+    });
+    for (let lvl = 2; lvl <= maxDataLevel; lvl++) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.dataset.level = String(lvl);
+      btn.textContent = `Étage ${lvl}`;
+      btn.addEventListener('click', () => switchLevel(lvl));
+      if (addBtn) nav.insertBefore(btn, addBtn);
+      else nav.appendChild(btn);
+    }
+    nav.querySelectorAll('[data-level]').forEach(b => {
+      const active = Number(b.dataset.level) === S.activeLevel;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-pressed', String(active));
+    });
+    const ghostLbl = $('ed-ghost-label');
+    if (ghostLbl) {
+      ghostLbl.textContent = S.activeLevel > 1 ? `Étage ${S.activeLevel - 1} fantôme` : 'RDC fantôme';
+    }
+  }
   function switchLevel(level, markDirty = false) {
     level = Number(level) || 0;
-    if (level < 0 || level > 1 || level === S.activeLevel || !S.p) return;
+    if (level < 0 || level > 12 || level === S.activeLevel || !S.p) return;
     if (S.p.config.planImages && typeof S.p.config.planImages === 'object') {
       S.p.config.planImages[String(S.activeLevel)] = S.p.config.planImage || null;
       if (S.planDataUrl) {
@@ -124,13 +152,48 @@
     // après un changement de niveau sur les tableaux d'un autre étage.
     S.undo = []; S.redo = [];
     S.sel = null; S.draft = null; S.drag = null;
-    document.querySelectorAll('.ed-level-tabs [data-level]').forEach(b => {
-      const active = Number(b.dataset.level) === level;
-      b.classList.toggle('active', active);
-      b.setAttribute('aria-pressed', String(active));
-    });
+    syncLevelTabs();
     if (markDirty) { S.dirty = true; setSaveState('Modifications non enregistrées'); }
     refreshPanel(); draw();
+  }
+  function addNextLevel() {
+    const maxLvl = Math.max(1, ...Object.keys(S.levelData || {}).map(k => Number(k) || 0));
+    const next = Math.min(12, maxLvl + 1);
+    if (!S.levelData[next]) S.levelData[next] = Object.fromEntries(LEVEL_ARRAYS.map(key => [key, []]));
+    switchLevel(next, true);
+    toast(`Étage ${next} (R+${next}) ajouté`);
+    return next;
+  }
+  function duplicateActiveLevel() {
+    if (!S.p) return null;
+    const fromLevel = S.activeLevel || 0;
+    const targetLevel = Math.min(12, fromLevel + 1);
+    if (targetLevel === fromLevel) return null;
+    LEVEL_ARRAYS.forEach(key => { S.levelData[fromLevel][key] = S.p[key] || []; });
+    const src = S.levelData[fromLevel];
+    const clone = arr => JSON.parse(JSON.stringify(arr || []));
+    const nextData = {
+      walls: clone(src.walls).map(w => ({
+        ...w,
+        level: targetLevel,
+        openings: (w.openings || []).map(o => ({ ...o, level: targetLevel }))
+      })),
+      rooms: clone(src.rooms).map((r, i) => ({
+        ...r,
+        id: `${r.id || `piece-${i + 1}`}-n${targetLevel}`,
+        level: targetLevel
+      })),
+      columns: clone(src.columns).map(c => ({ ...c, level: targetLevel })),
+      canopies: [],
+      furniture: clone(src.furniture).map(f => ({ ...f, level: targetLevel })),
+      stairwells: fromLevel >= 1
+        ? clone(src.stairwells).map(s => ({ ...s, level: targetLevel }))
+        : clone(S.levelData[targetLevel]?.stairwells || [])
+    };
+    S.levelData[targetLevel] = nextData;
+    switchLevel(targetLevel, true);
+    toast(`Étage ${targetLevel} créé par duplication de ${fromLevel === 0 ? 'RDC' : `Étage ${fromLevel}`} (alignement conservé)`);
+    return targetLevel;
   }
   function allLevelItems(key) {
     const items = [];
@@ -210,11 +273,7 @@
     LEVEL_ARRAYS.forEach(key => { S.p[key] = S.levelData[0][key]; });
     S.undo = []; S.redo = []; S.sel = null; S.draft = null; S.dirty = false;
     setSaveState('');
-    document.querySelectorAll('.ed-level-tabs [data-level]').forEach(b => {
-      const active = Number(b.dataset.level) === 0;
-      b.classList.toggle('active', active);
-      b.setAttribute('aria-pressed', String(active));
-    });
+    syncLevelTabs();
     S.planDataUrl = null;
     S.levelPlanDataUrls = {};
     if (p.config.planImages && !p.config.planImage && p.config.planImages['0']) {
@@ -795,7 +854,7 @@
   }
 
   function addRect(a, b) {
-    if (S.tool === 'stairwell' && S.activeLevel === 0) { toast('Passez à Étage 1 pour dessiner la trémie', true); return; }
+    if (S.tool === 'stairwell' && S.activeLevel === 0) { toast('Passez à un étage (Étage 1, 2…) pour dessiner la trémie', true); return; }
     const xMin = r2(Math.min(a.x, b.x)), xMax = r2(Math.max(a.x, b.x)), zMin = r2(Math.min(a.z, b.z)), zMax = r2(Math.max(a.z, b.z));
     if (xMax - xMin < 0.3 || zMax - zMin < 0.3) return;
     commit();
@@ -1181,6 +1240,8 @@
   $('btn-new').onclick = async () => { if (await confirmLose()) { loadProject(emptyProject()); setTool('select'); toast('Nouveau projet : importez l\'image du plan'); } };
   $('btn-open').onclick = openDialog;
   document.querySelectorAll('.ed-level-tabs [data-level]').forEach(b => b.addEventListener('click', () => switchLevel(b.dataset.level)));
+  $('btn-add-level')?.addEventListener('click', addNextLevel);
+  $('btn-dup-level')?.addEventListener('click', duplicateActiveLevel);
   $('ed-ghost-toggle').addEventListener('change', draw);
   $('dlg-open-close').onclick = () => $('dlg-open').close();
   $('btn-import-villa').onclick = async () => {
@@ -1465,5 +1526,5 @@
   // API interne pour les modules complémentaires (lecture IA, caméras, vue 3D temps réel…)
   const addOverlayRenderer = fn => { if (typeof fn === 'function') customOverlays.push(fn); };
   const addCanvasClickHandler = fn => { if (typeof fn === 'function') customClickHandlers.push(fn); };
-  window.EditorAPI = { S, commit, refreshPanel, draw, toast, fitView, setTool, setPanelTab, select, switchLevel, loadProject, openProjectBySlug, loadStarterTemplate, autoFurnishRooms, projectPanel, openProjectInfoDialog, planPdfImport, applyPdfImportSelection, flushPendingPlanches, finishRectification, finishScaleControl, restoreOriginalPlanImage, setReviewOverlay, focusWorldPoint, addOverlayRenderer, addCanvasClickHandler, toScreen, toWorld, nearestWall, FURNITURE, OPENINGS, wallLen, projectOnWall, slugify, r2, round, allLevelItems, toProjectJson };
+  window.EditorAPI = { S, commit, refreshPanel, draw, toast, fitView, setTool, setPanelTab, select, switchLevel, addNextLevel, duplicateActiveLevel, loadProject, openProjectBySlug, loadStarterTemplate, autoFurnishRooms, projectPanel, openProjectInfoDialog, planPdfImport, applyPdfImportSelection, flushPendingPlanches, finishRectification, finishScaleControl, restoreOriginalPlanImage, setReviewOverlay, focusWorldPoint, addOverlayRenderer, addCanvasClickHandler, toScreen, toWorld, nearestWall, FURNITURE, OPENINGS, wallLen, projectOnWall, slugify, r2, round, allLevelItems, toProjectJson };
 })();

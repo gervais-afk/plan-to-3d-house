@@ -1436,7 +1436,10 @@ class HouseScene {
     if (this.canopyGroup) this.canopyGroup.children.forEach(mesh => {
       if (mesh.userData.explodable) mesh.position.y = mesh.userData.explodeBaseY + 5 * this.exploded;
     });
-    this.slabMeshes.forEach(mesh => { mesh.position.y = mesh.userData.baseY + (mesh.userData.nominalHeight || 0.18) * (1 - Math.max(0, Math.min(1, (this.elevationProgress - 0.38) / 0.14))) + 1.5 * this.exploded; });
+    this.slabMeshes.forEach(mesh => {
+      const lvl = Math.max(1, Number(mesh.userData.room?.level) || 1);
+      mesh.position.y = mesh.userData.baseY + (mesh.userData.nominalHeight || 0.18) * (1 - Math.max(0, Math.min(1, (this.elevationProgress - 0.38) / 0.14))) + 1.5 * lvl * this.exploded;
+    });
   }
 
   onResize() {
