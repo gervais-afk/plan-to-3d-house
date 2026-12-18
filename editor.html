@@ -245,7 +245,8 @@
       <button type="button" role="tab" id="est-tab-phases" data-est-tab="phases" aria-controls="est-panel-phases" aria-selected="false" tabindex="-1">Phasage &amp; Achats</button>
       <button type="button" role="tab" id="est-tab-promoter" data-est-tab="promoter" aria-controls="est-panel-promoter" aria-selected="false" tabindex="-1">Bilan Promoteur &amp; EUR</button>
     </div>
-    <form id="est-form">
+    <div class="ed-est-body">
+      <form id="est-form">
       <section id="est-panel-works" class="ed-est-panel" role="tabpanel" aria-labelledby="est-tab-works">
         <div class="ed-est-form">
           <fieldset class="ed-est-group"><legend>Prix au m²</legend>
@@ -316,6 +317,7 @@
         <div id="est-promoter-result" aria-live="polite"></div>
       </div>
     </section>
+    </div>
 
     <div class="ed-dialog-actions">
       <button id="est-reset" type="button">Valeurs par défaut</button>

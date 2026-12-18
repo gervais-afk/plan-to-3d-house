@@ -366,6 +366,24 @@ const EditorInput = (() => {
 
     // Fermeture automatique des menus déroulants de la barre d'outils au clic extérieur ou sur une action
     const toolbarMenus = [...(document.querySelectorAll?.('.ed-menu') || [])];
+    const exportsMenu = toolbarMenus.find(menu => menu.id === 'menu-exports');
+    const positionExportsPanel = () => {
+      const panel = exportsMenu?.querySelector?.('.ed-menu-panel');
+      const trigger = exportsMenu?.querySelector?.('summary');
+      if (!panel || !trigger) return;
+      if (!exportsMenu.open || window.innerWidth > 640 || !Number.isFinite(window.innerHeight)) {
+        panel.style?.removeProperty?.('--ed-menu-top');
+        return;
+      }
+      const triggerBottom = trigger.getBoundingClientRect().bottom;
+      const panelHeight = Math.min(panel.scrollHeight || 0, window.innerHeight - 24);
+      const maxTop = Math.max(12, window.innerHeight - panelHeight - 12);
+      const top = Math.min(Math.max(12, triggerBottom + 6), maxTop);
+      panel.style?.setProperty?.('--ed-menu-top', `${top}px`);
+    };
+    exportsMenu?.addEventListener?.('toggle', positionExportsPanel);
+    window.addEventListener?.('resize', positionExportsPanel);
+    window.addEventListener?.('orientationchange', positionExportsPanel);
     document.addEventListener?.('click', e => {
       for (const menu of toolbarMenus) {
         if (!menu.open) continue;
