@@ -120,8 +120,77 @@
       <div class="ed-est-kpi"><span>Équivalent EUR (fixe)</span><strong>${eurText}</strong></div>`;
   }
 
+  function appendTextElement(parent, tag, text, className) {
+    const element = document.createElement(tag);
+    element.textContent = String(text);
+    if (className) element.className = className;
+    parent.appendChild(element);
+    return element;
+  }
+
+  function renderDecisionSupport(plan, settings) {
+    const host = $('est-decision-support');
+    if (!host) return;
+    host.replaceChildren();
+    appendTextElement(host, 'h4', 'Repères de décision budgétaire');
+    const support = window.EstimateDecisionSupport;
+    if (!support || typeof support.analyze !== 'function') {
+      appendTextElement(host, 'p', 'Les repères de décision ne sont pas disponibles.', 'ed-note');
+      return;
+    }
+    const report = support.analyze(plan, settings);
+    if (!report.estimate.reference || report.estimate.reference <= 0) {
+      appendTextElement(host, 'p', 'Tracez au moins une pièce pour comparer les standings et contrôler le métré.', 'ed-note');
+      return;
+    }
+    const comparison = report.comparison;
+    if (comparison.available) {
+      appendTextElement(host, 'p', `Sensibilité au standing — base actuelle : ${comparison.currentLabel}.`, 'ed-note');
+      const cards = document.createElement('dl');
+      cards.className = 'ed-est-quantities';
+      for (const [key, title] of [['lower', 'Standing inférieur'], ['higher', 'Standing supérieur']]) {
+        const scenario = comparison[key];
+        if (!scenario) continue;
+        const card = document.createElement('div');
+        appendTextElement(card, 'dt', `${title} · ${scenario.label}`);
+        const amount = appendTextElement(card, 'dd', `${fmt(scenario.total.low)} à ${fmt(scenario.total.high)}`);
+        const delta = scenario.deltaMid;
+        const direction = delta < 0 ? 'Économie médiane' : delta > 0 ? 'Surcoût médian' : 'Écart médian nul';
+        appendTextElement(amount, 'small', `${direction} : ${delta > 0 ? '+' : ''}${fmt(delta)}${comparison.current.mid > 0 ? ` (${num.format(delta / comparison.current.mid * 100)} %)` : ''}`);
+        cards.appendChild(card);
+      }
+      host.appendChild(cards);
+    } else {
+      appendTextElement(host, 'p', comparison.reason, 'ed-note');
+    }
+
+    if (report.drivers.length) {
+      appendTextElement(host, 'h4', 'Postes les plus sensibles');
+      const list = document.createElement('ul');
+      for (const driver of report.drivers) {
+        const item = document.createElement('li');
+        item.textContent = `${driver.label} : ${fmt(driver.mid)} environ (${num.format(driver.sharePct)} % de l’enveloppe médiane).`;
+        list.appendChild(item);
+      }
+      host.appendChild(list);
+    }
+
+    appendTextElement(host, 'h4', 'Points de contrôle du métré');
+    if (report.checks.errors.length || report.checks.warnings.length) {
+      const list = document.createElement('ul');
+      list.className = 'ed-note warn';
+      for (const issue of [...report.checks.errors, ...report.checks.warnings]) appendTextElement(list, 'li', issue);
+      host.appendChild(list);
+    } else {
+      appendTextElement(host, 'p', 'Aucun avertissement automatique détecté. Ce résultat ne constitue pas une validation réglementaire ni structurelle.', 'ed-note');
+    }
+    appendTextElement(host, 'p', report.disclaimer, 'ed-note');
+  }
+
   function render() {
-    const e = C.estimate(project(), E.S.p.estimate);
+    const plan = project();
+    const settings = E.S.p.estimate;
+    const e = C.estimate(plan, settings);
     const q = e.quantities;
     const m2 = value => `${num.format(value)} m²`;
     const range = (low, high) => `<td>${fmt(low)}</td><td>${fmt(high)}</td>`;
@@ -129,6 +198,7 @@
     const phaseRows = (e.phases || []).map(p => `<tr><th scope="row">${p.step}. ${escape(p.label)} <small>(${num.format(p.sharePct)} % — ${escape(p.milestone)})</small></th>${range(p.low, p.high)}</tr>`).join('');
     const annexRows = e.annexes.map(a => `<tr><th scope="row">${escape(a.label)}</th>${range(a.low, a.high)}</tr>`).join('');
     renderSummary(e);
+    renderDecisionSupport(plan, settings);
 
     if (q.habitable + q.annexes <= 0) {
       $('est-result').innerHTML = '<p class="ed-note warn">Tracez d’abord des pièces : la surface de référence est nulle.</p>';
