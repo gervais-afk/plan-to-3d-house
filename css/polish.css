@@ -1366,7 +1366,18 @@ dialog.editorial-confirm::backdrop {
 
 @media (max-width: 640px) {
   .ed-est-summary {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-1);
+    padding: var(--space-2);
+    margin: var(--space-2) 0;
+  }
+
+  .ed-est-kpi:last-child {
+    grid-column: 1 / -1;
+  }
+
+  .ed-est-kpi strong {
+    font-size: var(--text-xs);
   }
 }
 
@@ -1383,16 +1394,37 @@ dialog.editorial-confirm::backdrop {
   font-variant-numeric: tabular-nums;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 640px) {
+  #dlg-estimate[open] {
+    display: block;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  #dlg-estimate .ed-est-body {
+    min-height: min(45dvh, 360px);
+    overflow: visible;
+    flex: none;
+  }
+
   .ed-estimate .ed-est-tabs {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x proximity;
+    scrollbar-width: thin;
+    margin: var(--space-2) 0;
   }
 
   .ed-estimate .ed-est-tabs [role="tab"] {
-    width: 100%;
+    flex: 0 0 auto;
+    width: max-content;
     min-height: var(--target);
-    text-align: left;
+    white-space: nowrap;
+    scroll-snap-align: start;
   }
 
   .ed-estimate .ed-est-group .ed-field {
@@ -1422,7 +1454,8 @@ dialog.editorial-confirm::backdrop {
   }
 
   .ed-estimate .ed-dialog-actions {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-1);
   }
 
   .ed-estimate .ed-dialog-actions button {

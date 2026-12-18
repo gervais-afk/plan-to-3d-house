@@ -46,10 +46,17 @@ test('Le corps de la boîte d’estimation seul défile ; récapitulatif, onglet
 test('Les actions du pied se replient et les champs prix sont empilés sur petits écrans', () => {
   assert.match(editorCss, /\.ed-estimate \.ed-dialog-actions\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/s);
   assert.match(editorCss, /\.ed-estimate \.ed-dialog-actions button\s*\{[^}]*min-height:\s*var\(--target\)/s);
-  assert.match(polishCss, /@media\s*\(max-width:\s*600px\)[\s\S]*?\.ed-estimate \.ed-dialog-actions\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+  assert.match(polishCss, /@media\s*\(max-width:\s*640px\)[\s\S]*?\.ed-estimate \.ed-dialog-actions\s*\{\s*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
   assert.match(polishCss, /\.ed-estimate \.ed-est-group \.ed-field\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+  assert.match(polishCss, /\.ed-estimate \.ed-est-tabs\s*\{[^}]*flex-wrap:\s*nowrap/);
   assert.match(polishCss, /\.ed-estimate \.ed-est-group \.ed-field label\s*\{[^}]*white-space:\s*normal/s);
   assert.match(editorCss, /\.ed-estimate\s*\{[^}]*width:\s*min\(820px,\s*calc\(100vw - 32px\)\)/s);
+});
+
+test('Sur petit écran, le dialogue peut défiler et le corps conserve une hauteur utile', () => {
+  assert.match(polishCss, /@media\s*\(max-width:\s*640px\)[\s\S]*?#dlg-estimate\[open\]\s*\{[^}]*overflow-y:\s*auto/s);
+  assert.match(polishCss, /#dlg-estimate \.ed-est-body\s*\{[^}]*min-height:\s*min\(45dvh,\s*360px\)/s);
+  assert.match(polishCss, /#dlg-estimate \.ed-est-body\s*\{[^}]*overflow:\s*visible/s);
 });
 
 test('Le delta de scénario est un bloc lisible, coloré par état et contenu via textContent', () => {
