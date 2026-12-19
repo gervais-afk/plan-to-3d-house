@@ -142,6 +142,18 @@ kbd {
   z-index: 40;
 }
 .ed-menu-right .ed-menu-panel { left: auto; right: 0; transform-origin: top right; }
+@media (max-width: 640px) {
+  .ed-menu-right .ed-menu-panel {
+    position: fixed;
+    inset-inline: 12px;
+    top: var(--ed-menu-top, 72px);
+    width: auto;
+    min-width: 0;
+    max-height: calc(100dvh - 24px);
+    overflow-y: auto;
+    transform-origin: top center;
+  }
+}
 .ed-menu[open] > .ed-menu-panel { animation: t-panel-in var(--dur-2) var(--ease-out); }
 .ed-menu-panel .ed-btn-file { width: 100%; border: 0; background: transparent; padding: 8px 10px; border-radius: 5px; gap: 7px; }
 .ed-menu-panel .ed-btn-file:hover { background: var(--paper-2); }
@@ -446,12 +458,63 @@ button:disabled { opacity: .6; cursor: default; }
 @media (prefers-reduced-motion: reduce) { .ed-toast, button { transition: none; } }
 
 /* Estimation FCFA */
-.ed-estimate { width: min(620px, calc(100vw - 24px)); overflow-y: auto; }
+.ed-estimate {
+  width: min(820px, calc(100vw - 32px));
+  max-width: min(820px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  min-width: 0;
+  overflow: hidden;
+  flex-direction: column;
+}
+.ed-estimate:not([open]) { display: none; }
+.ed-estimate[open] { display: flex; }
+.ed-estimate > h3,
+.ed-estimate > .ed-note,
+.ed-estimate > .ed-est-summary,
+.ed-estimate > .ed-est-tabs,
+.ed-estimate > .ed-dialog-actions { flex: 0 0 auto; }
+.ed-est-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.ed-est-body > form { min-width: 0; margin: 0; }
+.ed-estimate .ed-dialog-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  justify-content: stretch;
+  gap: 8px;
+  margin-top: 10px;
+}
+.ed-estimate .ed-dialog-actions button {
+  min-width: 0;
+  min-height: var(--target);
+  padding: 8px;
+  line-height: 1.35;
+  text-align: center;
+  white-space: normal;
+}
+.ed-est-delta {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 0.9em;
+  line-height: 1.4;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.ed-est-delta.is-saving { color: var(--success); }
+.ed-est-delta.is-increase { color: var(--warning); }
+.ed-est-delta.is-neutral { color: var(--muted); }
 .ed-est-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); column-gap: 14px; }
 .ed-est-form .ed-field { grid-template-columns: 1fr 120px; }
 .ed-estimate h4 { margin: 14px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-2); }
 .ed-est-quantities { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 6px; margin: 0; }
 .ed-est-quantities div { background: var(--paper-2); border-radius: 6px; padding: 7px 9px; }
+.ed-est-quantities div.ed-est-decision-card { background: var(--surface); }
 .ed-est-quantities dt { font-size: 11px; color: var(--ink-2); }
 .ed-est-quantities dd { margin: 2px 0 0; font-weight: 700; font-variant-numeric: tabular-nums; }
 .ed-est-table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -460,7 +523,9 @@ button:disabled { opacity: .6; cursor: default; }
 .ed-est-table th[scope="row"], .ed-est-table thead th:first-child { text-align: left; font-weight: 500; }
 .ed-est-table tfoot th, .ed-est-table tfoot td { font-weight: 800; border-bottom: 0; border-top: 2px solid var(--ink); }
 .ed-est-materials { list-style: none; padding: 0; margin: 0; font-size: 12px; }
-.ed-est-materials li { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--line); }
+.ed-est-materials li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 6px 10px; min-width: 0; padding: 5px 0; border-bottom: 1px solid var(--line); }
+.ed-est-materials li > span { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
+.ed-est-materials li > strong.tabular { flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ed-est-materials em { color: var(--warn); font-style: normal; }
 .ed-field[hidden] { display: none; }
 .ed-est-group { border: 1px solid var(--rule-soft); border-radius: var(--radius-md); padding: var(--space-2) var(--space-3) var(--space-1); margin: 0 0 var(--space-2); min-width: 0; }

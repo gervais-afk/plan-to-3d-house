@@ -152,11 +152,13 @@
         const scenario = comparison[key];
         if (!scenario) continue;
         const card = document.createElement('div');
+        card.className = 'ed-est-decision-card';
         appendTextElement(card, 'dt', `${title} · ${scenario.label}`);
         const amount = appendTextElement(card, 'dd', `${fmt(scenario.total.low)} à ${fmt(scenario.total.high)}`);
         const delta = scenario.deltaMid;
         const direction = delta < 0 ? 'Économie médiane' : delta > 0 ? 'Surcoût médian' : 'Écart médian nul';
-        appendTextElement(amount, 'small', `${direction} : ${delta > 0 ? '+' : ''}${fmt(delta)}${comparison.current.mid > 0 ? ` (${num.format(delta / comparison.current.mid * 100)} %)` : ''}`);
+        const deltaNote = appendTextElement(amount, 'small', `${direction} : ${delta > 0 ? '+' : ''}${fmt(delta)}${comparison.current.mid > 0 ? ` (${num.format(delta / comparison.current.mid * 100)} %)` : ''}`, 'ed-est-delta');
+        deltaNote.classList.add(delta < 0 ? 'is-saving' : delta > 0 ? 'is-increase' : 'is-neutral');
         cards.appendChild(card);
       }
       host.appendChild(cards);
@@ -245,7 +247,7 @@
           <tbody>${phaseRows}</tbody>
         </table>` : ''}
         <h4>Bordereau d’achats (chutes comprises)</h4>
-        <ul class="ed-est-materials">${e.materials.map(item => `<li><span>${escape(item.label)} : <strong>${num.format(item.quantity)} ${item.unit === 'u' ? 'u' : escape(item.unit)}</strong> × ${num.format(item.unitPrice)} FCFA <small>(${escape(item.source)})</small></span><strong>${fmt(item.cost)}</strong></li>`).join('')}</ul>
+        <ul class="ed-est-materials">${e.materials.map(item => `<li><span>${escape(item.label)} : <strong class="tabular">${num.format(item.quantity)} ${item.unit === 'u' ? 'u' : escape(item.unit)}</strong> × <span class="tabular">${num.format(item.unitPrice)} FCFA</span> <small>(${escape(item.source)})</small></span><strong class="tabular">${fmt(item.cost)}</strong></li>`).join('')}</ul>
         <p class="ed-note">Le bordereau est un repère d’achat déjà compris dans le gros œuvre : il ne s’ajoute pas au total.</p>
         <p class="ed-note">Sources : ${C.SOURCES.map(s => s.url ? `<a href="${escape(s.url)}" target="_blank" rel="noopener noreferrer">${escape(s.label)}</a>` : escape(s.label)).join(' · ')}</p>`;
     }
