@@ -1490,3 +1490,315 @@ dialog.editorial-confirm::backdrop {
     transform: translate(-50%, 0);
   }
 }
+
+/* 22. FINITIONS AUDIT VISUEL DESKTOP + MOBILE --------------------------- */
+/*
+ * Correctifs ciblés issus de l'audit réel (1440×900, 768×1024, 390×844,
+ * clair & sombre) : zéro couleur en dur, uniquement les variables tokens.css.
+ */
+
+/* 22a. Portail privé (portal.html) : wrap mobile sans débordement + contraste survol sombre */
+.portal-brand {
+  flex-wrap: wrap;
+  row-gap: var(--space-2);
+}
+
+@media (max-width: 540px) {
+  .portal-brand .security-badge {
+    margin-left: 0;
+  }
+
+  .portal-brand .theme-switch {
+    margin-left: auto;
+    min-height: var(--target);
+  }
+}
+
+body:has(.portal-brand) button.theme-switch:not(:disabled):hover,
+body:has(.portal-brand) button.theme-switch:not(:disabled):focus-visible {
+  background: var(--accent-wash);
+  border-color: var(--accent-ink);
+  color: var(--ink);
+}
+
+body:has(.portal-brand) a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target);
+}
+
+/* 22b. Assistant IA : thème sombre manuel ([data-scheme="dark"]) cohérent + zéro doublon FAB */
+:root[data-scheme="dark"] .ai-chat-drawer {
+  background: var(--surface);
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--accent-soft) 32%, var(--rule));
+}
+
+:root[data-scheme="dark"] :is(
+  .ai-chat-head,
+  .ai-chat-welcome,
+  .ai-chat-msg--model .ai-chat-bubble,
+  .ai-chat-textarea,
+  .ai-chat-capture-btn,
+  .ai-pipeline-card,
+  .ai-pipeline-brief,
+  .ai-pipeline-step,
+  .ai-pipeline-check,
+  .ai-pipeline-gate,
+  .ai-pipeline-field input,
+  .ai-pipeline-field select
+) {
+  background: var(--paper);
+  color: var(--ink);
+  border-color: var(--rule);
+}
+
+:root[data-scheme="dark"] :is(
+  .ai-chat-suggestion,
+  .ai-chat-icon-btn,
+  .ai-chat-composer,
+  .ai-chat-agent-btn,
+  .ai-chat-quick-chip,
+  .ai-pipeline-btn
+) {
+  background: var(--surface);
+  color: var(--ink);
+  border-color: var(--rule);
+}
+
+:root[data-scheme="dark"] :is(.ai-chat-pipeline-cta, .ai-pipeline-btn--primary) {
+  background: var(--accent-ink);
+  border-color: var(--accent-ink);
+  color: var(--paper);
+}
+
+:root[data-scheme="dark"] :is(
+  .ai-chat-agent-btn,
+  .ai-chat-quick-chip,
+  .ai-pipeline-badge,
+  .ai-pipeline-gate-title,
+  .ai-chat-welcome-brand span,
+  .ai-chat-kicker
+) {
+  color: var(--accent-ink);
+  border-color: color-mix(in srgb, var(--accent-soft) 45%, var(--rule));
+}
+
+:root[data-scheme="dark"] :is(
+  .ai-chat-title,
+  .ai-chat-welcome-brand strong,
+  .ai-pipeline-head strong,
+  .ai-pipeline-step-body strong
+) {
+  color: var(--ink);
+}
+
+:root[data-scheme="dark"] .ai-chat-welcome-head {
+  border-bottom-color: var(--rule-soft);
+}
+
+:root[data-scheme="dark"] .ai-chat-msg--user .ai-chat-bubble {
+  background: var(--accent);
+  color: var(--paper);
+}
+
+:root[data-scheme="dark"] :is(.ai-chat-launcher, .ai-chat-fab) {
+  background: var(--accent-ink);
+  border-color: var(--accent-ink);
+  color: var(--paper);
+}
+
+:root[data-scheme="dark"] :is(.ai-chat-launcher, .ai-chat-fab) .ihm-kbd {
+  background: color-mix(in srgb, var(--paper) 16%, transparent);
+  border-color: color-mix(in srgb, var(--paper) 34%, transparent);
+  color: var(--paper);
+}
+
+:root[data-scheme="dark"] :is(.ai-chat-launcher, .ai-chat-fab):hover,
+:root[data-scheme="dark"] :is(.ai-chat-launcher, .ai-chat-fab):focus-visible {
+  background: var(--accent-soft);
+  border-color: var(--accent-soft);
+  color: var(--paper);
+}
+
+/* Quand le lanceur IA est déjà présent dans l'en-tête (studio.html, accueil.html),
+   masque le FAB flottant en doublon pour ne plus recouvrir le footer, le carrousel ou les modales. */
+body:has(header .ai-chat-launcher) .ai-chat-fab {
+  display: none;
+}
+
+/* 22c. En-tête commun (accueil.html / index.html) : alignement vertical optique & select propre */
+.masthead .masthead-links {
+  align-items: center;
+}
+
+.masthead .masthead-links :is(.nav-link, .theme-switch, .ihm-cmd-trigger, .ai-chat-launcher) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  height: auto;
+  line-height: 1.2;
+}
+
+.masthead .masthead-links .nav-link[type="button"],
+.masthead #home-deliverables {
+  padding-inline: var(--space-3);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.masthead #home-deliverables:hover {
+  border-color: var(--accent-ink);
+  background: var(--accent-wash);
+  color: var(--ink);
+}
+
+.masthead .project-picker {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.masthead .project-picker select,
+.masthead select.project-picker {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  height: 40px;
+  padding: 0 var(--space-3);
+  line-height: 40px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  vertical-align: middle;
+}
+
+.masthead .ihm-cmd-trigger--compact {
+  max-width: none;
+  padding-inline: var(--space-3);
+}
+
+@media (max-width: 740px) {
+  body[data-workspace-view="cover"] {
+    --workspace-bar: 112px;
+  }
+
+  body[data-workspace-view="cover"] .masthead {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+  }
+
+  body[data-workspace-view="cover"] .masthead .brand {
+    justify-self: start;
+  }
+
+  body[data-workspace-view="cover"] .masthead .masthead-links {
+    grid-column: 1;
+    grid-row: 2;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-2);
+    width: 100%;
+  }
+
+  .masthead .masthead-links :is(.nav-link, .theme-switch, .ihm-cmd-trigger, .ai-chat-launcher),
+  .masthead .project-picker select,
+  .masthead select.project-picker {
+    min-height: var(--target);
+    height: auto;
+    line-height: 1.2;
+  }
+}
+
+/* 22d. Cockpit 3D (index.html) : pilule RENDU IA hors du dock bas */
+.photo-mode-control {
+  top: calc(var(--workspace-bar, 68px) + var(--space-3));
+  bottom: auto;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  max-width: calc(100vw - 24px);
+}
+
+@media (max-width: 850px) {
+  .photo-mode-control {
+    top: calc(var(--workspace-bar, 102px) + 56px);
+    bottom: auto;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+  }
+}
+
+/* Cohérence visuelle des raccourcis du dock bas (Coupe / Éclaté) */
+.tour-dock .dock-shortcuts .btn-toggle {
+  border-color: var(--hairline);
+  background: var(--surface-2);
+}
+
+/* 22e. Atelier (studio.html) & cibles tactiles mobile (>= 44px) */
+@media (max-width: 768px) {
+  .studio-head {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+    padding-top: var(--space-4);
+  }
+
+  .studio-head > * {
+    justify-self: start;
+  }
+}
+
+@media (max-width: 640px) {
+  .studio-brand,
+  .studio-top-link,
+  .studio-head .ihm-cmd-trigger,
+  .studio-head .ai-chat-launcher,
+  #print-prev,
+  #print-next,
+  #print-toggle,
+  #print-expand,
+  #resume-edit,
+  #resume-visit,
+  #resume-meeting,
+  #resume-link,
+  #print-project-link,
+  .ds-nav a,
+  .ds-brand,
+  .btn,
+  .btn--sm,
+  .ds-field input,
+  .ds-field select,
+  .welcome-main .footer-link {
+    min-height: var(--target);
+  }
+
+  #print-prev,
+  #print-next,
+  #print-toggle,
+  #print-expand {
+    min-width: var(--target);
+  }
+}
+
+/* 22f. Système visuel (design.html) : liens et champs démo propres */
+.ds-section a:not(.btn):not(.ds-brand):not(.ds-nav-link) {
+  color: var(--accent-ink);
+  text-underline-offset: 0.2em;
+}
+
+.ds-section a:not(.btn):not(.ds-brand):not(.ds-nav-link):hover {
+  color: var(--ink);
+}
+
+.ds-section input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]) {
+  min-height: var(--target);
+  padding: 0 var(--space-3);
+}
