@@ -214,6 +214,24 @@ test('StairTransition - checkCollisions() devrait ignorer les murs trop éloign�
   assert.strictEqual(collision.collisions, false);
 });
 
+test('StairTransition - checkCollisions() respecte le niveau, la hauteur et une ouverture à at: 0', () => {
+  const lowPath = { P0: [4.5, 1.65, 8], P1: [4.5, 1.65, 8], P2: [4.5, 1.65, 8], P3: [4.5, 1.65, 8] };
+  const doorway = { from: [4.5, 8], to: [4.5, 10], thick: 0.2, level: 0,
+    openings: [{ type: 'door', at: 0, w: 0.9, h: 2.1 }] };
+  assert.equal(StairTransition.checkCollisions(lowPath, [doorway]).collisions, false,
+    'at: 0 ouvre bien le passage au pied du mur');
+  assert.equal(StairTransition.checkCollisions(lowPath, [{ ...doorway, openings: [] }]).collisions, true);
+
+  const upperPath = { P0: [4.5, 4.5, 9], P1: [4.5, 4.5, 9], P2: [4.5, 4.5, 9], P3: [4.5, 4.5, 9] };
+  const lowerWall = { from: [4.5, 8], to: [4.5, 10], thick: 0.2, level: 0 };
+  const upperWall = { from: [4.5, 8], to: [4.5, 10], thick: 0.2, level: 1 };
+  const config = { floorHeight: 3, wallHeight: 2.8 };
+  assert.equal(StairTransition.checkCollisions(upperPath, [lowerWall], 20, { levels: [0, 1], config }).collisions, false,
+    'un mur du RDC ne bloque pas la trajectoire située à l’étage');
+  assert.equal(StairTransition.checkCollisions(upperPath, [upperWall], 20, { levels: [0, 1], config }).collisions, true,
+    'un mur de l’étage est testé à sa vraie altitude');
+});
+
 test('StairTransition - animateTransition() devrait animer la caméra le long de la trajectoire', async (t) => {
   // Sauté dans Node.js car requestAnimationFrame n'existe pas
   t.skip('requestAnimationFrame non disponible dans Node.js');

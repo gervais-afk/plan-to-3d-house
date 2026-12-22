@@ -15,7 +15,11 @@ class WalkController {
     this.speed = 4.2; // m/s
     this.eyeHeight = 1.59; // hauteur d'yeux en mètres
     this.playerRadius = 0.25; // rayon du corps
+    this.playerHeight = 1.72;
     this.colliders = [];
+    this.furnitureColliders = [];
+    this.doorColliders = [];
+    this.walkObstacles = [];
     this._probe = new THREE.Vector3();
 
     this.velocity = new THREE.Vector3();
@@ -69,6 +73,9 @@ class WalkController {
     const boxes = this.houseScene.colliderBoxes ||
       this.houseScene.wallMeshes.filter(m => m.userData.collide).map(m => new THREE.Box3().setFromObject(m));
     this.colliders = boxes.map(b => b.clone().expandByScalar(this.playerRadius));
+    this.furnitureColliders = WalkController.buildFurnitureColliders(HOUSE_DATA);
+    this.doorColliders = WalkController.buildDoorColliders(HOUSE_DATA);
+    this.walkObstacles = this.furnitureColliders.concat(this.doorColliders);
 
     const start = HOUSE_DATA.config.walkStart;
     if (initialPosition) {
@@ -220,19 +227,16 @@ class WalkController {
     const oldPos = this.camera.position.clone();
     const newPos = oldPos.clone().add(moveStep);
 
-    // Collision simple avec les cloisons
+    // Déplacement avec glissement séquentiel : les deux axes ne peuvent pas recomposer une pose bloquée.
     if (!this.checkWallCollision(newPos)) {
       this.camera.position.copy(newPos);
     } else {
-      // Test de glissement le long des axes X ou Z
-      const tryX = oldPos.clone().add(new THREE.Vector3(moveStep.x, 0, 0));
-      if (!this.checkWallCollision(tryX)) {
-        this.camera.position.x = tryX.x;
-      }
-      const tryZ = oldPos.clone().add(new THREE.Vector3(0, 0, moveStep.z));
-      if (!this.checkWallCollision(tryZ)) {
-        this.camera.position.z = tryZ.z;
-      }
+      const slidePos = oldPos.clone();
+      const tryX = slidePos.clone().add(new THREE.Vector3(moveStep.x, 0, 0));
+      if (!this.checkWallCollision(tryX)) slidePos.x = tryX.x;
+      const tryZ = slidePos.clone().add(new THREE.Vector3(0, 0, moveStep.z));
+      if (!this.checkWallCollision(tryZ)) slidePos.z = tryZ.z;
+      this.camera.position.copy(slidePos);
     }
 
     let stairSurface = this.stairFloorAt(this.camera.position.x, this.camera.position.z);
@@ -259,15 +263,87 @@ class WalkController {
     this.updateActiveRoom();
   }
 
+  static buildFurnitureColliders(project) {
+    const LH = typeof LevelHeights !== 'undefined' ? LevelHeights : null;
+    const config = project?.config || {};
+    const floorAt = level => LH ? LH.floorElevation(config, level) : level * (Number(config.floorHeight) || 3);
+    return (Array.isArray(project?.furniture) ? project.furniture : []).filter(item => {
+      const kind = String(item?.model || item?.symbol || item?.name || '').toLowerCase();
+      return item && item.collide !== false && !item.decor && !/rug|tapis|paillasson/.test(kind)
+        && Number(item.w) > 0 && Number(item.d) > 0 && Number(item.h) > 0.08
+        && Number.isFinite(Number(item.x)) && Number.isFinite(Number(item.z));
+    }).map(item => {
+      const level = Math.max(0, Number(item.level) || 0);
+      const height = Number(item.h);
+      const centerY = Number(item.y);
+      const elevation = Number(item.elev);
+      const localBase = Number.isFinite(centerY) ? Math.max(0, centerY - height / 2)
+        : Number.isFinite(elevation) ? Math.max(0, elevation) : 0;
+      const localTop = Number.isFinite(centerY) ? Math.max(localBase, centerY + height / 2) : localBase + height;
+      return {
+        x: Number(item.x), z: Number(item.z), w: Number(item.w), d: Number(item.d),
+        rotY: item.dims === 'local' && Number.isFinite(Number(item.rotY)) ? Number(item.rotY) : 0,
+        level, baseY: floorAt(level) + localBase, topY: floorAt(level) + localTop,
+        source: item
+      };
+    });
+  }
+
+  static buildDoorColliders(project) {
+    const geometry = typeof DoorGeometry !== 'undefined' ? DoorGeometry : null;
+    if (!geometry || typeof geometry.leafPose !== 'function') return [];
+    const LH = typeof LevelHeights !== 'undefined' ? LevelHeights : null;
+    const config = project?.config || {};
+    const floorAt = level => LH ? LH.floorElevation(config, level) : level * (Number(config.floorHeight) || 3);
+    const colliders = [];
+    for (const wall of Array.isArray(project?.walls) ? project.walls : []) {
+      const level = Math.max(0, Number(wall?.level) || 0);
+      for (const opening of Array.isArray(wall?.openings) ? wall.openings : []) {
+        if (opening?.type !== 'door') continue;
+        const pose = geometry.leafPose(wall, opening);
+        if (!pose) continue;
+        colliders.push({
+          x: pose.center.x, z: pose.center.z, w: pose.leafWidth, d: 0.06,
+          rotY: pose.rotationY, level,
+          baseY: floorAt(level), topY: floorAt(level) + pose.height,
+          source: opening
+        });
+      }
+    }
+    return colliders;
+  }
+
+  static circleIntersectsOrientedBox(pos, box, radius = 0.25) {
+    if (!pos || !box || ![pos.x, pos.z, box.x, box.z, box.w, box.d, radius].every(Number.isFinite)) return false;
+    const angle = Number.isFinite(Number(box.rotY)) ? Number(box.rotY) : 0;
+    const c = Math.cos(angle), s = Math.sin(angle);
+    const dx = pos.x - box.x, dz = pos.z - box.z;
+    const localX = dx * c - dz * s, localZ = dx * s + dz * c;
+    const closestX = Math.max(-box.w / 2, Math.min(box.w / 2, localX));
+    const closestZ = Math.max(-box.d / 2, Math.min(box.d / 2, localZ));
+    const ox = localX - closestX, oz = localZ - closestZ;
+    return ox * ox + oz * oz < radius * radius;
+  }
+
+  static collidesWithFurniture(pos, floorY, eyeHeight, radius, colliders) {
+    const bodyBottom = Number(floorY) || 0;
+    const bodyTop = bodyBottom + (Number(eyeHeight) || 1.59);
+    return (Array.isArray(colliders) ? colliders : []).some(box =>
+      box.topY > bodyBottom + 0.04 && box.baseY < bodyTop &&
+      WalkController.circleIntersectsOrientedBox(pos, box, radius));
+  }
+
   checkWallCollision(pos) {
-    const b = HOUSE_DATA.config.walkBounds;
-    if (pos.x < b.xMin || pos.x > b.xMax || pos.z < b.zMin || pos.z > b.zMax) return true;
+    const b = HOUSE_DATA.config?.walkBounds;
+    if (b && [b.xMin, b.xMax, b.zMin, b.zMax].every(Number.isFinite) &&
+      (pos.x < b.xMin || pos.x > b.xMax || pos.z < b.zMin || pos.z > b.zMax)) return true;
 
     this._probe.set(pos.x, this.currentFloorY + this.eyeHeight, pos.z);
     for (let i = 0; i < this.colliders.length; i++) {
       if (this.colliders[i].containsPoint(this._probe)) return true;
     }
-    return false;
+    return WalkController.collidesWithFurniture(pos, this.currentFloorY, this.playerHeight || this.eyeHeight,
+      this.playerRadius, this.walkObstacles || []);
   }
 
   updateActiveRoom() {

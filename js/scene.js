@@ -957,46 +957,51 @@ class HouseScene {
     const arcMat = new THREE.LineBasicMaterial({ color: 0x2b3440 });
     const leafMat = new THREE.MeshStandardMaterial({ color: 0xa88560, roughness: 0.55 });
     const entryMat = new THREE.MeshStandardMaterial({ color: 0x5b3e28, roughness: 0.45 });
+    const geometry = typeof DoorGeometry !== 'undefined' ? DoorGeometry : null;
 
-    HOUSE_DATA.walls.forEach(w => {
+    (HOUSE_DATA.walls || []).forEach(w => {
       const levelY = this.levelOffset(w.level);
-      const p1 = new THREE.Vector2(w.from[0], w.from[1]);
-      const dir = new THREE.Vector2(w.to[0] - w.from[0], w.to[1] - w.from[1]).normalize();
-      const n = new THREE.Vector2(-dir.y, dir.x);
+      const dx = w.to[0] - w.from[0], dz = w.to[1] - w.from[1], length = Math.hypot(dx, dz);
+      if (length < 0.05) return;
+      const ux = dx / length, uz = dz / length, nx = -uz, nz = ux;
 
-      w.openings.filter(op => op.type === 'door').forEach(op => {
-        const hingeEnd = op.hinge === 'end';
-        const sgn = hingeEnd ? -1 : 1;
-        const side = op.side || 1;
-        const hx = hingeEnd ? op.at + op.w / 2 : op.at - op.w / 2;
-        const H2 = new THREE.Vector2(p1.x + dir.x * hx, p1.y + dir.y * hx);
-        const leafW = op.w - 0.04;
+      (w.openings || []).filter(op => op.type === 'door').forEach(op => {
+        const pose = geometry?.leafPose(w, op);
+        if (!pose) return;
+        const hLeaf = Math.max(0.5, pose.height - 0.02);
+        const hinge = pose.hinge;
 
-        // Arc 2D (quart de cercle) + vantail à 90°
+        // Arc réel du débattement et vantail monté sur un groupe pivot placé à la paumelle.
         const pts = [];
         for (let i = 0; i <= 24; i++) {
-          const th = (i / 24) * Math.PI / 2;
-          const vx = dir.x * sgn * Math.cos(th) + n.x * side * Math.sin(th);
-          const vz = dir.y * sgn * Math.cos(th) + n.y * side * Math.sin(th);
-          pts.push(new THREE.Vector3(H2.x + vx * op.w, levelY + 0.03, H2.y + vz * op.w));
+          const angle = pose.angle * i / 24;
+          const vx = ux * pose.sign * Math.cos(angle) + nx * pose.side * Math.sin(angle);
+          const vz = uz * pose.sign * Math.cos(angle) + nz * pose.side * Math.sin(angle);
+          pts.push(new THREE.Vector3(hinge.x + vx * pose.width, levelY + 0.03, hinge.z + vz * pose.width));
         }
-        pts.push(new THREE.Vector3(H2.x, levelY + 0.03, H2.y));
+        pts.push(new THREE.Vector3(hinge.x, levelY + 0.03, hinge.z));
         this.annotationGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), arcMat));
 
-        // Vantail 3D entrouvert (porte d'entrée ouverte à 90° pour dégager le passage)
-        const isEntry = w.type === 'ext' && op.w >= 1.0;
-        const openAngle = (isEntry ? 92 : 70) * Math.PI / 180;
-        const ldx = dir.x * sgn * Math.cos(openAngle) + n.x * side * Math.sin(openAngle);
-        const ldz = dir.y * sgn * Math.cos(openAngle) + n.y * side * Math.sin(openAngle);
-        const hLeaf = op.h - 0.02;
-        const leaf = new THREE.Mesh(new THREE.BoxGeometry(leafW, hLeaf, 0.04), isEntry ? entryMat : leafMat);
-        leaf.position.set(H2.x + ldx * leafW / 2, levelY + hLeaf / 2, H2.y + ldz * leafW / 2);
-        leaf.rotation.y = -Math.atan2(ldz, ldx);
+        const pivot = new THREE.Group();
+        pivot.position.set(hinge.x, levelY, hinge.z);
+        pivot.rotation.y = pose.rotationY;
+        const leaf = new THREE.Mesh(
+          new THREE.BoxGeometry(pose.leafWidth, hLeaf, 0.04),
+          w.type === 'ext' && pose.width >= 1 ? entryMat : leafMat
+        );
+        leaf.position.set(pose.leafWidth / 2, hLeaf / 2, 0);
         leaf.castShadow = true;
         leaf.receiveShadow = true;
-        leaf.userData = { nominalY: levelY + hLeaf / 2, item: { level: w.level } };
-        this.scene.add(leaf);
-        this.furnitureMeshes.push(leaf);
+        pivot.add(leaf);
+        pivot.userData = {
+          nominalY: levelY,
+          item: { name: 'Porte battante', level: w.level, decor: true },
+          isDoorPivot: true,
+          hinge: { ...hinge },
+          opening: op
+        };
+        this.scene.add(pivot);
+        this.furnitureMeshes.push(pivot);
       });
     });
   }
@@ -1436,10 +1441,12 @@ class HouseScene {
     return !!this.explodedTarget;
   }
 
-  updateTechnicalAnimations() {
+  updateTechnicalAnimations(dt = 1 / 60) {
     const target = this.explodedTarget || 0;
     this.exploded = this.exploded === undefined ? 0 : this.exploded;
-    this.exploded += (target - this.exploded) * 0.08;
+    const delta = Number.isFinite(dt) ? Math.max(0, Math.min(0.1, dt)) : 1 / 60;
+    const blend = 1 - Math.exp(-5 * delta); // conserve ≈ 0.08 à 60 FPS, sans dépendre du taux d’image
+    this.exploded += (target - this.exploded) * blend;
     if (Math.abs(target - this.exploded) < 0.001) this.exploded = target;
     if (this.canopyGroup) this.canopyGroup.children.forEach(mesh => {
       if (mesh.userData.explodable) mesh.position.y = mesh.userData.explodeBaseY + 5 * this.exploded;
@@ -1459,8 +1466,8 @@ class HouseScene {
     this.renderer.setSize(this.width, this.height, false);
   }
 
-  render() {
-    this.updateTechnicalAnimations();
+  render(dt = 1 / 60) {
+    this.updateTechnicalAnimations(dt);
     this.renderer.render(this.scene, this.camera);
   }
 }

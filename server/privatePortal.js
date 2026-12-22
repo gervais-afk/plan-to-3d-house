@@ -16,7 +16,7 @@ const isClient = session => session && session.role !== 'architect';
 // Seuls les éléments génériques du viewer sont partagés. Les fichiers d’un projet passent
 // tous par la même règle, y compris les requêtes HEAD et Range sur les rendus et les vidéos.
 const viewerFiles = new Set(['js/portal-context.js', 'js/levelHeights.js', 'js/facadeElements.js', 'js/siteVrd.js', 'js/houseDataCore.js', 'js/data.js', 'js/projectLoader.js',
-  'js/scene.js', 'js/variantState.js', 'js/solarStudy.js', 'js/realism.js', 'js/assets.js', 'js/presentationPlan.js',
+  'js/doorGeometry.js', 'js/scene.js', 'js/variantState.js', 'js/solarStudy.js', 'js/realism.js', 'js/assets.js', 'js/presentationPlan.js',
   'js/renderStudio.js', 'js/aiSequence.js', 'js/scrollTour.js', 'js/walkController.js', 'js/minimap.js', 'js/solarOptions.js',
   'js/clientFinishes.js', 'js/clientTools.js', 'js/clientVariants.js', 'js/clientFeedback.js', 'js/clientBrochure.js',
   'js/aiPrompt.js', 'js/fidelityCheck.js', 'js/deliverableGate.js', 'js/deliverableChecklist.js', 'js/pdfIdentity.js', 'js/gateReviewUI.js', 'js/app.js', 'js/scriptManifest.js', 'js/workspace.js', 'js/plateOverlay.js', 'js/aiStudioSuite.js', 'css/visite.css', 'css/cockpit.css', 'css/ihm.css', 'js/clientDecisions.js',

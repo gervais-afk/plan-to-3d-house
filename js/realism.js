@@ -1022,11 +1022,12 @@
   };
 
   P.updateRealism = function (dt) {
+    const delta = Number.isFinite(dt) ? Math.max(0, Math.min(0.1, dt)) : 0;
     if (this.ecoMode) {
       if (this._atmoDirty) { this._atmoDirty = false; this.applyAtmosphere(); }
       return;
     }
-    this._windTime = (this._windTime || 0) + dt;
+    this._windTime = (this._windTime || 0) + delta;
     const t = this._windTime;
     const living = this.livingSceneEnabled !== false;
 
@@ -1121,12 +1122,11 @@
       attr.needsUpdate = true; mesh.geometry.computeVertexNormals();
     });
     if (this.solarHour != null && this.solarHour !== this.solarTarget) {
-      this.solarHour = lerp(this.solarHour, this.solarTarget, Math.min(1, dt * 14));
+      this.solarHour = lerp(this.solarHour, this.solarTarget, 1 - Math.exp(-14 * delta));
       if (Math.abs(this.solarHour - this.solarTarget) < 0.01) this.solarHour = this.solarTarget;
       this._atmoDirty = true;
     } else if (this.solarHour == null && this.night !== this.nightTarget) {
-      const step = dt / 1.2;
-      this.night = this.nightTarget > this.night ? Math.min(this.nightTarget, this.night + step) : Math.max(this.nightTarget, this.night - step);
+      this.night = lerp(this.night, this.nightTarget, 1 - Math.exp(-delta / 0.42));
       this._atmoDirty = true;
     }
     if (this._atmoDirty && this.pbrMaterials) this.applyAtmosphere();

@@ -46,7 +46,7 @@ const ScriptManifest = (() => {
     three: ['assets/vendor/three/three.min.js'],
     // Facultatifs : la visite reste utilisable si l'un d'eux manque.
     threeExtras: ['GLTFLoader.js', 'RGBELoader.js', 'RoomEnvironment.js'].map(name => `assets/vendor/three/${name}`),
-    viewer: js(['icons', 'data', 'projectLoader', 'scene', 'variantState', 'solarStudy', 'realism', 'assets', 'presentationPlan',
+    viewer: js(['icons', 'data', 'projectLoader', 'doorGeometry', 'scene', 'variantState', 'solarStudy', 'realism', 'assets', 'presentationPlan',
       'renderStudio', 'aiSequence', 'scrollTour', 'walkController', 'minimap', 'clientFinishes', 'solarOptions', 'clientTools',
       'clientVariants', 'clientDecisions', 'clientFeedback', 'woodGrain', 'clientBrochure', 'sheetClassifier', 'planBook', 'aiPrompt',
       'fidelityCheck', 'gateReviewUI', 'aiStudioSuite', 'app', 'presentMode'])
@@ -67,6 +67,7 @@ const ScriptManifest = (() => {
     'js/deliverableGate.js': ['FidelityCheck'],
     'js/pdfIdentity.js': ['WoodGrain'],
     'js/planBook.js': ['AiPrompt', 'FidelityCheck', 'DeliverableGate', 'THREE'],
+    'js/presentationPlan.js': ['RenderStudio'],
     'js/clientBrochurePremium.js': ['AiPrompt', 'DeliverableGate'],
     'js/clientBrochure.js': ['AiPrompt'],
     'js/renderStudio.js': ['AiSequence', 'AiPrompt', 'FidelityCheck', 'houseScene'],

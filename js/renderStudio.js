@@ -648,27 +648,42 @@ class RenderStudio {
     return RenderStudio.preflightRgba(ctx.getImageData(0, 0, w, h).data, w, h, options);
   }
 
+  /** Cadre planimétrique partagé : même centre et même emprise pour le plan 2D et les vues 3D. */
+  static canonicalFrame(project) {
+    const xs = [], zs = [];
+    const add = (x, z) => {
+      x = Number(x); z = Number(z);
+      if (Number.isFinite(x) && Number.isFinite(z)) { xs.push(x); zs.push(z); }
+    };
+    (Array.isArray(project?.walls) ? project.walls : []).forEach(w => {
+      add(w.from?.[0], w.from?.[1]); add(w.to?.[0], w.to?.[1]);
+    });
+    (Array.isArray(project?.rooms) ? project.rooms : []).forEach(room => {
+      const b = room?.bounds;
+      if (b && [b.xMin, b.xMax, b.zMin, b.zMax].every(value => Number.isFinite(Number(value)))) {
+        add(b.xMin, b.zMin); add(b.xMax, b.zMax);
+      } else if (Array.isArray(room?.poly)) {
+        room.poly.forEach(point => Array.isArray(point) ? add(point[0], point[1]) : add(point?.x, point?.z ?? point?.y));
+      }
+    });
+    if (!xs.length) { xs.push(-5, 5); zs.push(-5, 5); }
+    const xMin = Math.min(...xs), xMax = Math.max(...xs), zMin = Math.min(...zs), zMax = Math.max(...zs);
+    const cx = (xMin + xMax) * 0.5, cz = (zMin + zMax) * 0.5;
+    const span = Math.max(10, xMax - xMin, zMax - zMin);
+    const size = Math.max(14, Math.ceil(span + 2.5));
+    return { cx, cz, span, size, xMin: cx - size / 2, xMax: cx + size / 2, zMin: cz - size / 2, zMax: cz + size / 2, aspectRatio: 1 };
+  }
+
   /**
    * Construit un jeu déterministe de caméras canoniques pour tout projet (façade, vue aérienne,
    * et pièces habitables principales à hauteur d'œil 1,55 m), fusionné avec `project.styleBible.cameras`.
    */
   static canonicalCameras(project) {
     const rooms = Array.isArray(project?.rooms) ? project.rooms : [];
-    const walls = Array.isArray(project?.walls) ? project.walls : [];
     const saved = Array.isArray(project?.styleBible?.cameras) ? project.styleBible.cameras : [];
     const byId = new Map();
-
-    const xs = [
-      ...walls.flatMap(w => [w.from?.[0], w.to?.[0]]),
-      ...rooms.filter(r => r.bounds).flatMap(r => [r.bounds.xMin, r.bounds.xMax])
-    ].filter(Number.isFinite);
-    const zs = [
-      ...walls.flatMap(w => [w.from?.[1], w.to?.[1]]),
-      ...rooms.filter(r => r.bounds).flatMap(r => [r.bounds.zMin, r.bounds.zMax])
-    ].filter(Number.isFinite);
-    const cx = xs.length ? (Math.min(...xs) + Math.max(...xs)) * 0.5 : 0;
-    const cz = zs.length ? (Math.min(...zs) + Math.max(...zs)) * 0.5 : 0;
-    const span = Math.max(10, xs.length ? Math.max(...xs) - Math.min(...xs) : 12, zs.length ? Math.max(...zs) - Math.min(...zs) : 12);
+    const frame = RenderStudio.canonicalFrame(project);
+    const cx = frame.cx, cz = frame.cz, span = frame.size;
     const LH = typeof LevelHeights !== 'undefined' ? LevelHeights : typeof require === 'function' ? require('./levelHeights.js') : null;
     const maxLevel = rooms.reduce((m, r) => Math.max(m, Number(r.level) || 0), 0);
     const midY = LH.floorElevation(project?.config, maxLevel + 1) * 0.55;
