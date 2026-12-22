@@ -7,7 +7,10 @@
  * 5. Génération de Variantes A / B chiffrées (Éco / Standard vs Standing Bioclimatique)
  */
 
+const path = require('node:path');
 const LevelHeights = require('../js/levelHeights.js');
+const AssistantActions = require('../js/assistantActions.js');
+const ArchitectCopilot = require('../js/architectCopilot.js');
 
 const round2 = n => Math.round(Number(n || 0) * 100) / 100;
 const clamp = (n, min, max) => Math.max(min, Math.min(max, Number(n) || 0));
@@ -516,42 +519,226 @@ function parseDeterministicPatchOps(instruction) {
   return ops;
 }
 
+function exactObjectKeys(value, keys) {
+  return value && typeof value === 'object' && !Array.isArray(value) &&
+    Object.keys(value).sort().join('|') === keys.slice().sort().join('|');
+}
+
+function buildCopilotOperations(project, proposedOperations) {
+  if (!Array.isArray(proposedOperations) || proposedOperations.length < 1 || proposedOperations.length > 20) {
+    throw new Error('La proposition IA doit contenir de 1 à 20 opérations JSON autorisées.');
+  }
+  const operations = [];
+  const rooms = Array.isArray(project?.rooms) ? project.rooms : [];
+  const walls = Array.isArray(project?.walls) ? project.walls : [];
+  const fail = message => { throw new Error(`Opération IA refusée : ${message}`); };
+  const pushChecked = operation => {
+    const errors = AssistantActions.validateCopilotOperation(operation, operations.length);
+    if (errors.length) fail(errors.join(' · '));
+    operations.push(operation);
+  };
+  const eachOpening = callback => walls.forEach((wall, wallIndex) => {
+    const openings = Array.isArray(wall?.openings) ? wall.openings : wall?.opening ? [wall.opening] : [];
+    openings.forEach((opening, openingIndex) => callback(wall, opening, wallIndex, openingIndex));
+  });
+
+  for (const raw of proposedOperations) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || typeof raw.type !== 'string') fail('type absent ou format non objet.');
+    const legacyShape = (raw.type === 'set_roof_style' && Object.prototype.hasOwnProperty.call(raw, 'value')) ||
+      (raw.type === 'add_canopy' && Object.prototype.hasOwnProperty.call(raw, 'w')) ||
+      (raw.type === 'rename_room' && Object.prototype.hasOwnProperty.call(raw, 'from'));
+    if (AssistantActions.COPILOT_OPERATION_TYPES.has(raw.type) && !legacyShape) {
+      pushChecked(raw);
+      continue;
+    }
+    switch (raw.type) {
+      case 'set_wall_height': {
+        if (!exactObjectKeys(raw, ['type', 'value']) || typeof raw.value !== 'number' || !Number.isFinite(raw.value)) fail('set_wall_height doit contenir uniquement une valeur numérique.');
+        const levels = [...new Set([...LevelHeights.usedLevels(project), ...Object.keys(LevelHeights.normalize(project?.config?.levelHeights) || {}).map(Number)])].sort((a, b) => a - b);
+        for (const level of (levels.length ? levels : [0])) pushChecked({ type: 'fix_level_height', level, height: raw.value, unit: 'm' });
+        break;
+      }
+      case 'set_roof_style': {
+        if (!exactObjectKeys(raw, ['type', 'value']) || !['hip', 'flat', 'none'].includes(raw.value)) fail('set_roof_style doit contenir value=hip|flat|none.');
+        pushChecked({ type: 'set_roof_style', style: raw.value });
+        break;
+      }
+      case 'add_pergola':
+      case 'add_canopy': {
+        if (!exactObjectKeys(raw, ['type', 'w', 'd']) || typeof raw.w !== 'number' || !Number.isFinite(raw.w) || typeof raw.d !== 'number' || !Number.isFinite(raw.d)) fail(`${raw.type} doit contenir uniquement w et d en mètres.`);
+        pushChecked({ type: 'add_canopy', kind: raw.type === 'add_pergola' ? 'pergola' : 'slab', width: raw.w, depth: raw.d, unit: 'm' });
+        break;
+      }
+      case 'widen_doors': {
+        if (!exactObjectKeys(raw, ['type', 'value']) || typeof raw.value !== 'number' || !Number.isFinite(raw.value)) fail('widen_doors doit contenir une largeur numérique en mètres.');
+        eachOpening((wall, opening, wallIndex, openingIndex) => {
+          if (opening?.type !== 'door') return;
+          const width = Number(opening.w ?? opening.width);
+          if (!Number.isFinite(width) || width <= 0 || width >= raw.value) return;
+          const level = Math.max(0, Number(wall.level) || 0);
+          pushChecked({ type: 'adjust_opening', entityId: `opening:${level}:${wallIndex}:${openingIndex}`, width: raw.value, unit: 'm' });
+        });
+        break;
+      }
+      case 'enlarge_windows': {
+        if (!exactObjectKeys(raw, ['type', 'factor']) || typeof raw.factor !== 'number' || !Number.isFinite(raw.factor)) fail('enlarge_windows doit contenir un facteur numérique.');
+        eachOpening((wall, opening, wallIndex, openingIndex) => {
+          if (!['window', 'bay'].includes(opening?.type)) return;
+          const width = Number(opening.w ?? opening.width);
+          if (!Number.isFinite(width) || width <= 0) return;
+          const nextWidth = Math.round(width * raw.factor * 100) / 100;
+          if (nextWidth <= width + 0.01) return;
+          const level = Math.max(0, Number(wall.level) || 0);
+          pushChecked({ type: 'adjust_opening', entityId: `opening:${level}:${wallIndex}:${openingIndex}`, width: nextWidth, unit: 'm' });
+        });
+        break;
+      }
+      case 'rename_room': {
+        if (!exactObjectKeys(raw, ['type', 'from', 'to']) || typeof raw.from !== 'string' || typeof raw.to !== 'string' || !raw.from.trim() || !raw.to.trim()) fail('rename_room doit contenir from et to non vides.');
+        const matches = rooms.map((room, index) => ({ room, index })).filter(({ room }) => String(room?.name || '').toLowerCase().includes(raw.from.trim().toLowerCase()));
+        if (matches.length !== 1) fail(matches.length ? `la pièce « ${raw.from} » est ambiguë (${matches.length} correspondances).` : `la pièce « ${raw.from} » est absente.`);
+        const { room, index } = matches[0];
+        const level = Math.max(0, Number(room.level) || 0);
+        pushChecked({ type: 'rename_room', entityId: `room:${level}:${index}`, name: raw.to.trim() });
+        break;
+      }
+      default:
+        fail(`type « ${raw.type} » absent de l’allowlist versionnée.`);
+    }
+  }
+  if (!operations.length) throw new Error('La demande ne correspond à aucune opération mesurée et autorisée.');
+  if (operations.length > 20) throw new Error('La modification dépasse la limite de 20 opérations atomiques autorisées.');
+  return operations;
+}
+
+function humanizeCopilotChanges(changes) {
+  return changes.map(change => {
+    const before = change.before || {}, after = change.after || {};
+    if (change.type === 'fix_level_height') return `Niveau ${change.level} : hauteur ${before.height == null ? 'non mesurée' : `${Number(before.height).toFixed(2)} m`} → ${Number(after.height).toFixed(2)} m.`;
+    if (change.type === 'set_roof_style') return `Toiture : ${before.style} → ${after.style}.`;
+    if (change.type === 'rename_room') return `Pièce ${change.entityId} : « ${before.name} » → « ${after.name} ».`;
+    if (change.type === 'adjust_opening') return `Ouverture ${change.entityId} : ${Number(before.width || 0).toFixed(2)} m → ${Number(after.width || 0).toFixed(2)} m.`;
+    if (change.type === 'move_furniture') return `Mobilier ${change.entityId} : position ajustée sur le niveau ${change.level}.`;
+    if (change.type === 'remove_furniture') return `Mobilier ${change.entityId} retiré du niveau ${change.level}.`;
+    if (change.type === 'move_wall_endpoint') return `Extrémité ${change.endpoint || ''} du mur ${change.entityId} déplacée.`;
+    if (change.type === 'add_canopy') return `${after.kind === 'pergola' ? 'Pergola' : 'Auvent'} proposé(e) : ${Number(after.width).toFixed(2)} × ${Number(after.depth).toFixed(2)} m.`;
+    return `${change.type} — ${change.entityId || 'projet'}`;
+  });
+}
+
 async function computeNaturalLanguagePatch(project, instruction, { geminiClient = null, rootDir = path.resolve(__dirname, '..') } = {}) {
   const cleanInst = cleanText(instruction, 600);
   if (!cleanInst) throw Object.assign(new Error('Précisez la modification à appliquer sur le plan.'), { status: 400 });
   if (!project || typeof project !== 'object') throw Object.assign(new Error('Plan projet requis.'), { status: 400 });
 
-  let ops = parseDeterministicPatchOps(cleanInst);
+  let rawOperations = parseDeterministicPatchOps(cleanInst);
   let source = 'engine';
-
-  if (!ops.length && geminiClient && typeof geminiClient.isConfigured === 'function' && geminiClient.isConfigured(rootDir)) {
+  if (!rawOperations.length && geminiClient && typeof geminiClient.isConfigured === 'function' && geminiClient.isConfigured(rootDir)) {
     try {
-      const roomNames = (project.rooms || []).map(r => r.name).filter(Boolean).slice(0, 16).join(', ');
+      const measured = value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value)) ? Number(value) : null;
+      const rooms = (Array.isArray(project.rooms) ? project.rooms : []).slice(0, 80).map((rawRoom, index) => {
+        const room = rawRoom && typeof rawRoom === 'object' ? rawRoom : {};
+        const bounds = room.bounds && typeof room.bounds === 'object' ? Object.fromEntries(
+          ['xMin', 'xMax', 'zMin', 'zMax'].map(key => [key, measured(room.bounds[key])]).filter(([, value]) => value !== null)
+        ) : null;
+        const poly = Array.isArray(room.poly) ? room.poly.slice(0, 100).map(point => Array.isArray(point)
+          ? point.slice(0, 2).map(measured)
+          : [measured(point?.x), measured(point?.z ?? point?.y)]).filter(point => point.length === 2 && point.every(value => value !== null)) : null;
+        return { id: `room:${Math.max(0, Number(room.level) || 0)}:${index}`, name: cleanText(room.name, 60), level: Number(room.level) || 0,
+          ...(bounds && Object.keys(bounds).length ? { bounds } : {}), ...(poly?.length >= 3 ? { polygon: poly } : {}) };
+      });
+      const walls = (Array.isArray(project.walls) ? project.walls : []).slice(0, 300).map((rawWall, wallIndex) => {
+        const wall = rawWall && typeof rawWall === 'object' ? rawWall : {};
+        const from = Array.isArray(wall.from) ? wall.from.slice(0, 2).map(measured) : [measured(wall.x1), measured(wall.z1)];
+        const to = Array.isArray(wall.to) ? wall.to.slice(0, 2).map(measured) : [measured(wall.x2), measured(wall.z2)];
+        const length = [...from, ...to].every(value => value !== null) ? Math.hypot(to[0] - from[0], to[1] - from[1]) : null;
+        const sourceOpenings = Array.isArray(wall.openings) ? wall.openings : (wall.opening ? [wall.opening] : []);
+        return { id: `wall:${Math.max(0, Number(wall.level) || 0)}:${wallIndex}`, level: Number(wall.level) || 0,
+          ...(from.every(value => value !== null) ? { from } : {}), ...(to.every(value => value !== null) ? { to } : {}), ...(length > 0 ? { length } : {}),
+          openings: sourceOpenings.map((rawOpening, index) => {
+            const opening = rawOpening && typeof rawOpening === 'object' ? rawOpening : {};
+            const pos = measured(opening.pos), rawAt = measured(opening.at) ?? (pos === null ? null : pos >= 0 && pos <= 1 ? (Number.isFinite(length) ? pos * length : null) : pos);
+            return { id: `opening:${Math.max(0, Number(wall.level) || 0)}:${wallIndex}:${index}`, type: opening.type,
+              at: rawAt, width: measured(opening.w ?? opening.width), height: measured(opening.h ?? opening.height) };
+          })
+        };
+      });
+      const furniture = (Array.isArray(project.furniture) ? project.furniture : []).slice(0, 200).map((rawItem, index) => {
+        const item = rawItem && typeof rawItem === 'object' ? rawItem : {};
+        return { id: `furniture:${Math.max(0, Number(item.level) || 0)}:${index}`, name: cleanText(item.name, 60), level: Number(item.level) || 0,
+          x: measured(item.x), z: measured(item.z), width: measured(item.w), depth: measured(item.d),
+          rotationRadians: measured(item.rotY) ?? 0, roomId: item.room == null ? null : String(item.room) };
+      });
       const res = await geminiClient.generateText({
-        systemInstruction: 'Traduis une demande d’architecte en tableau JSON strict d’opérations autorisées : {"ops":[...]}. Types autorisés UNIQUEMENT : {"type":"set_wall_height","value":3.1}, {"type":"set_roof_style","value":"flat"|"hip"|"none"}, {"type":"add_pergola","w":4,"d":3}, {"type":"add_canopy","w":5,"d":2.8}, {"type":"widen_doors","value":0.9}, {"type":"enlarge_windows","factor":1.25}, {"type":"rename_room","from":"...","to":"..."}. Aucune autre clé.',
-        prompt: `Pièces actuelles : ${roomNames || 'aucune'}. Hauteur actuelle : ${project.config?.wallHeight || 2.8} m.\nDemande : ${cleanInst}`,
+        systemInstruction: 'Retourne uniquement un objet JSON {"operations":[...]}. Chaque opération doit correspondre EXACTEMENT à une forme de l’allowlist : {"type":"move_furniture","entityId":"furniture:0:1","x":1.2,"z":2.4,"unit":"m"}; {"type":"remove_furniture","entityId":"furniture:0:1"}; {"type":"adjust_opening","entityId":"opening:0:2:0","width":0.9,"unit":"m"}; {"type":"fix_level_height","level":1,"height":2.8,"unit":"m"}; {"type":"set_roof_style","style":"flat"}; {"type":"move_wall_endpoint","entityId":"wall:0:2","endpoint":"to","x":4,"z":3,"unit":"m"}; {"type":"rename_room","entityId":"room:0:1","name":"Séjour"}; {"type":"add_canopy","kind":"pergola","width":4,"depth":3,"unit":"m"}. Aucun autre type, champ, code, texte ou valeur inventée. Utilise seulement les identifiants fournis. Maximum 20 opérations. Si la demande ne correspond pas au projet ou si une cote manque, retourne {"operations":[]}.',
+        prompt: `État mesuré (mètres, identifiants stables) : ${JSON.stringify({ rooms, walls, furniture, config: { wallHeight: project.config?.wallHeight, levelHeights: project.config?.levelHeights, roofStyle: project.config?.roofStyle } })}\nDemande de l’architecte : ${cleanInst}`,
         responseMimeType: 'application/json'
       });
       const parsed = JSON.parse(String(res.text || '').replace(/^```json\s*|\s*```$/g, '').trim());
-      if (Array.isArray(parsed?.ops) && parsed.ops.length) {
-        ops = parsed.ops.slice(0, 6);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && Object.keys(parsed).every(key => ['operations', 'ops'].includes(key)) &&
+        Object.keys(parsed).length === 1 && Array.isArray(parsed.operations || parsed.ops)) {
+        rawOperations = (parsed.operations || parsed.ops).slice();
         source = 'gemini+engine';
+      } else {
+        return { ok: false, error: 'La proposition du modèle ne respecte pas le format JSON autorisé. Aucune action exécutée.' };
       }
-    } catch { /* aucun op reconnu */ }
+    } catch (error) {
+      return { ok: false, error: `La proposition IA n’a pas pu être validée : ${String(error?.message || error)}. Aucune action exécutée.` };
+    }
   }
 
-  if (!ops.length) {
+  if (!rawOperations.length) {
     return {
       ok: false,
-      error: 'Aucune modification géométrique reconnue. Essayez par exemple : « Passe la hauteur sous plafond à 3,10 m », « Ajoute une pergola de 4 × 3 m », « Élargis les portes à 0,90 m PMR » ou « Agrandis les fenêtres de 25 % ».'
+      error: 'Aucune modification géométrique autorisée n’a été identifiée. Précisez une cote (hauteur, ouverture, mobilier) ou une pièce existante.'
     };
   }
 
-  const { patchedProject, changes } = applyPatchOperations(project, ops);
-  if (!changes.length) {
-    return { ok: true, source, patchedProject, changes: ['Le plan respecte déjà exactement le critère demandé.'], noOp: true };
+  let operations;
+  try { operations = buildCopilotOperations(project, rawOperations); }
+  catch (error) { return { ok: false, error: String(error?.message || error), failedRule: 'proposal.allowlist' }; }
+  const requiresStructuralConfirmation = AssistantActions.requiresStructuralConfirmation(operations);
+  const proposal = {
+    schemaVersion: AssistantActions.COPILOT_SCHEMA_VERSION,
+    baseRevision: await AssistantActions.computeBaseRevision(project),
+    proposalId: AssistantActions.createProposalId(),
+    summary: cleanInst.slice(0, 500),
+    operations,
+    constraints: { preserveRoomBounds: true, maxFurnitureDisplacementM: 2.5, requireStructuralConfirmation: requiresStructuralConfirmation },
+    expectedChecks: AssistantActions.operationChecks(operations)
+  };
+  const proposalValidation = AssistantActions.validateCopilotProposal(proposal);
+  if (!proposalValidation.ok) return { ok: false, failedRule: 'proposal.schema', error: proposalValidation.errors.join(' · '), proposal };
+
+  const simulated = await AssistantActions.simulateCopilotProposal(project, proposal, { diagnoseProject: ArchitectCopilot.diagnoseProject });
+  if (!simulated.ok) {
+    return {
+      ok: false,
+      source,
+      proposal,
+      failedRule: simulated.failedRule,
+      error: simulated.error,
+      blocked: Boolean(simulated.blocked),
+      blockers: simulated.blockers || [],
+      diagnostics: simulated.diagnostics || null,
+      simulation: { ok: false, changes: [], diagnostics: simulated.diagnostics || null, blockers: simulated.blockers || [] },
+      noOp: false
+    };
   }
-  return { ok: true, source, patchedProject, changes, noOp: false };
+
+  const changes = humanizeCopilotChanges(simulated.changes);
+  return {
+    ok: true,
+    source,
+    proposal,
+    patchedProject: simulated.project,
+    changes,
+    operationChanges: simulated.changes,
+    simulation: { ok: true, changes: simulated.changes, diagnostics: simulated.diagnostics, blockers: [] },
+    diagnostics: simulated.diagnostics,
+    requiresStructuralConfirmation: simulated.requiresStructuralConfirmation,
+    noOp: simulated.changes.length === 0
+  };
 }
 
 // ============================================================================
@@ -834,6 +1021,7 @@ module.exports = {
   parseProgramFromBrief,
   generatePlanFromBrief,
   computeNaturalLanguagePatch,
+  buildCopilotOperations,
   computeComplianceAutoFix,
   generateEditorialBrief,
   buildABVariants

@@ -47,7 +47,52 @@ const DoorGeometry = (() => {
     };
   }
 
-  return { openingAt, leafPose };
+  /** Zones de contrôle en plan : débattement à 90° et passage libre d’au moins 0,90 m. */
+  function clearanceZones(wall, opening, { requiredClearWidth = 0.9, approachDepth = 0.9 } = {}) {
+    if (!Array.isArray(wall?.from) || !Array.isArray(wall?.to)) return null;
+    const ax = Number(wall.from[0]), az = Number(wall.from[1]);
+    const bx = Number(wall.to[0]), bz = Number(wall.to[1]);
+    if (![ax, az, bx, bz].every(Number.isFinite)) return null;
+    const dx = bx - ax, dz = bz - az, length = Math.hypot(dx, dz);
+    const width = Number(opening?.w ?? opening?.width);
+    if (length < 0.3 || !Number.isFinite(width) || width <= 0 || !Number.isFinite(requiredClearWidth) || requiredClearWidth <= 0) return null;
+    const at = openingAt(wall, opening, length);
+    if (!Number.isFinite(at)) return null;
+    const ux = dx / length, uz = dz / length, nx = -uz, nz = ux;
+    const center = { x: ax + ux * at, z: az + uz * at };
+    const clearWidth = Math.max(requiredClearWidth, width);
+    const rectangle = side => {
+      const near = [center.x + nx * side * 0.04, center.z + nz * side * 0.04];
+      const far = [center.x + nx * side * (approachDepth + 0.04), center.z + nz * side * (approachDepth + 0.04)];
+      const half = clearWidth / 2;
+      return [
+        [near[0] - ux * half, near[1] - uz * half], [near[0] + ux * half, near[1] + uz * half],
+        [far[0] + ux * half, far[1] + uz * half], [far[0] - ux * half, far[1] - uz * half]
+      ];
+    };
+    const polygons = [
+      { kind: 'clearance', side: 1, polygon: rectangle(1) },
+      { kind: 'clearance', side: -1, polygon: rectangle(-1) }
+    ];
+    if (opening?.type === 'door') {
+      const hingeEnd = opening.hinge === 'end', sign = hingeEnd ? -1 : 1;
+      const hingeAt = Math.max(0, Math.min(length, at + (hingeEnd ? width / 2 : -width / 2)));
+      const hinge = { x: ax + ux * hingeAt, z: az + uz * hingeAt };
+      const side = Number(opening.side) === -1 ? -1 : 1;
+      const radius = Math.max(0.05, width - 0.04) + 0.08;
+      const swing = [[hinge.x, hinge.z]];
+      for (let step = 0; step <= 18; step++) {
+        const angle = (step / 18) * Math.PI / 2;
+        const vx = ux * sign * Math.cos(angle) + nx * side * Math.sin(angle);
+        const vz = uz * sign * Math.cos(angle) + nz * side * Math.sin(angle);
+        swing.push([hinge.x + vx * radius, hinge.z + vz * radius]);
+      }
+      polygons.push({ kind: 'swing', side, polygon: swing });
+    }
+    return { center, width, clearWidth, requiredClearWidth, polygons };
+  }
+
+  return { openingAt, leafPose, clearanceZones };
 })();
 
 if (typeof window !== 'undefined') window.DoorGeometry = DoorGeometry;

@@ -18,6 +18,10 @@ const EditorHistory = (() => {
    */
   function create(deps) {
     const { S, $, allLevelItems, slugify, toProjectJson, setSaveState, refreshPanel, draw, toast, LEVEL_ARRAYS } = deps;
+    const loadProject = deps.loadProject;
+    const syncLevelTabs = deps.syncLevelTabs || (() => {});
+    const loadPlanImage = deps.loadPlanImage || (() => {});
+    const MAX_UNDO = 120;
 
     let autoDraftTimer = null;
     function scheduleAutoDraft() {
@@ -74,27 +78,140 @@ const EditorHistory = (() => {
       } catch { /* ignore */ }
     }
 
-    function snapshot() { return JSON.stringify(S.p); }
+    function cloneJson(value) {
+      const json = JSON.stringify(value);
+      if (typeof json !== 'string') throw new TypeError('Instantané de projet non sérialisable.');
+      return JSON.parse(json);
+    }
+    function snapshot() {
+      if (!S.p) throw new TypeError('Aucun projet actif à instantanéner.');
+      return JSON.stringify({
+        editorHistoryVersion: 1,
+        project: cloneJson(S.p),
+        levelData: cloneJson(S.levelData || {}),
+        activeLevel: Number.isInteger(S.activeLevel) ? S.activeLevel : 0,
+        extras: S.extras == null ? null : cloneJson(S.extras),
+        keepExtras: Boolean(S.keepExtras),
+        lastSavedUpdated: S.lastSavedUpdated || null,
+        planDataUrl: S.planDataUrl || null,
+        levelPlanDataUrls: S.levelPlanDataUrls ? cloneJson(S.levelPlanDataUrls) : {}
+      });
+    }
     function commit() {
       setSaveState('Modifications non enregistrées');
       S.undo.push(snapshot());
-      if (S.undo.length > 120) S.undo.shift();
+      if (S.undo.length > MAX_UNDO) S.undo.shift();
       S.redo = [];
       S.dirty = true;
       scheduleAutoDraft();
     }
+    function decodeSnapshot(json) {
+      const value = typeof json === 'string' ? JSON.parse(json) : cloneJson(json);
+      if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('Instantané de projet invalide.');
+      if (value.editorHistoryVersion !== 1) {
+        // Rétrocompatibilité : les anciens instantanés ne contenaient que l'étage actif.
+        const project = cloneJson(value);
+        if (!project.meta || typeof project.meta !== 'object' || !project.config || typeof project.config !== 'object') throw new TypeError('Instantané historique incomplet.');
+        const activeLevel = Number.isInteger(S.activeLevel) && S.activeLevel >= 0 ? S.activeLevel : 0;
+        const levelData = cloneJson(S.levelData || {});
+        if (!levelData[activeLevel]) levelData[activeLevel] = Object.fromEntries(LEVEL_ARRAYS.map(key => [key, []]));
+        LEVEL_ARRAYS.forEach(key => { levelData[activeLevel][key] = Array.isArray(project[key]) ? project[key] : []; });
+        return { project, levelData, activeLevel, extras: S.extras ?? null, keepExtras: Boolean(S.keepExtras), lastSavedUpdated: S.lastSavedUpdated || null, planDataUrl: S.planDataUrl || null, levelPlanDataUrls: cloneJson(S.levelPlanDataUrls || {}) };
+      }
+      if (!value.project || typeof value.project !== 'object' || Array.isArray(value.project) ||
+        !value.project.meta || typeof value.project.meta !== 'object' || !value.project.config || typeof value.project.config !== 'object' ||
+        !Number.isInteger(value.activeLevel) || value.activeLevel < 0 || !value.levelData || typeof value.levelData !== 'object' || Array.isArray(value.levelData)) {
+        throw new TypeError('Instantané multiniveau incomplet.');
+      }
+      const project = cloneJson(value.project);
+      const levelData = cloneJson(value.levelData);
+      const activeLevel = value.activeLevel;
+      if (!levelData[activeLevel] || typeof levelData[activeLevel] !== 'object' || Array.isArray(levelData[activeLevel])) {
+        throw new TypeError(`Données de l’étage actif ${activeLevel} absentes.`);
+      }
+      for (const level of Object.keys(levelData)) {
+        if (!/^\d{1,2}$/.test(level) || !levelData[level] || typeof levelData[level] !== 'object' || Array.isArray(levelData[level])) throw new TypeError('Données de niveau invalides.');
+        for (const key of LEVEL_ARRAYS) if (!Array.isArray(levelData[level][key])) throw new TypeError(`Liste ${key} invalide au niveau ${level}.`);
+      }
+      return {
+        project, levelData, activeLevel,
+        extras: value.extras == null ? null : cloneJson(value.extras),
+        keepExtras: Boolean(value.keepExtras),
+        lastSavedUpdated: value.lastSavedUpdated || null,
+        planDataUrl: value.planDataUrl || null,
+        levelPlanDataUrls: cloneJson(value.levelPlanDataUrls || {})
+      };
+    }
     function restore(json) {
-      S.p = JSON.parse(json);
-      LEVEL_ARRAYS.forEach(key => { S.levelData[S.activeLevel][key] = S.p[key] || []; });
+      // Décode et valide l’ensemble avant de remplacer la moindre référence de l’état courant.
+      const restored = decodeSnapshot(json);
+      const activeData = restored.levelData[restored.activeLevel];
+      LEVEL_ARRAYS.forEach(key => { restored.project[key] = activeData[key]; });
+      S.p = restored.project;
+      S.levelData = restored.levelData;
+      S.activeLevel = restored.activeLevel;
+      S.extras = restored.extras;
+      S.keepExtras = restored.keepExtras;
+      S.lastSavedUpdated = restored.lastSavedUpdated;
+      S.planDataUrl = restored.planDataUrl;
+      S.levelPlanDataUrls = restored.levelPlanDataUrls;
       S.sel = null;
       S.draft = null;
+      S.drag = null;
+      S.dirty = true;
+      setSaveState('Modifications non enregistrées');
+      syncLevelTabs();
+      const planImage = S.p.config?.planImages?.[String(S.activeLevel)] || S.p.config?.planImage;
+      loadPlanImage(planImage?.url || null);
       refreshPanel();
       draw();
+      return true;
     }
-    function undo() { if (!S.undo.length) return; S.redo.push(snapshot()); restore(S.undo.pop()); toast('Annulé'); }
-    function redo() { if (!S.redo.length) return; S.undo.push(snapshot()); restore(S.redo.pop()); toast('Rétabli'); }
+    function undo() {
+      if (!S.undo.length) return false;
+      const current = snapshot(), target = S.undo[S.undo.length - 1];
+      restore(target);
+      S.undo.pop();
+      S.redo.push(current);
+      if (S.redo.length > MAX_UNDO) S.redo.shift();
+      toast('Annulé');
+      return true;
+    }
+    function redo() {
+      if (!S.redo.length) return false;
+      const current = snapshot(), target = S.redo[S.redo.length - 1];
+      restore(target);
+      S.redo.pop();
+      S.undo.push(current);
+      if (S.undo.length > MAX_UNDO) S.undo.shift();
+      toast('Rétabli');
+      return true;
+    }
+    function applyProjectToEditorWithUndo(nextProject, label = 'Plan mis à jour par ArchiCam AI') {
+      if (typeof loadProject !== 'function' || !nextProject || typeof nextProject !== 'object' || Array.isArray(nextProject)) return false;
+      const before = snapshot();
+      const undoBefore = Array.isArray(S.undo) ? S.undo.slice() : [];
+      const redoBefore = Array.isArray(S.redo) ? S.redo.slice() : [];
+      try {
+        const next = cloneJson(nextProject);
+        if (!next.meta || typeof next.meta !== 'object' || !next.config || typeof next.config !== 'object' || !Array.isArray(next.walls)) return false;
+        loadProject(next, { keepExtras: true });
+        S.undo = [...undoBefore, before].slice(-MAX_UNDO);
+        S.redo = [];
+        S.dirty = true;
+        setSaveState('Modifications non enregistrées');
+        scheduleAutoDraft();
+        if (typeof toast === 'function' && label) toast(label);
+        return true;
+      } catch {
+        try { restore(before); } catch { /* l’état sauvegardé a été vérifié avant chargement */ }
+        S.undo = undoBefore;
+        S.redo = redoBefore;
+        return false;
+      }
+    }
 
-    return { scheduleAutoDraft, persistAutoDraft, clearServerDraft, checkServerDraft, snapshot, commit, restore, undo, redo };
+    return { scheduleAutoDraft, persistAutoDraft, clearServerDraft, checkServerDraft, snapshot, commit, restore, undo, redo, applyProjectToEditorWithUndo };
   }
 
   return { create };

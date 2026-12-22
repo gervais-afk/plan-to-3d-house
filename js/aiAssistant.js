@@ -64,15 +64,9 @@
         }
         cfg.planImages = cleanedMap;
       }
-      return {
-        meta: raw.meta && typeof raw.meta === 'object' ? { ...raw.meta } : {},
-        config: cfg,
-        walls: Array.isArray(raw.walls) ? raw.walls.slice(0, 300) : [],
-        rooms: Array.isArray(raw.rooms) ? raw.rooms.slice(0, 80) : [],
-        canopies: Array.isArray(raw.canopies) ? raw.canopies.slice(0, 40) : [],
-        columns: Array.isArray(raw.columns) ? raw.columns.slice(0, 80) : [],
-        furniture: Array.isArray(raw.furniture) ? raw.furniture.slice(0, 200) : []
-      };
+      // Le contrat du copilote et la révision SHA-256 portent sur l’intégralité du projet
+      // multiniveau ; ne pas tronquer les tableaux ni omettre niveaux, trémies ou métadonnées.
+      return { ...raw, config: cfg };
     } catch {
       return null;
     }

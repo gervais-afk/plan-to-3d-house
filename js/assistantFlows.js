@@ -150,19 +150,23 @@ const AssistantFlows = (() => {
 
     function applyProjectToEditorWithUndo(nextProject, toastText) {
       const api = win.EditorAPI;
-      if (!api || !api.S || typeof api.loadProject !== 'function') return false;
+      if (!api || !api.S) return false;
+      const label = toastText || 'Plan mis à jour par ArchiCam AI (Ctrl+Z pour annuler)';
+      if (typeof api.applyProjectToEditorWithUndo === 'function') {
+        const applied = api.applyProjectToEditorWithUndo(nextProject, label);
+        if (applied) win.dispatchEvent(new win.CustomEvent('archicam:ai-plan-applied', { detail: { project: nextProject } }));
+        return applied;
+      }
+      // Compatibilité avec les intégrations éditoriales antérieures; l’éditeur de production expose
+      // toujours la restauration atomique complète via applyProjectToEditorWithUndo ci-dessus.
+      if (typeof api.loadProject !== 'function') return false;
       const prevUndo = Array.isArray(api.S.undo) ? api.S.undo.slice() : [];
       const prevSnap = api.S.p ? JSON.stringify(api.S.p) : null;
       api.loadProject(nextProject, { keepExtras: true });
-      if (prevSnap) {
-        prevUndo.push(prevSnap);
-        if (prevUndo.length > 120) prevUndo.shift();
-      }
-      api.S.undo = prevUndo;
-      api.S.redo = [];
-      api.S.dirty = true;
+      if (prevSnap) { prevUndo.push(prevSnap); if (prevUndo.length > 120) prevUndo.shift(); }
+      api.S.undo = prevUndo; api.S.redo = []; api.S.dirty = true;
       if (typeof api.fitView === 'function') api.fitView();
-      if (typeof api.toast === 'function') api.toast(toastText || 'Plan mis à jour par ArchiCam AI (Ctrl+Z pour annuler)');
+      if (typeof api.toast === 'function') api.toast(label);
       win.dispatchEvent(new win.CustomEvent('archicam:ai-plan-applied', { detail: { project: nextProject } }));
       return true;
     }
@@ -281,17 +285,39 @@ const AssistantFlows = (() => {
           pushSystemAssistantMessage(`Modification non préparée : ${data.error || `erreur HTTP ${res.status}`}.`, true);
           return false;
         }
-        if (data.noOp || !Array.isArray(data.changes) || !data.changes.length) {
-          pushSystemAssistantMessage(`Aucune modification géométrique directe détectée pour « ${instruction} ». Essayez une valeur précise (hauteur sous plafond, pergola L×P, élargir portes PMR, agrandir fenêtres, renommer une pièce ou style de toiture).`);
+        const actions = win.AssistantActions;
+        const proposalCheck = actions?.validateCopilotProposal?.(data.proposal);
+        if (!proposalCheck?.ok || !data.patchedProject || !Array.isArray(data.changes)) {
+          pushSystemAssistantMessage('Réponse du moteur refusée : le contrat JSON versionné ou sa simulation est absent/invalide. Aucune action n’a été appliquée.', true);
           return false;
         }
-        pendingPlanPatch = { slug, patchedProject: data.patchedProject, changes: data.changes };
+        if (data.noOp || !data.changes.length) {
+          pushSystemAssistantMessage(`Aucune modification directe à appliquer pour « ${instruction} ». Le projet n’a pas été modifié.`);
+          return false;
+        }
+        pendingPlanPatch = {
+          slug,
+          proposal: data.proposal,
+          patchedProject: data.patchedProject,
+          changes: data.changes,
+          simulation: data.simulation || null,
+          requiresStructuralConfirmation: Boolean(data.requiresStructuralConfirmation)
+        };
+        const delta = data.simulation?.diagnostics?.delta;
+        const added = Array.isArray(delta?.added) ? delta.added : [];
+        const resolved = Array.isArray(delta?.resolved) ? delta.resolved : [];
         const lines = [
-          '**Aperçu de la modification du plan**',
-          ...data.changes.map(c => `- ${c}`),
-          '\nConfirmez pour appliquer directement sur la maquette 2D/3D (**Ctrl+Z** conservé) :',
-          '[[ACTION:confirm_apply_plan_patch|Appliquer sur le plan (Ctrl+Z)]]'
-        ];
+          '**Aperçu simulé — proposition JSON v1**',
+          `Révision de base : \`${data.proposal.baseRevision}\` · ID : \`${data.proposal.proposalId}\``,
+          ...data.changes.map(change => `- ${change}`),
+          `\nRevalidation avant/après : ${added.length} constat(s) ajouté(s), ${resolved.length} résolu(s).`,
+          ...added.slice(0, 5).map(finding => `- Nouveau ${finding.severity} · ${finding.code} : ${finding.evidence?.message || ''}`),
+          ...resolved.slice(0, 5).map(finding => `- Résolu · ${finding.code} : ${finding.evidence?.message || ''}`),
+          data.requiresStructuralConfirmation ? '\n⚠️ Modification structurelle : une seconde confirmation explicite sera demandée.' : '',
+          '\nPré-vérification de maquette uniquement — aucune certification réglementaire n’est délivrée.',
+          'Confirmez pour appliquer le résultat revalidé (**Ctrl+Z** restaure tout le projet multiniveau) :',
+          '[[ACTION:confirm_apply_plan_patch|Vérifier et appliquer la proposition]]'
+        ].filter(Boolean);
         pushSystemAssistantMessage(lines.join('\n'));
         return true;
       } catch (err) {
@@ -321,22 +347,98 @@ const AssistantFlows = (() => {
     }
 
     async function confirmApplyPlanPatch() {
-      if (isClientPortalMode() || !pendingPlanPatch?.patchedProject) {
-        pushSystemAssistantMessage('Aucune modification de plan en attente de confirmation.');
+      if (isClientPortalMode() || !pendingPlanPatch?.proposal) {
+        pushSystemAssistantMessage('Aucune proposition JSON v1 en attente de confirmation.');
         return false;
       }
-      const { slug, patchedProject, changes } = pendingPlanPatch;
+      const { slug, proposal } = pendingPlanPatch;
+      const actions = win.AssistantActions;
+      const proposalCheck = actions?.validateCopilotProposal?.(proposal);
+      if (!proposalCheck?.ok || typeof actions?.computeBaseRevision !== 'function' || typeof actions?.simulateCopilotProposal !== 'function') {
+        pendingPlanPatch = null;
+        pushSystemAssistantMessage('Contrat de proposition invalide ou moteur de validation absent. Aucune mutation effectuée ; relancez le diagnostic.', true);
+        return false;
+      }
+
+      const editorApi = detectPage() === 'editor' ? win.EditorAPI : null;
+      let currentProject = null;
       const targetSlug = (slug || getActiveSlug() || detectProjectSlug() || '').trim();
+      try {
+        if (editorApi && typeof editorApi.toProjectJson === 'function') {
+          currentProject = editorApi.toProjectJson();
+        } else if (targetSlug) {
+          const res = await fetch(`projects/${encodeURIComponent(targetSlug)}/project.json`, { cache: 'no-store' });
+          if (!res.ok) throw new Error(`Lecture du projet impossible (${res.status}).`);
+          currentProject = await res.json();
+        }
+      } catch (error) {
+        pushSystemAssistantMessage(`Impossible de relire le projet avant application : ${error.message || 'erreur réseau'}. Aucune mutation effectuée.`, true);
+        return false;
+      }
+      if (!currentProject || typeof currentProject !== 'object') {
+        pushSystemAssistantMessage('Projet courant introuvable. La proposition n’a pas été appliquée ; rechargez le projet et relancez le diagnostic.', true);
+        return false;
+      }
+
+      let currentRevision;
+      try { currentRevision = await actions.computeBaseRevision(currentProject); }
+      catch (error) {
+        pendingPlanPatch = null;
+        pushSystemAssistantMessage(`Révision du projet non vérifiable : ${error.message || 'SHA-256 indisponible'}. Proposition refusée sans mutation ; relancez le diagnostic.`, true);
+        return false;
+      }
+      if (currentRevision !== proposal.baseRevision) {
+        pendingPlanPatch = null;
+        pushSystemAssistantMessage('Règle proposal.stale : le projet a changé depuis la proposition. Elle est refusée sans mutation ; relancez le diagnostic pour obtenir une nouvelle proposition.', true);
+        return false;
+      }
+
+      const diagnose = win.ArchitectCopilot?.diagnoseProject;
+      const revalidated = await actions.simulateCopilotProposal(currentProject, proposal, { diagnoseProject: diagnose });
+      if (!revalidated.ok) {
+        pendingPlanPatch = null;
+        pushSystemAssistantMessage(`${revalidated.error || `Règle ${revalidated.failedRule || 'revalidation.failed'} : revalidation refusée`}. Aucune mutation effectuée ; relancez le diagnostic après correction.`, true);
+        return false;
+      }
+
+      const structural = actions.requiresStructuralConfirmation(proposal.operations);
+      if (structural) {
+        if (proposal.constraints?.requireStructuralConfirmation !== true) {
+          pendingPlanPatch = null;
+          pushSystemAssistantMessage('Règle proposal.structural_confirmation : consentement structurel absent. Aucune mutation effectuée.', true);
+          return false;
+        }
+        const operationNames = [...new Set(proposal.operations.filter(operation => actions.STRUCTURAL_OPERATIONS.has(operation.type)).map(operation => operation.type))].join(', ');
+        const ask = win.ConfirmDialog?.ask;
+        let accepted = false;
+        if (typeof ask === 'function') {
+          accepted = await ask.call(win.ConfirmDialog, {
+            title: 'Confirmation structurelle explicite',
+            eyebrow: 'ARCHICAM STUDIO · COPILOTE',
+            message: `Vous confirmez les opérations structurelles suivantes : ${operationNames || 'modification du bâti'} ?`,
+            detail: 'La proposition a été simulée et revalidée. Cette pré-vérification ne constitue pas une certification réglementaire ni une validation par un architecte.',
+            confirmLabel: 'Confirmer la modification structurelle',
+            cancelLabel: 'Annuler',
+            tone: 'danger'
+          });
+        } else if (typeof win.confirm === 'function') {
+          accepted = win.confirm(`Confirmer explicitement les opérations structurelles : ${operationNames} ?`);
+        }
+        if (!accepted) {
+          pushSystemAssistantMessage('Modification structurelle non confirmée : aucun changement appliqué.');
+          return false;
+        }
+      }
+
       const revTag = targetSlug
-        ? await createSafetyRevisionBeforeMutation(targetSlug, `Avant patch IA : ${String(changes?.[0] || 'maquette').slice(0, 48)}`)
+        ? await createSafetyRevisionBeforeMutation(targetSlug, `Avant patch IA : ${String(proposal.summary || 'maquette').slice(0, 48)}`)
         : null;
       const revNote = revTag ? ` (point de restauration **${revTag}** enregistré automatiquement)` : '';
-
-      if (detectPage() === 'editor' && win.EditorAPI) {
-        const ok = applyProjectToEditorWithUndo(patchedProject, 'Modification appliquée par ArchiCam AI (Ctrl+Z pour annuler)');
+      if (editorApi) {
+        const ok = applyProjectToEditorWithUndo(revalidated.project, 'Modification appliquée par ArchiCam AI (Ctrl+Z pour annuler)');
         if (ok) {
           pendingPlanPatch = null;
-          pushSystemAssistantMessage(`**Modification appliquée dans l’éditeur 2D/3D**${revNote}. Utilisez **Ctrl+Z** pour annuler ou enregistrez le dossier.\n\n[[ACTION:save_project|Enregistrer le dossier]]\n[[ACTION:open_revisions|Voir le journal des révisions]]`);
+          pushSystemAssistantMessage(`**Modification appliquée dans l’éditeur 2D/3D**${revNote}. L’historique conserve le projet complet multiniveau et ses métadonnées : **Ctrl+Z** pour annuler.\n\n[[ACTION:save_project|Enregistrer le dossier]]\n[[ACTION:open_revisions|Voir le journal des révisions]]`);
         }
         return ok;
       }
@@ -348,17 +450,23 @@ const AssistantFlows = (() => {
         const res = await fetch('api/save-project', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ slug: targetSlug, project: patchedProject })
+          body: JSON.stringify({ slug: targetSlug, project: revalidated.project, expectedBaseRevision: proposal.baseRevision })
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.ok) throw new Error(data.error || `Erreur HTTP ${res.status}`);
+        if (!res.ok || !data.ok) {
+          if (res.status === 409) {
+            pendingPlanPatch = null;
+            throw new Error('Règle proposal.stale : le dossier a été modifié sur le serveur ; proposition refusée sans mutation, relancez le diagnostic.');
+          }
+          throw new Error(data.error || `Erreur HTTP ${res.status}`);
+        }
         pendingPlanPatch = null;
         pushSystemAssistantMessage(
-          `**Modification enregistrée sur le dossier ${targetSlug}**${revNote}.\n\n[[ACTION:view_2d|Ouvrir dans l’éditeur 2D/3D]]\n[[ACTION:view_3d|Voir la visite 3D]]\n[[ACTION:open_ai_studio:repro|Vérifier la reproductibilité IA]]`
+          `**Modification revalidée et enregistrée sur le dossier ${targetSlug}**${revNote}. Pré-vérification de maquette uniquement, sans certification réglementaire.\n\n[[ACTION:view_2d|Ouvrir dans l’éditeur 2D/3D]]\n[[ACTION:view_3d|Voir la visite 3D]]\n[[ACTION:open_ai_studio:repro|Vérifier la reproductibilité IA]]`
         );
         return true;
       } catch (err) {
-        pushSystemAssistantMessage(`Échec de l’application sur le dossier : ${err.message || 'erreur réseau'}.`, true);
+        pushSystemAssistantMessage(`Échec de l’application : ${err.message || 'erreur réseau'}.`, true);
         return false;
       }
     }
