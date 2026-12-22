@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const geminiClient = require('../geminiClient');
+const FurnitureGeometry = require('../furnitureGeometry');
 const AiPrompt = require('../../js/aiPrompt');
 const BioclimaticAudit = require('../../js/bioclimaticAudit');
 const { projectSlug, ensureProjectMedia, resolveProjectAsset, openRouterKey, ROOT, PROJECTS, portal } = require('../context');
@@ -10,50 +11,47 @@ const { IMAGE_MODELS, sanitizeSemanticCheck } = require('./gallery');
 const { requireArchitectDesignEngine } = require('./design');
 
 // --- MEUBLAGE AUTOMATIQUE INTELLIGENT (RÈGLES ARCHITECTURALES + CONSEIL GEMINI OPTIONNEL) ---
-function computeSmartRoomFurniture(room, allWalls) {
-  const b = room?.bounds;
-  if (!b || !Number.isFinite(b.xMin) || !Number.isFinite(b.xMax)) return [];
+function computeSmartRoomFurniture(room, allWalls, existingFurniture = []) {
+  const b = FurnitureGeometry.roomBounds(room);
+  if (!b) return [];
   const w = b.xMax - b.xMin, d = b.zMax - b.zMin;
-  if (w < 1.3 || d < 1.3) return [];
+  if (![w, d].every(Number.isFinite) || w < 1.3 || d < 1.3 || FurnitureGeometry.roomArea(room) <= 0) return [];
   const cx = (b.xMin + b.xMax) / 2;
   const cz = (b.zMin + b.zMax) / 2;
   const lvl = Math.max(0, Number(room.level) || 0);
   const name = String(room.name || '').toLowerCase();
   const r2 = v => Math.round(v * 100) / 100;
-  const clampIn = (item) => {
-    const halfX = (Math.abs(Math.cos(item.rotY || 0)) * item.w + Math.abs(Math.sin(item.rotY || 0)) * item.d) / 2 + 0.14;
-    const halfZ = (Math.abs(Math.sin(item.rotY || 0)) * item.w + Math.abs(Math.cos(item.rotY || 0)) * item.d) / 2 + 0.14;
-    item.x = r2(Math.max(b.xMin + halfX, Math.min(b.xMax - halfX, item.x)));
-    item.z = r2(Math.max(b.zMin + halfZ, Math.min(b.zMax - halfZ, item.z)));
-    return item;
-  };
-  const mk = (spec, x, z, rotY = 0) => clampIn({
+  const mk = (spec, x, z, rotY = 0) => ({
     ...spec,
     level: lvl,
     room: room.id,
     x: r2(x),
     z: r2(z),
-    elev: spec.elev || 0,
+    elev: Number.isFinite(Number(spec.elev)) ? Number(spec.elev) : 0,
     rotY: Math.round(rotY * 10000) / 10000,
     dims: 'local'
   });
 
-  // Repère les portes proches de la pièce pour éviter de bloquer un débattement
+  // Repère les ouvertures réelles (y compris at: 0) pour l'orientation initiale du mobilier.
   const doors = [];
-  for (const wall of (allWalls || [])) {
-    if ((Number(wall.level) || 0) !== lvl) continue;
-    const L = Math.hypot(wall.to[0] - wall.from[0], wall.to[1] - wall.from[1]) || 1;
-    for (const op of (wall.openings || [])) {
-      if (op.type !== 'door' && op.type !== 'open') continue;
-      const t = (op.at || L / 2) / L;
-      const dx = wall.from[0] + (wall.to[0] - wall.from[0]) * t;
-      const dz = wall.from[1] + (wall.to[1] - wall.from[1]) * t;
-      if (dx >= b.xMin - 0.5 && dx <= b.xMax + 0.5 && dz >= b.zMin - 0.5 && dz <= b.zMax + 0.5) {
-        doors.push({ x: dx, z: dz });
-      }
+  for (const wall of Array.isArray(allWalls) ? allWalls : []) {
+    if (!Array.isArray(wall?.from) || !Array.isArray(wall?.to) || Math.max(0, Number(wall.level) || 0) !== lvl) continue;
+    const ax = Number(wall.from[0]), az = Number(wall.from[1]), bx = Number(wall.to[0]), bz = Number(wall.to[1]);
+    if (![ax, az, bx, bz].every(Number.isFinite)) continue;
+    const dx = bx - ax, dz = bz - az, length = Math.hypot(dx, dz);
+    if (length < 0.3) continue;
+    for (const opening of Array.isArray(wall.openings) ? wall.openings : (wall.opening ? [wall.opening] : [])) {
+      if (!['door', 'open'].includes(opening?.type)) continue;
+      if (opening.level !== undefined && Math.max(0, Number(opening.level) || 0) !== lvl) continue;
+      const at = opening.at !== undefined && opening.at !== null && Number.isFinite(Number(opening.at))
+        ? Number(opening.at)
+        : Number.isFinite(Number(opening.pos)) ? Number(opening.pos) * (Number(opening.pos) <= 1 ? length : 1) : length / 2;
+      const t = Math.max(0, Math.min(length, at)) / length;
+      const x = ax + dx * t, z = az + dz * t;
+      if (x >= b.xMin - 1.5 && x <= b.xMax + 1.5 && z >= b.zMin - 1.5 && z <= b.zMax + 1.5) doors.push({ x, z });
     }
   }
-  const nearDoor = (x, z, pad = 0.95) => doors.some(dr => Math.hypot(dr.x - x, dr.z - z) < pad);
+  const nearDoor = (x, z, pad = 0.95) => doors.some(door => Math.hypot(door.x - x, door.z - z) < pad);
 
   const items = [];
   if (/chambre|suite|bedroom|parent/.test(name)) {
@@ -125,7 +123,21 @@ function computeSmartRoomFurniture(room, allWalls) {
     items.push(mk({ name: 'Voiture (garage)', symbol: 'car', model: 'car', w: 1.85, d: 4.4, h: 1.48, color: '#5f6b74' }, cx, cz, 0));
   }
 
-  return items;
+  return FurnitureGeometry.placeItems(room, items, allWalls, existingFurniture);
+}
+
+function existingFurnitureForRoom(project, room, targetRoomId = null) {
+  const level = Math.max(0, Number(room?.level) || 0);
+  const furniture = Array.isArray(project?.furniture) ? project.furniture : [];
+  return furniture.filter(item => {
+    if (Math.max(0, Number(item?.level) || 0) !== level) return false;
+    // Le client remplacera explicitement les éléments étiquetés pour cette pièce ; les objets
+    // non étiquetés, eux, restent en place et doivent encore bloquer les empreintes.
+    if (targetRoomId) return item?.room !== targetRoomId;
+    if (item?.room) return item.room === room?.id;
+    return Number.isFinite(Number(item?.x)) && Number.isFinite(Number(item?.z))
+      && FurnitureGeometry.roomContainsPoint(room, Number(item.x), Number(item.z));
+  });
 }
 
 function aiAutoFurnish(req, res) {
@@ -153,14 +165,15 @@ function aiAutoFurnish(req, res) {
       });
       const furniture = [];
       for (const room of rooms) {
-        furniture.push(...computeSmartRoomFurniture(room, project.walls || []));
+        const existing = existingFurnitureForRoom(project, room, targetRoomId);
+        furniture.push(...computeSmartRoomFurniture(room, project.walls || [], existing));
       }
 
-      let note = `${furniture.length} élément${furniture.length > 1 ? 's' : ''} placé${furniture.length > 1 ? 's' : ''} selon les normes de circulation (90 cm devant portes).`;
+      let note = `${furniture.length} élément${furniture.length > 1 ? 's' : ''} placé${furniture.length > 1 ? 's' : ''} après contrôle des empreintes, des débattements et des passages de portes.`;
       let source = 'local';
       if (body?.useAi && furniture.length && geminiClient && geminiClient.isConfigured(ROOT)) {
         try {
-          const summary = rooms.map(r => `${r.name} (${((r.bounds.xMax - r.bounds.xMin) * (r.bounds.zMax - r.bounds.zMin)).toFixed(1)} m²)`).join(', ');
+          const summary = rooms.map(r => `${r.name} (${FurnitureGeometry.roomArea(r).toFixed(1)} m²)`).join(', ');
           const out = await geminiClient.generateText({
             prompt: `En 2 phrases concises d'architecte d'intérieur, commente et conseille l'aménagement pour : ${summary}. Mentionne la fluidité de circulation et la lumière naturelle.`,
             systemInstruction: 'Tu es un architecte d’intérieur pragmatique. Réponse courte en français (2 phrases max, sans markdown).',
@@ -601,4 +614,4 @@ function styleBibleApi(req, res, urlPath, access) {
   return sendJson(res, 405, { error: 'Méthode non autorisée.' });
 }
 
-module.exports = { computeSmartRoomFurniture, aiAutoFurnish, aiStatus, aiBioclimaticCctp, aiSiteInsertionAdvice, aiVoiceover, aiChat, aiImage, resolveSemanticImageDataUrl, aiSemanticCheck, sanitizeAnchorPath, sanitizeCameras, styleBibleApi };
+module.exports = { computeSmartRoomFurniture, existingFurnitureForRoom, aiAutoFurnish, aiStatus, aiBioclimaticCctp, aiSiteInsertionAdvice, aiVoiceover, aiChat, aiImage, resolveSemanticImageDataUrl, aiSemanticCheck, sanitizeAnchorPath, sanitizeCameras, styleBibleApi };

@@ -140,7 +140,8 @@ const EditorPanelInspect = (() => {
     function snapSelectedFurnitureToWall(obj) {
       const f2d = deps.Furniture2D || (typeof Furniture2D !== 'undefined' ? Furniture2D : undefined);
       if (!obj || !f2d || typeof f2d.snapFurnitureToWall !== 'function') return;
-      const hit = f2d.snapFurnitureToWall({ x: obj.x, z: obj.z }, obj, S.p.walls, 2.5);
+      const actionDistance = Number(f2d.WALL_SNAP_ACTION_DISTANCE) || 2.5;
+      const hit = f2d.snapFurnitureToWall({ x: obj.x, z: obj.z }, obj, S.p.walls, actionDistance);
       if (!hit) { toast('Aucun mur proche pour aimanter ce meuble.', true); return; }
       commit();
       obj.x = hit.x;

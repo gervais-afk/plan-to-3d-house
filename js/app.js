@@ -2338,7 +2338,7 @@ window.startProjectViewer = () => {
           houseScene.updateRealism(frameDt);
           scrollTour.update(progress, { dt: frameDt, smooth: true, dwell: true });
           houseScene.setCeilingsVisible(houseScene.camera.position.y < 2.7 && houseScene.elevationProgress >= 0.99);
-          houseScene.render();
+          houseScene.render(frameDt);
           const elevation = Math.min(100, Math.round(Math.min(1, progress / HOUSE_DATA.config.elevationEnd) * 100));
           elevationPercentEl.textContent = `${elevation}%`;
           progressFillEl.style.width = `${progress * 100}%`;
@@ -2928,7 +2928,7 @@ window.startProjectViewer = () => {
     houseScene.setCeilingsVisible(pinnedView?.ceilings ?? (houseScene.camera.position.y < 2.7 && houseScene.elevationProgress >= 0.99));
 
     if (!radarPanel.hidden) minimap.update(activeRoom ? activeRoom.id : null);
-    houseScene.render();
+    houseScene.render(dt);
     const suppressed = Boolean(tourRecording) || !gallery.classList.contains('hidden') || photoOverlay.classList.contains('is-visible');
     clientTools.update(now, suppressed || feedback.placing);
     feedback.update(now, suppressed);

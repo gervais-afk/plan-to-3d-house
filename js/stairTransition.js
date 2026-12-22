@@ -233,51 +233,68 @@ const StairTransition = (() => {
    * @param {number} steps — nombre de points à tester (défaut 20)
    * @returns {object} — {collisions: boolean, points: Array}
    */
-  function checkCollisions(path, walls, steps = 20) {
+  function checkCollisions(path, walls, steps = 20, options = {}) {
+    if (steps && typeof steps === 'object') { options = steps; steps = options.steps || 20; }
+    steps = Math.max(1, Math.floor(Number(steps) || 20));
     const collisions = [];
-    const margin = DEFAULTS.safeDistance;
-    
+    const margin = Math.max(0, Number.isFinite(Number(options.safeDistance)) ? Number(options.safeDistance) : DEFAULTS.safeDistance);
+    const allowedLevels = Array.isArray(options.levels) ? new Set(options.levels.map(level => Number(level))) : null;
+    const config = options.config || {};
+    const heights = typeof LevelHeights !== 'undefined' ? LevelHeights
+      : typeof require === 'function' ? require('./levelHeights.js') : null;
+    const floorAt = level => heights ? heights.floorElevation(config, level) : level * (Number(config.floorHeight) || 3);
+    const wallHeightAt = level => heights ? heights.wallHeight(config, level) : (Number(config.levelHeights?.[level]) || Number(config.wallHeight) || 2.8);
+    const openingAt = (opening, length) => {
+      if (opening?.at !== undefined && opening?.at !== null && Number.isFinite(Number(opening.at))) return Number(opening.at);
+      if (opening?.pos !== undefined && Number.isFinite(Number(opening.pos))) {
+        const value = Number(opening.pos);
+        return value >= 0 && value <= 1 ? value * length : value;
+      }
+      return length / 2;
+    };
+
     for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const pos = interpolatePosition(path, t);
-      
-      // Teste la distance à chaque mur
-      for (const wall of walls) {
-        if (!Array.isArray(wall.from) || !Array.isArray(wall.to)) continue;
-        
-        // Distance point-segment (ignorer l'axe Y pour simplifier)
-        const dx = wall.to[0] - wall.from[0];
-        const dz = wall.to[1] - wall.from[1];
+      const progress = i / steps;
+      const pos = interpolatePosition(path, progress);
+      for (const wall of Array.isArray(walls) ? walls : []) {
+        if (!Array.isArray(wall?.from) || !Array.isArray(wall?.to)) continue;
+        const level = Math.max(0, Number(wall.level) || 0);
+        if (allowedLevels && !allowedLevels.has(level)) continue;
+        const dx = Number(wall.to[0]) - Number(wall.from[0]);
+        const dz = Number(wall.to[1]) - Number(wall.from[1]);
         const len2 = dx * dx + dz * dz;
-        
-        if (len2 < 0.001) continue; // Mur trop court
-        
-        let t = ((pos[0] - wall.from[0]) * dx + (pos[2] - wall.from[1]) * dz) / len2;
-        t = Math.max(0, Math.min(1, t));
-        
-        const closestX = wall.from[0] + t * dx;
-        const closestZ = wall.from[1] + t * dz;
+        if (!Number.isFinite(len2) || len2 < 0.001) continue;
+
+        const floorY = floorAt(level), topY = floorY + wallHeightAt(level);
+        if (pos[1] < floorY - 0.02 || pos[1] > topY + 0.02) continue;
+        const rawAlong = ((pos[0] - Number(wall.from[0])) * dx + (pos[2] - Number(wall.from[1])) * dz) / len2;
+        const alongRatio = Math.max(0, Math.min(1, rawAlong));
+        const along = alongRatio * Math.sqrt(len2);
+        const closestX = Number(wall.from[0]) + alongRatio * dx;
+        const closestZ = Number(wall.from[1]) + alongRatio * dz;
         const distToWall = Math.hypot(pos[0] - closestX, pos[2] - closestZ);
-        
-        const wallThickness = wall.thick || 0.2;
+        const wallThickness = Number(wall.thick) > 0 ? Number(wall.thick) : 0.2;
         const minDistance = wallThickness / 2 + margin;
-        
-        if (distToWall < minDistance) {
-          collisions.push({
-            t,
-            position: pos,
-            wall,
-            distance: distToWall,
-            minDistance
-          });
-        }
+        if (distToWall >= minDistance) continue;
+
+        const openings = Array.isArray(wall.openings) ? wall.openings : (wall.opening ? [wall.opening] : []);
+        const clearsOpening = openings.some(opening => {
+          if (opening?.level !== undefined && Math.max(0, Number(opening.level) || 0) !== level) return false;
+          const width = Number(opening?.w) > 0 ? Number(opening.w) : (opening?.type === 'door' ? 0.85 : 1.2);
+          const sill = Number.isFinite(Number(opening?.sill)) ? Number(opening.sill) : 0;
+          const height = Number(opening?.h) > 0 ? Number(opening.h) : (opening?.type === 'door' ? 2.1 : 1.25);
+          const center = openingAt(opening, Math.sqrt(len2));
+          const radius = Math.max(0, Number(options.playerRadius) || 0.25);
+          const horizontallyClear = Math.abs(along - center) + radius <= width / 2 + 1e-6;
+          const verticallyClear = pos[1] >= floorY + sill - 1e-6 && pos[1] <= floorY + sill + height + 1e-6;
+          return horizontallyClear && verticallyClear;
+        });
+        if (clearsOpening) continue;
+        collisions.push({ t: progress, position: pos, wall, distance: distToWall, minDistance, level });
       }
     }
-    
-    return {
-      collisions: collisions.length > 0,
-      points: collisions
-    };
+
+    return { collisions: collisions.length > 0, points: collisions };
   }
 
   // =====================================================================
@@ -365,7 +382,9 @@ const StairTransition = (() => {
     
     // 3. Détection de collisions
     const walls = Array.isArray(project.walls) ? project.walls : [];
-    const collisionCheck = checkCollisions(path, walls);
+    const collisionCheck = checkCollisions(path, walls, 20, {
+      levels: [fromLevel, toLevel], config: project.config || {}, playerRadius: 0.25
+    });
     
     if (collisionCheck.collisions) {
       return {

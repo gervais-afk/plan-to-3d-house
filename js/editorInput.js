@@ -275,7 +275,8 @@ const EditorInput = (() => {
           let nx = r2(o.x + dx), nz = r2(o.z + dz);
           const f2d = furniture2d();
           if (S.snapEnabled && S.wallSnapFurniture && !e.shiftKey && f2d && typeof f2d.snapFurnitureToWall === 'function') {
-            const snapW = f2d.snapFurnitureToWall({ x: nx, z: nz }, obj, S.p.walls, 0.3);
+            const snapDistance = Number(f2d.WALL_SNAP_DISTANCE) || 0.48;
+            const snapW = f2d.snapFurnitureToWall({ x: nx, z: nz }, obj, S.p.walls, snapDistance);
             if (snapW) { nx = snapW.x; nz = snapW.z; obj.rotY = snapW.rotY; obj.dims = 'local'; }
           }
           obj.x = nx; obj.z = nz;

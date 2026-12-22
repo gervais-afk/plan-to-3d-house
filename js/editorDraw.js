@@ -395,7 +395,10 @@ const EditorDraw = (() => {
       const free = !!opts.free;
       let x = worldPt.x, z = worldPt.z, rotY = S.placeRotY || 0, snapped = false;
       if (!free && S.snapEnabled && S.wallSnapFurniture && typeof Furniture2D !== 'undefined' && typeof Furniture2D.snapFurnitureToWall === 'function') {
-        const hit = Furniture2D.snapFurnitureToWall(worldPt, it, S.p.walls, 0.48);
+        const snapDistance = Number(Furniture2D.WALL_SNAP_DISTANCE) || 0.48;
+        // Le catalogue n’a pas encore de `level` : le meuble en prévisualisation sera posé sur l’étage actif.
+        const snapItem = { ...it, level: Number.isInteger(Number(S.activeLevel)) ? Number(S.activeLevel) : 0 };
+        const hit = Furniture2D.snapFurnitureToWall(worldPt, snapItem, S.p.walls, snapDistance);
         if (hit) { x = hit.x; z = hit.z; rotY = hit.rotY; snapped = true; }
       }
       if (!snapped) {

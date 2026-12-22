@@ -12,6 +12,14 @@
   // Emprise de la feuille calée sur le projet (carré, marge de 1,25 m autour des murs et des cotes)
   function computeExtent() {
     if (!window.HouseAuto) return;
+    const frame = typeof RenderStudio !== 'undefined' && typeof RenderStudio.canonicalFrame === 'function'
+      ? RenderStudio.canonicalFrame(HOUSE_DATA) : null;
+    if (frame && Number.isFinite(frame.size) && Number.isFinite(frame.cx) && Number.isFinite(frame.cz)) {
+      S = frame.size;
+      X0 = frame.xMin;
+      Z0 = frame.zMin;
+      return;
+    }
     const bb = HouseAuto.bbox(HOUSE_DATA);
     S = Math.max(14, Math.ceil(bb.max + 2.5));
     X0 = bb.cx - S / 2;

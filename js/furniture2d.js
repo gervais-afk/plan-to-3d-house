@@ -6,6 +6,12 @@
 const Furniture2D = (() => {
   'use strict';
 
+  // Seuil unique utilisé par l’aperçu, le déplacement et la commande « aimanter ».
+  const WALL_SNAP_DISTANCE = 0.48;
+  // Distance plus généreuse réservée à l’action explicite sur un meuble déjà sélectionné.
+  const WALL_SNAP_ACTION_DISTANCE = 2.5;
+  const WALL_GAP = 0.02;
+
   const CATALOG = [
     // Séjour
     { group: 'Séjour', name: 'Canapé 3 places', symbol: 'sofa', model: 'sofa', w: 2.1, d: 0.92, h: 0.82, color: '#78716a' },
@@ -720,39 +726,80 @@ const Furniture2D = (() => {
   }
 
   /**
-   * Aimantation magnétique d'un meuble contre le mur le plus proche :
-   * colle l'arrière du meuble (-d/2) contre la face du mur et oriente l'avant (+d/2) vers l'intérieur.
+   * Aimante un meuble sur un segment de mur plein du niveau courant. Les centres qui feraient
+   * chevaucher son empreinte avec une ouverture (ou le bord du mur) sont retirés des positions valides.
    */
-  function snapFurnitureToWall(pt, item, walls, maxDist = 0.55) {
-    if (!pt || !item || !Array.isArray(walls) || !walls.length) return null;
+  function snapFurnitureToWall(pt, item, walls, maxDist = WALL_SNAP_DISTANCE) {
+    if (!pt || !item || !Array.isArray(walls) || !walls.length ||
+      !Number.isFinite(Number(pt.x)) || !Number.isFinite(Number(pt.z))) return null;
     const sym = inferSymbol(item);
-    // Les tapis, tables à manger centrales et plantes ne collent pas obligatoirement aux murs
+    // Ces objets sont généralement au centre d'une pièce, pas alignés contre une paroi.
     if (['rug', 'diningRound', 'kitchenIsland'].includes(sym)) return null;
 
+    const itemWidth = Number(item.w) > 0 ? Number(item.w) : 0.6;
+    const itemDepth = Number(item.d) > 0 ? Number(item.d) : 0.6;
+    const level = Number.isFinite(Number(item.level)) ? Math.max(0, Number(item.level)) : 0;
+    const limit = Number.isFinite(Number(maxDist)) ? Math.max(0, Number(maxDist)) : WALL_SNAP_DISTANCE;
+    const r2 = n => Math.round(n * 100) / 100;
+    const rangesAfterOpening = (ranges, start, end) => ranges.flatMap(([a, b]) => {
+      if (end <= a || start >= b) return [[a, b]];
+      return [[a, Math.min(b, start)], [Math.max(a, end), b]].filter(([lo, hi]) => hi - lo > 0.02);
+    });
+
     let best = null;
-    for (const w of walls) {
-      const ax = w.from[0], az = w.from[1];
-      const dx = w.to[0] - ax, dz = w.to[1] - az;
-      const L = Math.hypot(dx, dz);
+    for (const wall of walls) {
+      if (!Array.isArray(wall?.from) || !Array.isArray(wall?.to) || wall.from.length < 2 || wall.to.length < 2) continue;
+      const ax = Number(wall.from[0]), az = Number(wall.from[1]);
+      const bx = Number(wall.to[0]), bz = Number(wall.to[1]);
+      if (![ax, az, bx, bz].every(Number.isFinite)) continue;
+      if (Math.max(0, Number(wall.level) || 0) !== level) continue;
+      const dx = bx - ax, dz = bz - az, L = Math.hypot(dx, dz);
       if (L < 0.3) continue;
-      const t = Math.max(0, Math.min(1, ((pt.x - ax) * dx + (pt.z - az) * dz) / (L * L)));
-      const px = ax + dx * t, pz = az + dz * t;
-      const dist = Math.hypot(pt.x - px, pt.z - pz);
-      const wallHalf = (w.thick || 0.15) / 2;
-      const targetOffset = wallHalf + (item.d || 0.6) / 2 + 0.02;
-      if (dist <= targetOffset + maxDist && (!best || dist < best.dist)) {
-        // Normale unitaire pointant du mur vers le curseur
-        let nx = -dz / L, nz = dx / L;
-        if ((pt.x - px) * nx + (pt.z - pz) * nz < 0) { nx = -nx; nz = -nz; }
-        // Dans le repère local du meuble, l'avant (+d/2) pointe vers (sin(rotY), cos(rotY))
+      const ux = dx / L, uz = dz / L;
+      const wallHalf = Math.max(0.01, Number(wall.thick) > 0 ? Number(wall.thick) : 0.15) / 2;
+      const edgeClearance = itemWidth / 2 + WALL_GAP;
+      let valid = [[edgeClearance, L - edgeClearance]];
+      if (valid[0][1] <= valid[0][0]) continue;
+
+      const openings = Array.isArray(wall.openings) ? wall.openings : (wall.opening ? [wall.opening] : []);
+      for (const opening of openings) {
+        if (opening?.level !== undefined && Math.max(0, Number(opening.level) || 0) !== level) continue;
+        const width = Number(opening?.w) > 0 ? Number(opening.w) : (opening?.type === 'door' ? 0.85 : 1.2);
+        let at;
+        if (opening?.at !== undefined && opening?.at !== null && Number.isFinite(Number(opening.at))) at = Number(opening.at);
+        else if (opening?.pos !== undefined && Number.isFinite(Number(opening.pos))) {
+          const pos = Number(opening.pos);
+          at = pos >= 0 && pos <= 1 ? pos * L : pos;
+        } else at = L / 2;
+        at = Math.max(0, Math.min(L, at));
+        const margin = itemWidth / 2 + WALL_GAP;
+        valid = rangesAfterOpening(valid, at - width / 2 - margin, at + width / 2 + margin);
+        if (!valid.length) break;
+      }
+      if (!valid.length) continue;
+
+      const along = Math.max(0, Math.min(L, (Number(pt.x) - ax) * ux + (Number(pt.z) - az) * uz));
+      const normalX = -uz, normalZ = ux;
+      const targetOffset = wallHalf + itemDepth / 2 + WALL_GAP;
+      for (const [lo, hi] of valid) {
+        const s = Math.max(lo, Math.min(hi, along));
+        const px = ax + ux * s, pz = az + uz * s;
+        const dist = Math.hypot(Number(pt.x) - px, Number(pt.z) - pz);
+        if (dist > targetOffset + limit) continue;
+
+        // La normale pointe du mur vers le curseur ; un point exactement sur le mur prend le côté A.
+        let nx = normalX, nz = normalZ;
+        if ((Number(pt.x) - px) * nx + (Number(pt.z) - pz) * nz < 0) { nx = -nx; nz = -nz; }
         const rotY = Math.atan2(nx, nz);
-        best = {
-          dist,
-          wall: w,
-          x: Math.round((px + nx * targetOffset) * 100) / 100,
-          z: Math.round((pz + nz * targetOffset) * 100) / 100,
-          rotY: Math.round(((rotY % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2) * 10000) / 10000
-        };
+        if (!best || dist < best.dist) {
+          best = {
+            dist,
+            wall,
+            x: r2(px + nx * targetOffset),
+            z: r2(pz + nz * targetOffset),
+            rotY: Math.round(((rotY % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2)) * 10000) / 10000
+          };
+        }
       }
     }
     return best;
@@ -863,6 +910,8 @@ const Furniture2D = (() => {
 
   return {
     CATALOG,
+    WALL_SNAP_DISTANCE,
+    WALL_SNAP_ACTION_DISTANCE,
     inferSymbol,
     drawFurniture2D,
     getRotateHandleWorld,

@@ -9,7 +9,7 @@ const project = require('../projects/residence-verandas/project.json');
 const context = { HOUSE_DATA: project, THREE: {}, console, Math, JSON };
 context.window = context;
 vm.createContext(context);
-for (const file of ['levelHeights.js', 'houseDataCore.js', 'projectLoader.js', 'walkController.js']) {
+for (const file of ['levelHeights.js', 'houseDataCore.js', 'projectLoader.js', 'doorGeometry.js', 'walkController.js']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../js', file), 'utf8'), context, { filename: file });
 }
 const WalkController = context.window.WalkController;
@@ -47,4 +47,37 @@ test('Le balancement de tête reste limité à deux centimètres', () => {
   const source = fs.readFileSync(path.join(__dirname, '../js/walkController.js'), 'utf8');
   assert.match(source, /Math\.sin\(this\.stepTimer\)\s*\*\s*0\.02/);
   assert.match(source, /this\.currentFloorY\s*\+=\s*\(this\.targetFloorY\s*-\s*this\.currentFloorY\)/);
+});
+
+test('Visite libre : collisions OBB tournées avec le mobilier, filtrées par hauteur d’étage', () => {
+  const obstacles = WalkController.buildFurnitureColliders({
+    config: { floorHeight: 3 },
+    furniture: [
+      { model: 'sofa', level: 0, x: 0, z: 0, w: 2, d: 0.2, h: 0.8, rotY: Math.PI / 2, dims: 'local' },
+      { model: 'rug', level: 0, x: 0, z: 0, w: 3, d: 3, h: 0.02 },
+      { model: 'wardrobe', level: 1, x: 4, z: 4, w: 1, d: 0.6, h: 2.1 }
+    ]
+  });
+  assert.equal(obstacles.length, 2, 'les tapis ne deviennent pas des obstacles');
+  assert.equal(WalkController.circleIntersectsOrientedBox({ x: 0, z: 0.9 }, obstacles[0], 0.25), true);
+  assert.equal(WalkController.circleIntersectsOrientedBox({ x: 0.9, z: 0 }, obstacles[0], 0.25), false,
+    'la rotation du canapé n’est pas approximée par une boîte AABB');
+  assert.equal(WalkController.collidesWithFurniture({ x: 0, z: 0 }, 0, 1.72, 0.25, obstacles), true);
+  assert.equal(WalkController.collidesWithFurniture({ x: 4, z: 4 }, 0, 1.72, 0.25, obstacles), false,
+    'un meuble d’étage n’obstrue pas le RDC');
+  assert.equal(WalkController.collidesWithFurniture({ x: 4, z: 4 }, 3, 1.72, 0.25, obstacles), true);
+});
+
+test('Visite libre : le vantail ouvert est un obstacle OBB sur son niveau uniquement', () => {
+  const obstacles = WalkController.buildDoorColliders({
+    config: { floorHeight: 3 },
+    walls: [{ from: [0, 0], to: [6, 0], type: 'int', level: 1,
+      openings: [{ type: 'door', at: 0, w: 0.9, h: 2.1, hinge: 'start', side: -1 }] }]
+  });
+  assert.equal(obstacles.length, 1);
+  assert.equal(obstacles[0].level, 1);
+  assert.equal(obstacles[0].baseY, 3);
+  assert.ok(Number.isFinite(obstacles[0].rotY));
+  assert.equal(WalkController.collidesWithFurniture({ x: obstacles[0].x, z: obstacles[0].z }, 0, 1.72, 0.25, obstacles), false);
+  assert.equal(WalkController.collidesWithFurniture({ x: obstacles[0].x, z: obstacles[0].z }, 3, 1.72, 0.25, obstacles), true);
 });
