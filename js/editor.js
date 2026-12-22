@@ -148,9 +148,8 @@
       S.planDataUrl = (S.levelPlanDataUrls && S.levelPlanDataUrls[String(level)]) || null;
       loadPlanImage(nextPlan && nextPlan.url);
     }
-    // Les snapshots d'annulation ne contiennent que l'étage actif ; ne pas les rejouer
-    // après un changement de niveau sur les tableaux d'un autre étage.
-    S.undo = []; S.redo = [];
+    // L’historique contient maintenant un instantané complet multiniveau : le changement d’étage
+    // ne détruit plus la pile Undo/Redo.
     S.sel = null; S.draft = null; S.drag = null;
     syncLevelTabs();
     if (markDirty) { S.dirty = true; setSaveState('Modifications non enregistrées'); }
@@ -244,7 +243,8 @@
   // Historique (annuler / rétablir) et brouillon automatique : js/editorHistory.js. Fonctions relais
   // déclarées, car appelées dans tout ce fichier (commit : plus de 40 appels).
   const editHistory = EditorHistory.create({
-    S, $, allLevelItems, slugify, toProjectJson, setSaveState, refreshPanel, draw, toast, LEVEL_ARRAYS
+    S, $, allLevelItems, slugify, toProjectJson, setSaveState, refreshPanel, draw, toast, LEVEL_ARRAYS,
+    loadProject, syncLevelTabs, loadPlanImage
   });
   function scheduleAutoDraft() { return editHistory.scheduleAutoDraft(); }
   function persistAutoDraft() { return editHistory.persistAutoDraft(); }
@@ -1526,5 +1526,5 @@
   // API interne pour les modules complémentaires (lecture IA, caméras, vue 3D temps réel…)
   const addOverlayRenderer = fn => { if (typeof fn === 'function') customOverlays.push(fn); };
   const addCanvasClickHandler = fn => { if (typeof fn === 'function') customClickHandlers.push(fn); };
-  window.EditorAPI = { S, commit, refreshPanel, draw, toast, fitView, setTool, setPanelTab, select, switchLevel, addNextLevel, duplicateActiveLevel, loadProject, openProjectBySlug, loadStarterTemplate, autoFurnishRooms, projectPanel, openProjectInfoDialog, planPdfImport, applyPdfImportSelection, flushPendingPlanches, finishRectification, finishScaleControl, restoreOriginalPlanImage, setReviewOverlay, focusWorldPoint, addOverlayRenderer, addCanvasClickHandler, toScreen, toWorld, nearestWall, FURNITURE, OPENINGS, wallLen, projectOnWall, slugify, r2, round, allLevelItems, toProjectJson };
+  window.EditorAPI = { S, commit, refreshPanel, draw, toast, fitView, setTool, setPanelTab, select, switchLevel, addNextLevel, duplicateActiveLevel, loadProject, applyProjectToEditorWithUndo: (project, label) => editHistory.applyProjectToEditorWithUndo(project, label), openProjectBySlug, loadStarterTemplate, autoFurnishRooms, projectPanel, openProjectInfoDialog, planPdfImport, applyPdfImportSelection, flushPendingPlanches, finishRectification, finishScaleControl, restoreOriginalPlanImage, setReviewOverlay, focusWorldPoint, addOverlayRenderer, addCanvasClickHandler, toScreen, toWorld, nearestWall, FURNITURE, OPENINGS, wallLen, projectOnWall, slugify, r2, round, allLevelItems, toProjectJson };
 })();

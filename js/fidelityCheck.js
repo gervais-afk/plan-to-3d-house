@@ -716,6 +716,22 @@ const FidelityCheck = (() => {
     return { score: Math.floor(result.score * 100 + 1e-9), passed: result.verdict === 'faithful', details: result };
   }
 
+  function toDiagnosticFinding(result, { entityIds = [], level = null } = {}) {
+    const detail = result?.details && typeof result.details === 'object' ? result.details : result;
+    if (!detail || !['faithful', 'review', 'unfaithful'].includes(detail.verdict)) {
+      return { code: 'fidelity.render_unverifiable', severity: 'unverifiable', level: Number.isInteger(level) ? level : null,
+        entityIds: Array.isArray(entityIds) ? entityIds.filter(id => typeof id === 'string') : [],
+        evidence: { message: 'Contrôle de fidélité absent ou incomplet : le rendu n’est pas certifié conforme.' }, confidence: 0.05 };
+    }
+    if (detail.verdict === 'faithful') return null;
+    const rawScore = Number(detail.score);
+    const score = Number.isFinite(rawScore) ? Math.max(0, Math.min(1, rawScore > 1 ? rawScore / 100 : rawScore)) : null;
+    return { code: `fidelity.render_${detail.verdict}`, severity: 'warning', level: Number.isInteger(level) ? level : null,
+      entityIds: Array.isArray(entityIds) ? entityIds.filter(id => typeof id === 'string') : [],
+      evidence: { message: describe(detail) || 'Fidélité géométrique du rendu à vérifier.', verdict: detail.verdict, score, version: Number.isInteger(detail.version) ? detail.version : null },
+      confidence: score ?? 0.2 };
+  }
+
   const asUrl = source => typeof source === 'string' ? source : source.toDataURL('image/png');
 
   /** Compare une vue de référence et un rendu IA (canvas ou URL) avec le contrôle calibré ci-dessus. */
@@ -735,7 +751,7 @@ const FidelityCheck = (() => {
   return {
     VERSION, THRESHOLDS, LABELS, toGray, edges, coverCrop, compareGray, compareUrls,
     compareStructuralGray, compareStructural, comparePlanSilhouetteGray, comparePlanSilhouette,
-    verifyProjectedZones, retryGuidance, verdictOf, describe, checkFidelity, toLoopResult
+    verifyProjectedZones, retryGuidance, verdictOf, describe, checkFidelity, toLoopResult, toDiagnosticFinding
   };
 })();
 

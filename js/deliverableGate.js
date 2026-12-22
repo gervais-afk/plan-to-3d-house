@@ -154,6 +154,23 @@ const DeliverableGate = (() => {
 
   const isEligible = (item, options) => evaluate(item, options).eligible;
 
+  /** Adapte le verrou Porte E au contrat uniforme sans transformer un contrôle absent en conformité. */
+  function toDiagnosticFinding(item, { entityIds = [], level = null, currentPlanVersion = null } = {}) {
+    const verdict = evaluate(item, { currentPlanVersion });
+    if (verdict.eligible) return null;
+    const unverifiable = ['unverified', 'invalid'].includes(verdict.status);
+    const ids = Array.isArray(entityIds) && entityIds.length ? entityIds
+      : item?.id ? [`deliverable:${String(item.id).slice(0, 100)}`] : [];
+    return {
+      code: `deliverable.${String(verdict.status || 'unknown').replace(/[^a-z0-9_-]/gi, '_')}`,
+      severity: unverifiable ? 'unverifiable' : 'warning',
+      level: Number.isInteger(level) && level >= 0 ? level : null,
+      entityIds: ids.filter(id => typeof id === 'string' && id.length <= 120),
+      evidence: { message: verdict.reason || 'Éligibilité du livrable non établie.', status: verdict.status, stalePlan: Boolean(verdict.stalePlan) },
+      confidence: unverifiable ? 0.05 : 0.9
+    };
+  }
+
   function filterEligible(items, options) {
     const kept = [];
     const excluded = [];
@@ -277,6 +294,7 @@ const DeliverableGate = (() => {
     hasValidOverride,
     evaluate,
     isEligible,
+    toDiagnosticFinding,
     filterEligible,
     resolveSheetSource,
     pickCover

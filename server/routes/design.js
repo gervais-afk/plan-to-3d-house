@@ -65,7 +65,9 @@ function aiPlanPatch(req, res, access = {}) {
         ? body.project
         : null;
       if (!baseProject && body?.slug) {
-        baseProject = readProjectJsonSafe(body.slug).project;
+        const { projectFile } = readProjectJsonSafe(body.slug);
+        // La révision porte sur le JSON persistant exact, pas sur une migration en mémoire.
+        baseProject = JSON.parse(fs.readFileSync(projectFile, 'utf8'));
       }
       if (!baseProject) {
         return sendJson(res, 400, { error: 'Aucun plan actif trouvé pour appliquer cette modification.' });

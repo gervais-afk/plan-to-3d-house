@@ -24,14 +24,14 @@ const ScriptManifest = (() => {
       // Modules stratégiques
       ...js(['vectorization', 'dxfImport', 'ifcImport', 'structuralAnalysis', 'bimExport', 'bioclimaticAudit', 'bioclimaticAnalysis',
         'smartAnnotations', 'realtimeCollaboration', 'versionComparison', 'sketchRecognition', 'variantGenerator',
-        'codeCompliance', 'architectCopilot']),
+        'codeCompliance', 'rplus1Checker']),
       // Modules PDF premium et livrables
       ...js(['woodGrain', 'pdfIdentity', 'sheetClassifier', 'technicalDrawings', 'planBook', 'pdfVectorExtract', 'planHomography',
         'clientBrochurePremium', 'aiPrompt', 'fidelityCheck', 'plateOverlay', 'deliverableGate', 'deliverableChecklist', 'aiEnhance',
         'apsGenerator', 'apdDossier', 'variantComparator']),
       // Vue 3D temps réel et mobilier
       'assets/vendor/three/three.min.js',
-      ...js(['furniture2d', 'autoFurnish', 'editorLive3d', 'confirmDialog', 'editorGeometry', 'editorTour', 'editorDiagnostic', 'editorExport', 'editorSave', 'editorHistory', 'editorLoad', 'editorSpatial', 'editorDraw', 'editorPanelProject', 'editorPanelInspect', 'editorPanelLibrary', 'editorInput']),
+      ...js(['furniture2d', 'doorGeometry', 'architectCopilot', 'autoFurnish', 'editorLive3d', 'confirmDialog', 'editorGeometry', 'editorTour', 'editorDiagnostic', 'editorExport', 'editorSave', 'editorHistory', 'editorLoad', 'editorSpatial', 'editorDraw', 'editorPanelProject', 'editorPanelInspect', 'editorPanelLibrary', 'editorInput']),
       // Éditeur puis ses extensions (elles s'appuient sur window.EditorAPI)
       ...js(['editor', 'planCleanup', 'aiTopology', 'planProposalReview', 'editorAI', 'editorEstimate', 'editorStudioTools',
         'editorAdvanced', 'editorPremium'])

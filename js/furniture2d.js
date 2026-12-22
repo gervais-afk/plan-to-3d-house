@@ -908,6 +908,141 @@ const Furniture2D = (() => {
     };
   }
 
+  function geometryRoomPolygon(room) {
+    if (Array.isArray(room?.poly) && room.poly.length >= 3) {
+      const poly = room.poly.map(point => Array.isArray(point)
+        ? [Number(point[0]), Number(point[1])]
+        : [Number(point?.x), Number(point?.z ?? point?.y)]);
+      return poly.every(point => point.every(Number.isFinite)) ? poly : null;
+    }
+    const b = room?.bounds;
+    if (!b || ![b.xMin, b.xMax, b.zMin, b.zMax].every(value => Number.isFinite(Number(value))) ||
+      Number(b.xMax) <= Number(b.xMin) || Number(b.zMax) <= Number(b.zMin)) return null;
+    return [[Number(b.xMin), Number(b.zMin)], [Number(b.xMax), Number(b.zMin)], [Number(b.xMax), Number(b.zMax)], [Number(b.xMin), Number(b.zMax)]];
+  }
+
+  function furnitureFootprint(item) {
+    const x = Number(item?.x), z = Number(item?.z), w = Number(item?.w), d = Number(item?.d);
+    if (![x, z, w, d].every(Number.isFinite) || w <= 0 || d <= 0) return null;
+    const angle = item.dims === 'local' && Number.isFinite(Number(item.rotY)) ? Number(item.rotY) : 0;
+    const c = Math.cos(angle), s = Math.sin(angle);
+    return [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]]
+      .map(([lx, lz]) => [x + lx * c + lz * s, z - lx * s + lz * c]);
+  }
+
+  function geometryPointInPolygon(poly, x, z) {
+    if (!Array.isArray(poly) || !Number.isFinite(x) || !Number.isFinite(z)) return false;
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [ax, az] = poly[j], [bx, bz] = poly[i];
+      const cross = (x - ax) * (bz - az) - (z - az) * (bx - ax);
+      if (Math.abs(cross) < 1e-8 && (x - ax) * (x - bx) + (z - az) * (z - bz) <= 1e-8) return true;
+      if ((az > z) !== (bz > z) && x < (bx - ax) * (z - az) / (bz - az) + ax) inside = !inside;
+    }
+    return inside;
+  }
+
+  function roomContainsPoint(room, x, z) {
+    const poly = geometryRoomPolygon(room);
+    return poly ? geometryPointInPolygon(poly, Number(x), Number(z)) : false;
+  }
+
+  function footprintInsideRoom(itemOrFootprint, room) {
+    const footprint = Array.isArray(itemOrFootprint) ? itemOrFootprint : furnitureFootprint(itemOrFootprint);
+    const roomPoly = geometryRoomPolygon(room);
+    if (!footprint || !roomPoly) return null;
+    for (let i = 0; i < footprint.length; i++) {
+      const a = footprint[i], b = footprint[(i + 1) % footprint.length];
+      const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const samples = Math.max(1, Math.ceil(length / 0.12));
+      for (let step = 0; step <= samples; step++) {
+        const t = step / samples;
+        if (!geometryPointInPolygon(roomPoly, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)) return false;
+      }
+    }
+    return true;
+  }
+
+  function polygonsIntersect(a, b) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length < 3 || b.length < 3) return false;
+    const onSegment = (p, q, r) => {
+      const cross = (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+      return Math.abs(cross) < 1e-8 && (r[0] - p[0]) * (r[0] - q[0]) + (r[1] - p[1]) * (r[1] - q[1]) <= 1e-8;
+    };
+    const segmentHit = (a1, a2, b1, b2) => {
+      const orient = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+      const o1 = orient(a1, a2, b1), o2 = orient(a1, a2, b2), o3 = orient(b1, b2, a1), o4 = orient(b1, b2, a2);
+      if (((o1 > 1e-8 && o2 < -1e-8) || (o1 < -1e-8 && o2 > 1e-8)) && ((o3 > 1e-8 && o4 < -1e-8) || (o3 < -1e-8 && o4 > 1e-8))) return true;
+      return onSegment(a1, a2, b1) || onSegment(a1, a2, b2) || onSegment(b1, b2, a1) || onSegment(b1, b2, a2);
+    };
+    for (let i = 0; i < a.length; i++) for (let j = 0; j < b.length; j++) {
+      if (segmentHit(a[i], a[(i + 1) % a.length], b[j], b[(j + 1) % b.length])) return true;
+    }
+    return geometryPointInPolygon(a, b[0][0], b[0][1]) || geometryPointInPolygon(b, a[0][0], a[0][1]);
+  }
+
+  function orientedBoxesOverlap(a, b, gap = 0.04) {
+    const pa = furnitureFootprint(a), pb = furnitureFootprint(b);
+    if (!pa || !pb) return false;
+    for (const poly of [pa, pb]) for (let i = 0; i < poly.length; i++) {
+      const p = poly[i], q = poly[(i + 1) % poly.length];
+      const dx = q[0] - p[0], dz = q[1] - p[1], length = Math.hypot(dx, dz) || 1;
+      const ax = -dz / length, az = dx / length;
+      const av = pa.map(point => point[0] * ax + point[1] * az);
+      const bv = pb.map(point => point[0] * ax + point[1] * az);
+      if (Math.max(...av) + gap <= Math.min(...bv) || Math.max(...bv) + gap <= Math.min(...av)) return false;
+    }
+    return true;
+  }
+
+  function inspectFurnitureProject(project) {
+    const rooms = Array.isArray(project?.rooms) ? project.rooms : [];
+    const furniture = Array.isArray(project?.furniture) ? project.furniture : [];
+    const findings = [];
+    const levelOf = item => Math.max(0, Number(item?.level) || 0);
+    const entityId = (level, index) => `furniture:${level}:${index}`;
+    const isRug = item => String(item?.model || item?.symbol || item?.name || '').toLowerCase().includes('rug') || /tapis/i.test(String(item?.name || ''));
+    const verticalRange = item => {
+      const height = Number(item?.h);
+      const base = Number(item?.elev ?? (Number(item?.y) - height / 2) ?? 0);
+      return Number.isFinite(height) && height > 0 ? [Number.isFinite(base) ? base : 0, (Number.isFinite(base) ? base : 0) + height] : null;
+    };
+
+    furniture.forEach((item, index) => {
+      const level = levelOf(item), id = entityId(level, index);
+      const levelRooms = rooms.filter(room => levelOf(room) === level);
+      const shape = furnitureFootprint(item);
+      if (!shape) {
+        findings.push({ code: 'furniture.geometry_unverifiable', severity: 'unverifiable', level, entityIds: [id], evidence: { message: 'Empreinte du meuble non vérifiable : position ou dimensions absentes.' }, confidence: 0.1 });
+        return;
+      }
+      const explicitRoom = item?.room ? levelRooms.find(room => String(room.id) === String(item.room)) : null;
+      if (item?.room && !explicitRoom) {
+        findings.push({ code: 'furniture.room_reference_missing', severity: 'error', level, entityIds: [id], evidence: { message: `Le meuble ${item.name || id} référence une pièce absente (${item.room}).` }, confidence: 0.98 });
+      }
+      const room = explicitRoom || levelRooms.find(candidate => roomContainsPoint(candidate, item.x, item.z));
+      if (!room) {
+        findings.push({ code: levelRooms.length ? 'furniture.outside_room' : 'furniture.room_unverifiable', severity: levelRooms.length ? 'error' : 'unverifiable', level, entityIds: [id], evidence: { message: levelRooms.length ? `Le meuble ${item.name || id} n’est contenu dans aucune pièce du niveau ${level}.` : `Aucune emprise de pièce mesurée au niveau ${level} : l’inclusion du meuble n’est pas vérifiable.` }, confidence: levelRooms.length ? 0.94 : 0.1 });
+      } else {
+        const fits = footprintInsideRoom(shape, room);
+        if (fits === false) findings.push({ code: 'furniture.outside_room', severity: 'error', level, entityIds: [id, `room:${level}:${Math.max(0, rooms.indexOf(room))}`], evidence: { message: `L’empreinte du meuble ${item.name || id} dépasse la pièce ${room.name || room.id || ''}.` }, confidence: 0.96 });
+        else if (fits === null) findings.push({ code: 'furniture.room_unverifiable', severity: 'unverifiable', level, entityIds: [id], evidence: { message: `L’emprise de la pièce du meuble ${item.name || id} est incomplète.` }, confidence: 0.1 });
+      }
+    });
+
+    for (let i = 0; i < furniture.length; i++) for (let j = i + 1; j < furniture.length; j++) {
+      const a = furniture[i], b = furniture[j], level = levelOf(a);
+      if (level !== levelOf(b) || isRug(a) || isRug(b)) continue;
+      const ar = verticalRange(a), br = verticalRange(b);
+      if (ar && br && (ar[1] <= br[0] + 0.03 || br[1] <= ar[0] + 0.03)) continue;
+      if (!furnitureFootprint(a) || !furnitureFootprint(b)) continue;
+      if (orientedBoxesOverlap(a, b, 0)) {
+        findings.push({ code: 'furniture.overlap', severity: 'error', level, entityIds: [entityId(level, i), entityId(level, j)], evidence: { message: `${a.name || 'Meuble'} chevauche ${b.name || 'un autre meuble'} sur le niveau ${level}.` }, confidence: 0.96 });
+      }
+    }
+    return findings;
+  }
+
   return {
     CATALOG,
     WALL_SNAP_DISTANCE,
@@ -917,7 +1052,14 @@ const Furniture2D = (() => {
     getRotateHandleWorld,
     createThumbnailCanvas,
     snapFurnitureToWall,
-    getStarterTemplate
+    getStarterTemplate,
+    geometryRoomPolygon,
+    furnitureFootprint,
+    roomContainsPoint,
+    footprintInsideRoom,
+    polygonsIntersect,
+    orientedBoxesOverlap,
+    inspectFurnitureProject
   };
 })();
 

@@ -108,6 +108,30 @@ test('Niveaux : chaque étage s’édite seul, l’export les réunit', () => {
   assert.deepEqual(plain(out.levels.map(l => l.id)), project.levels.map(l => l.id));
 });
 
+test('Undo/Redo reste disponible après changement d’étage et restaure R+1/R+2 ensemble', () => {
+  const ed = openEditor(demoProject('residence-verandas'), { realHouseAuto: true });
+  ed.api.switchLevel(1);
+  const beforeR1 = ed.api.S.p.walls.length;
+  ed.api.commit();
+  ed.api.S.p.walls.push({ from: [40, 40], to: [44, 40], thick: 0.15, type: 'int', level: 1, openings: [] });
+  ed.api.S.dirty = true;
+  assert.equal(ed.api.S.p.walls.length, beforeR1 + 1);
+  ed.api.switchLevel(2);
+  assert.ok(ed.api.S.undo.length > 0, 'le changement d’étage ne vide plus l’historique multiniveau');
+
+  ed.key('KeyZ', { ctrlKey: true });
+  assert.equal(ed.api.S.activeLevel, 1, 'Undo restaure aussi l’étage actif de l’instantané');
+  assert.equal(ed.api.S.p.walls.length, beforeR1, 'Undo retire la modification faite au R+1');
+  assert.equal(ed.api.allLevelItems('walls').filter(wall => wall.level === 2).length,
+    demoProject('residence-verandas').walls.filter(wall => wall.level === 2).length, 'le R+2 reste intact');
+
+  ed.key('KeyZ', { ctrlKey: true, shiftKey: true });
+  assert.equal(ed.api.S.activeLevel, 2, 'Redo restitue l’étage actif courant');
+  assert.equal(ed.api.allLevelItems('walls').filter(wall => wall.level === 1).length, beforeR1 + 1, 'Redo restitue le mur R+1');
+  assert.equal(ed.api.allLevelItems('walls').filter(wall => wall.level === 2).length,
+    demoProject('residence-verandas').walls.filter(wall => wall.level === 2).length, 'Redo conserve aussi le R+2');
+});
+
 test('Export : aller-retour stable sur chaque projet de démonstration', () => {
   const projects = path.join(ROOT, 'projects');
   const slugs = fs.readdirSync(projects).filter(slug => fs.existsSync(path.join(projects, slug, 'project.json')));
@@ -142,7 +166,7 @@ test('Diagnostic : circulation reliée, puis pièces isolées quand les portes d
   };
   const ok = panel(demoProject('villa-serena'));
   assert.match(ok, /Diagnostic du projet/);
-  assert.match(ok, /✓ Circulation : toutes les pièces habitables sont reliées/);
+  assert.match(ok, /Aucune anomalie déterministe de liaison des pièces détectée/);
 
   const closed = demoProject('villa-serena');
   closed.walls.forEach(w => { w.openings = (w.openings || []).filter(o => o.type === 'window'); });

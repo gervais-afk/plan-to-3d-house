@@ -5,6 +5,8 @@ const cabinetStore = require('../cabinetStore');
 const planchesStore = require('../planchesStore');
 const variantsStore = require('../variantsStore');
 const revisionsStore = require('../revisionsStore');
+const AssistantActions = require('../../js/assistantActions');
+const { createHash } = require('node:crypto');
 const { projectSlug, ensureProjectMedia, projectCover, projectProblem, ROOT, PROJECTS, portal } = require('../context');
 const { readBody, atomicFile, sendJson } = require('../http');
 const { migrateProject } = require('../projectSchema');
@@ -79,6 +81,25 @@ function saveProject(req, res) {
     if (portal.enabled && portal.roleForProject(req) !== 'architect') return sendJson(res, 403, { error: 'Votre session architecte n’est plus active.' });
     const { slug, planImage } = data || {};
     if (typeof slug !== 'string' || !/^[a-z0-9-]{1,60}$/.test(slug)) return sendJson(res, 422, { error: 'Choisissez un identifiant de projet valide.' });
+    if (data && Object.prototype.hasOwnProperty.call(data, 'expectedBaseRevision')) {
+      const expectedBaseRevision = data.expectedBaseRevision;
+      if (typeof expectedBaseRevision !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(expectedBaseRevision)) {
+        return sendJson(res, 422, { error: 'baseRevision attendue invalide.' });
+      }
+      const projectFile = path.join(PROJECTS, slug, 'project.json');
+      if (!fs.existsSync(projectFile)) return sendJson(res, 409, { error: 'conflict', message: 'Le projet a disparu depuis le diagnostic ; aucune écriture effectuée.' });
+      let actualBaseRevision;
+      try {
+        const currentProject = JSON.parse(fs.readFileSync(projectFile, 'utf8'));
+        const canonical = AssistantActions.canonicalProjectJson(currentProject);
+        actualBaseRevision = `sha256:${createHash('sha256').update(canonical).digest('hex')}`;
+      } catch {
+        return sendJson(res, 409, { error: 'conflict', message: 'Le projet courant est illisible ; rechargez-le avant toute application.' });
+      }
+      if (actualBaseRevision !== expectedBaseRevision) {
+        return sendJson(res, 409, { error: 'conflict', message: 'Règle proposal.stale : le projet a changé depuis la proposition. Aucune écriture effectuée ; relancez le diagnostic.' });
+      }
+    }
     let project;
     try { project = migrateProject(data?.project); }
     catch (error) { return sendJson(res, error.status || 422, { error: error.message }); }

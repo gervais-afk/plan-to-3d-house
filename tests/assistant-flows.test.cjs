@@ -5,17 +5,32 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createAssistantHarness } = require('./helpers/assistantHarness.cjs');
+const AssistantActions = require('../js/assistantActions.js');
+const ArchitectCopilot = require('../js/architectCopilot.js');
+const DesignEngine = require('../server/aiDesignEngine.js');
+const crypto = require('node:crypto');
 
 const last = h => h.messages().at(-1);
 const plain = value => JSON.parse(JSON.stringify(value));
 const sent = (h, method, path) => h.requests.filter(r => r.method === method && r.path === path);
 
 /** Éditeur simulé : plan courant, pile d'annulation, chargements et appels enregistrés. */
-function fakeEditor(project = { meta: { name: 'Villa Serena' }, config: { wallHeight: 2.6 }, walls: [{ id: 'w1' }], rooms: [] }) {
-  const calls = { loaded: [], commits: 0, refreshed: 0, toasts: [] };
+function fakeEditor(project = {
+  meta: { name: 'Villa Serena', slug: 'villa-serena' },
+  config: { wallHeight: 2.6, floorHeight: 2.8 },
+  walls: [{ from: [0, 0], to: [6, 0], thick: 0.2, level: 0, openings: [] }],
+  rooms: [{ id: 'salon', name: 'Séjour', level: 0, bounds: { xMin: 0, xMax: 6, zMin: 0, zMax: 6 }, habitable: true }],
+  furniture: [], stairwells: [], columns: [], canopies: []
+}) {
+  const calls = { loaded: [], commits: 0, refreshed: 0, toasts: [], applied: [] };
   const EditorAPI = {
     S: { p: project, undo: [], redo: [], dirty: false },
     loadProject: (next, opts) => calls.loaded.push({ project: next, opts }),
+    applyProjectToEditorWithUndo: (next, label) => {
+      calls.applied.push({ project: next, label });
+      EditorAPI.S.undo.push(JSON.stringify(project)); EditorAPI.S.redo = []; EditorAPI.S.dirty = true;
+      return true;
+    },
     toProjectJson: () => project,
     commit: () => { calls.commits++; },
     refreshPanel: () => { calls.refreshed++; },
@@ -23,6 +38,19 @@ function fakeEditor(project = { meta: { name: 'Villa Serena' }, config: { wallHe
     toast: text => calls.toasts.push(text)
   };
   return { EditorAPI, calls, project };
+}
+
+const contractGlobals = {
+  AssistantActions,
+  ArchitectCopilot,
+  crypto: crypto.webcrypto,
+  ConfirmDialog: { ask: async () => true }
+};
+
+async function preparedPatch(project, instruction) {
+  const result = await DesignEngine.computeNaturalLanguagePatch(project, instruction);
+  assert.equal(result.ok, true, result.error || 'le moteur prépare une proposition valide');
+  return result;
 }
 
 async function clickAction(h, label) {
@@ -41,53 +69,78 @@ async function opened(options) {
 
 const patched = { meta: { name: 'Villa Serena' }, config: { wallHeight: 3.1 }, walls: [{ id: 'w1' }] };
 
-test('Patch naturel : aperçu des changements, confirmation, révision de sécurité et Ctrl+Z dans l’éditeur', async () => {
+test('Patch naturel : aperçu simulé, revalidation, confirmation structurelle, révision et Undo', async () => {
   const { EditorAPI, calls, project } = fakeEditor();
+  const instruction = 'Passe la hauteur sous plafond à 3,10 m';
+  const patch = await preparedPatch(project, instruction);
+  let structuralAsks = 0;
   const h = await opened({
-    globals: { EditorAPI },
+    globals: { ...contractGlobals, ConfirmDialog: { ask: async () => { structuralAsks++; return true; } }, EditorAPI },
     routes: {
-      'POST api/ai/plan-patch': () => ({ json: { ok: true, patchedProject: patched, changes: ['HSP 2,60 m → 3,10 m', '12 murs rehaussés'] } }),
+      'POST api/ai/plan-patch': () => ({ json: patch }),
       'POST api/projects/villa-serena/revisions': () => ({ json: { item: { tag: 'V8' } } })
     }
   });
   try {
-    assert.equal(await h.api.runAction('apply_plan_patch', 'Passe la HSP à 3,10 m'), true);
+    assert.equal(await h.api.runAction('apply_plan_patch', instruction), true);
     await h.settle();
     const body = sent(h, 'POST', 'api/ai/plan-patch')[0].body;
-    assert.equal(body.instruction, 'Passe la HSP à 3,10 m');
+    assert.equal(body.instruction, instruction);
     assert.equal(body.slug, 'villa-serena');
-    assert.equal(body.project.config.wallHeight, 2.6, 'plan en cours de l’éditeur envoyé');
+    assert.equal(body.project.config.wallHeight, 2.6, 'projet complet de l’éditeur envoyé');
     const preview = last(h);
-    assert.match(preview.text, /Aperçu de la modification du plan/);
-    assert.match(preview.text, /HSP 2,60 m → 3,10 m/);
-    assert.match(preview.text, /12 murs rehaussés/);
-    assert.deepEqual(preview.actions, ['Appliquer sur le plan (Ctrl+Z)']);
+    assert.match(preview.text, /Aperçu simulé — proposition JSON v1/);
+    assert.match(preview.text, /Niveau 0 : hauteur 2\.60 m → 3\.10 m/);
+    assert.match(preview.text, /pré-vérification de maquette uniquement/i);
+    assert.deepEqual(preview.actions, ['Vérifier et appliquer la proposition']);
 
-    await clickAction(h, 'Appliquer sur le plan (Ctrl+Z)');
+    await clickAction(h, 'Vérifier et appliquer la proposition');
+    assert.equal(structuralAsks, 1, 'une modification structurelle exige un second consentement explicite');
+    assert.equal(sent(h, 'POST', 'api/projects/villa-serena/revisions').length, 1);
     const revision = sent(h, 'POST', 'api/projects/villa-serena/revisions')[0].body;
-    assert.equal(revision.label, 'Avant patch IA : HSP 2,60 m → 3,10 m');
+    assert.equal(revision.label, `Avant patch IA : ${instruction}`);
     assert.deepEqual(revision.snapshot, project);
-    assert.equal(calls.loaded.length, 1);
-    assert.deepEqual(calls.loaded[0].project, patched);
+    assert.equal(calls.applied.length, 1);
+    assert.equal(calls.applied[0].project.config.wallHeight, 3.1);
     assert.deepEqual(plain(EditorAPI.S.undo), [JSON.stringify(project)]);
     assert.equal(EditorAPI.S.dirty, true);
-    assert.match(last(h).text, /Modification appliquée dans l’éditeur 2D\/3D \(point de restauration V8 enregistré automatiquement\)/);
+    assert.match(last(h).text, /Modification appliquée dans l’éditeur 2D\/3D.*projet complet multiniveau/);
 
     assert.equal(await h.api.runAction('confirm_apply_plan_patch'), false, 'la proposition ne s’applique qu’une fois');
-    assert.match(last(h).text, /Aucune modification de plan en attente de confirmation/);
+    assert.match(last(h).text, /Aucune proposition JSON v1 en attente/);
   } finally { h.dispose(); }
 });
 
-test('Patch naturel : instruction vide, aucune modification détectée, refus du serveur', async () => {
-  let reply = { json: { ok: true, noOp: true, changes: [] } };
-  const h = await opened({ routes: { 'POST api/ai/plan-patch': () => reply } });
+test('Patch naturel périmé dans l’interface : refus avant révision ou mutation', async () => {
+  const { EditorAPI, calls, project } = fakeEditor();
+  const patch = await preparedPatch(project, 'Passe la hauteur sous plafond à 3,10 m');
+  const h = await opened({
+    globals: { ...contractGlobals, EditorAPI },
+    routes: { 'POST api/ai/plan-patch': () => ({ json: patch }) }
+  });
+  try {
+    await h.api.runAction('apply_plan_patch', 'Passe la hauteur sous plafond à 3,10 m');
+    await h.settle();
+    project.meta.revision = 'B';
+    await clickAction(h, 'Vérifier et appliquer la proposition');
+    assert.match(last(h).text, /proposal\.stale.*refusée sans mutation.*relancez le diagnostic/i);
+    assert.equal(calls.applied.length, 0);
+    assert.equal(sent(h, 'POST', 'api/projects/villa-serena/revisions').length, 0);
+    assert.equal(EditorAPI.S.undo.length, 0);
+  } finally { h.dispose(); }
+});
+
+test('Patch naturel : instruction vide, no-op versionné et refus d’un moteur indisponible', async () => {
+  const { project } = fakeEditor();
+  let reply = await preparedPatch(project, 'Passe la hauteur sous plafond à 2,60 m');
+  const h = await opened({ globals: contractGlobals, routes: { 'POST api/ai/plan-patch': () => (reply.json !== undefined ? reply : { json: reply }) } });
   try {
     assert.equal(await h.api.runAction('apply_plan_patch', ''), false);
     assert.match(last(h).text, /Précisez la modification souhaitée/);
     assert.equal(sent(h, 'POST', 'api/ai/plan-patch').length, 0);
 
-    assert.equal(await h.api.runAction('apply_plan_patch', 'Rends-le plus joli'), false);
-    assert.match(last(h).text, /Aucune modification géométrique directe détectée pour « Rends-le plus joli »/);
+    assert.equal(await h.api.runAction('apply_plan_patch', 'Passe la hauteur sous plafond à 2,60 m'), false);
+    assert.match(last(h).text, /Aucune modification directe à appliquer/);
 
     reply = { status: 500, json: { error: 'Plan illisible' } };
     assert.equal(await h.api.runAction('apply_plan_patch', 'Ajoute une pergola 4×3 m'), false);
@@ -96,24 +149,33 @@ test('Patch naturel : instruction vide, aucune modification détectée, refus du
   } finally { h.dispose(); }
 });
 
-test('Patch naturel hors éditeur : la confirmation enregistre le dossier sur le serveur', async () => {
+test('Patch naturel hors éditeur : révision SHA revalidée puis CAS à l’enregistrement serveur', async () => {
+  const { project: diskProject } = fakeEditor();
+  diskProject.meta.slug = 'villa-serena';
+  const instruction = 'Ajoute une pergola 4 x 3 m';
+  const patch = await preparedPatch(diskProject, instruction);
   const h = await opened({
     page: 'index.html',
+    globals: contractGlobals,
     routes: {
-      'POST api/ai/plan-patch': () => ({ json: { ok: true, patchedProject: patched, changes: ['Pergola 4 × 3 m ajoutée'] } }),
+      'POST api/ai/plan-patch': () => ({ json: patch }),
+      'GET projects/villa-serena/project.json': () => ({ json: diskProject }),
       'POST api/projects/villa-serena/revisions': () => ({ json: { item: { version: 'V3' } } }),
       'POST api/save-project': () => ({ json: { ok: true } })
     }
   });
   try {
-    await h.api.runAction('apply_plan_patch', 'Ajoute une pergola 4×3 m');
+    await h.api.runAction('apply_plan_patch', instruction);
     await h.settle();
-    assert.equal(sent(h, 'POST', 'api/ai/plan-patch')[0].body.project, undefined, 'pas de plan en mémoire hors éditeur');
-    await clickAction(h, 'Appliquer sur le plan (Ctrl+Z)');
+    assert.equal(sent(h, 'POST', 'api/ai/plan-patch')[0].body.project, undefined, 'pas de projet en mémoire hors éditeur');
+    await clickAction(h, 'Vérifier et appliquer la proposition');
     const revision = sent(h, 'POST', 'api/projects/villa-serena/revisions')[0].body;
     assert.equal(revision.snapshot, undefined, 'hors éditeur, le serveur prend l’instantané');
-    assert.deepEqual(sent(h, 'POST', 'api/save-project')[0].body, { slug: 'villa-serena', project: patched });
-    assert.match(last(h).text, /Modification enregistrée sur le dossier villa-serena \(point de restauration V3/);
+    const save = sent(h, 'POST', 'api/save-project')[0].body;
+    assert.equal(save.slug, 'villa-serena');
+    assert.equal(save.expectedBaseRevision, patch.proposal.baseRevision, 'comparaison atomique de la révision au moment d’écrire');
+    assert.ok((save.project.canopies || []).some(item => item.kind === 'pergola'));
+    assert.match(last(h).text, /Modification revalidée et enregistrée sur le dossier villa-serena/);
     assert.deepEqual(last(h).actions, ['Ouvrir dans l’éditeur 2D/3D', 'Voir la visite 3D', 'Vérifier la reproductibilité IA']);
   } finally { h.dispose(); }
 });
@@ -158,7 +220,7 @@ test('Conformité PMR / RE2020 : avant / après, application dans l’éditeur a
 
     await clickAction(h, 'Appliquer les corrections PMR / RE2020');
     assert.equal(sent(h, 'POST', 'api/projects/villa-serena/revisions')[0].body.label, 'Avant auto-fix PMR / RE2020');
-    assert.deepEqual(calls.loaded[0].project, fixedProject);
+    assert.deepEqual(calls.applied[0].project, fixedProject);
     assert.match(last(h).text, /Corrections PMR & RE2020 appliquées sur le plan actif \(révision V9 sauvegardée\)/);
     assert.equal(sent(h, 'POST', 'api/projects/villa-serena/compliance-autofix').length, 1, 'pas de second appel dans l’éditeur');
   } finally { h.dispose(); }
