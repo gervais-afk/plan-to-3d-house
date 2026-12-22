@@ -453,31 +453,144 @@ const HouseAuto = (() => {
   // config.roofStyle : 'auto' (défaut = toit-terrasse) | 'hip' (4 pans) | 'flat' (toit-terrasse) | 'none'.
   // ---------------------------------------------------------------------------
   const OPEN_SPACE = /terrasse|balcon|v[ée]randa|porche|perron|cour|jardin|all[ée]e|pergola|auvent/i;
+  function roofPointInPolygon(poly, x, z) {
+    if (typeof pointInPolygon === 'function') return pointInPolygon(poly, x, z);
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [xi, zi] = poly[i], [xj, zj] = poly[j];
+      if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside;
+    }
+    return inside;
+  }
+  function roomRoofBounds(room) {
+    if (room?.bounds) {
+      const b = room.bounds;
+      const xMin = Number(b.xMin ?? b.x), zMin = Number(b.zMin ?? b.z);
+      const xMax = Number(b.xMax ?? (Number.isFinite(Number(b.w ?? b.width)) ? xMin + Number(b.w ?? b.width) : NaN));
+      const zMax = Number(b.zMax ?? (Number.isFinite(Number(b.d ?? b.depth)) ? zMin + Number(b.d ?? b.depth) : NaN));
+      if ([xMin, xMax, zMin, zMax].every(Number.isFinite) && xMax > xMin && zMax > zMin) return { xMin, xMax, zMin, zMax };
+    }
+    if (Array.isArray(room?.poly) && room.poly.length >= 3) {
+      const points = room.poly.map(point => Array.isArray(point) ? [Number(point[0]), Number(point[1])] : [Number(point?.x), Number(point?.z ?? point?.y)]);
+      if (points.every(point => point.every(Number.isFinite))) return {
+        xMin: Math.min(...points.map(point => point[0])), xMax: Math.max(...points.map(point => point[0])),
+        zMin: Math.min(...points.map(point => point[1])), zMax: Math.max(...points.map(point => point[1]))
+      };
+    }
+    const width = Number(room?.w ?? room?.width), depth = Number(room?.d ?? room?.depth);
+    const x = Number(room?.x), z = Number(room?.z);
+    if ([x, z, width, depth].every(Number.isFinite) && width > 0 && depth > 0) return { xMin: x, xMax: x + width, zMin: z, zMax: z + depth };
+    return null;
+  }
+  function roofRoomIncluded(room) {
+    if (room?.covered === true || room?.roofIncluded === true || room?.openSpace === false) return true;
+    if (room?.covered === false || room?.roofIncluded === false || room?.openSpace === true) return false;
+    return !OPEN_SPACE.test(`${room?.name || ''} ${room?.type || ''}`);
+  }
+  function rectilinearPolygon(poly) {
+    if (!Array.isArray(poly) || poly.length < 3) return true;
+    return poly.every((point, index) => {
+      const next = poly[(index + 1) % poly.length];
+      return Math.abs(point[0] - next[0]) < 1e-6 || Math.abs(point[1] - next[1]) < 1e-6;
+    });
+  }
+  function decomposeRoofRegions(rects) {
+    if (rects.some(rect => rect.poly && !rectilinearPolygon(rect.poly))) return { components: [], supported: false };
+    const xs = rects.flatMap(rect => [rect.xMin, rect.xMax, ...(rect.poly || []).map(point => point[0])]).sort((a, b) => a - b);
+    const zs = rects.flatMap(rect => [rect.zMin, rect.zMax, ...(rect.poly || []).map(point => point[1])]).sort((a, b) => a - b);
+    const unique = values => values.filter((value, index) => index === 0 || Math.abs(value - values[index - 1]) > 1e-6);
+    const xCoords = unique(xs), zCoords = unique(zs);
+    if (xCoords.length < 2 || zCoords.length < 2 || (xCoords.length - 1) * (zCoords.length - 1) > 250000) return { components: [], supported: false };
+    const covered = (x, z) => rects.some(rect => x >= rect.xMin - 1e-8 && x <= rect.xMax + 1e-8 && z >= rect.zMin - 1e-8 && z <= rect.zMax + 1e-8 && (!rect.poly || roofPointInPolygon(rect.poly, x, z)));
+    const components = [];
+    let active = new Map();
+    for (let zi = 0; zi < zCoords.length - 1; zi++) {
+      const z0 = zCoords[zi], z1 = zCoords[zi + 1], runs = [];
+      let runStart = -1;
+      for (let xi = 0; xi < xCoords.length - 1; xi++) {
+        const x0 = xCoords[xi], x1 = xCoords[xi + 1];
+        const inRegion = covered((x0 + x1) / 2, (z0 + z1) / 2);
+        if (inRegion && runStart < 0) runStart = xi;
+        if ((!inRegion || xi === xCoords.length - 2) && runStart >= 0) {
+          const end = inRegion && xi === xCoords.length - 2 ? xi + 1 : xi;
+          runs.push({ start: runStart, end });
+          runStart = -1;
+        }
+      }
+      const nextActive = new Map();
+      for (const run of runs) {
+        const key = `${run.start}:${run.end}`;
+        const previous = active.get(key);
+        if (previous && Math.abs(previous.zMax - z0) < 1e-6) {
+          previous.zMax = z1;
+          nextActive.set(key, previous);
+        } else {
+          nextActive.set(key, { xMin: xCoords[run.start], xMax: xCoords[run.end], zMin: z0, zMax: z1 });
+        }
+      }
+      for (const [key, component] of active) if (!nextActive.has(key)) components.push(component);
+      active = nextActive;
+    }
+    components.push(...active.values());
+    return { components, supported: components.length > 0 };
+  }
   function roofFootprint(data) {
-    const top = Math.max(0, ...(data.walls || []).map(w => Number(w.level) || 0));
-    const ext = Math.max(0.1, ...(data.walls || []).filter(w => w.type === 'ext').map(w => (w.thick || 0.25) / 2));
-    // Pièces couvertes : rectangle élargi jusqu'au nu extérieur des murs, ou polygone (pièce en L…).
-    const rects = (data.rooms || []).filter(r => (Number(r.level) || 0) === top && !OPEN_SPACE.test(r.name || '') && r.bounds)
-      .map(r => Object.assign({ xMin: r.bounds.xMin - ext, xMax: r.bounds.xMax + ext, zMin: r.bounds.zMin - ext, zMax: r.bounds.zMax + ext },
-        Array.isArray(r.poly) && r.poly.length >= 3 ? { poly: r.poly } : {}));
+    const top = Math.max(0, ...(data.walls || []).map(w => Number(w.level) || 0), ...(data.rooms || []).map(r => Number(r.level) || 0));
+    const ext = Math.max(0.1, ...(data.walls || []).filter(w => w.type === 'ext' && (Number(w.level) || 0) === top).map(w => (w.thick || 0.25) / 2));
+    const topRooms = (data.rooms || []).filter(room => (Number(room.level) || 0) === top);
+    const openSpaces = topRooms.filter(room => !roofRoomIncluded(room)).map(room => ({ id: room.id || null, name: room.name || '' }));
+    const rects = topRooms.filter(roofRoomIncluded).map(room => {
+      const bounds = roomRoofBounds(room);
+      if (!bounds) return null;
+      const poly = Array.isArray(room.poly) && room.poly.length >= 3
+        ? room.poly.map(point => Array.isArray(point) ? [Number(point[0]), Number(point[1])] : [Number(point.x), Number(point.z ?? point.y)])
+        : null;
+      return Object.assign({
+        xMin: bounds.xMin - ext, xMax: bounds.xMax + ext, zMin: bounds.zMin - ext, zMax: bounds.zMax + ext,
+        roomId: room.id || null, roomName: room.name || ''
+      }, poly ? { poly } : {});
+    }).filter(Boolean);
     if (!rects.length) return null;
-    const box = { xMin: Math.min(...rects.map(r => r.xMin)), xMax: Math.max(...rects.map(r => r.xMax)), zMin: Math.min(...rects.map(r => r.zMin)), zMax: Math.max(...rects.map(r => r.zMax)) };
-    const inPoly = (poly, x, z) => typeof pointInPolygon === 'function' ? pointInPolygon(poly, x, z) : true;
-    const covers = (r, x, z) => x >= r.xMin && x <= r.xMax && z >= r.zMin && z <= r.zMax && (!r.poly || inPoly(r.poly, x, z));
-    // Part de l'emprise réellement bâtie (échantillonnage à 20 cm).
+
+    const box = { xMin: Math.min(...rects.map(rect => rect.xMin)), xMax: Math.max(...rects.map(rect => rect.xMax)),
+      zMin: Math.min(...rects.map(rect => rect.zMin)), zMax: Math.max(...rects.map(rect => rect.zMax)) };
+    const decomposition = decomposeRoofRegions(rects);
     let inside = 0, total = 0;
     for (let x = box.xMin + 0.1; x < box.xMax; x += 0.2) for (let z = box.zMin + 0.1; z < box.zMax; z += 0.2) {
-      total++; if (rects.some(r => covers(r, x, z))) inside++;
+      total++;
+      if (rects.some(rect => x >= rect.xMin && x <= rect.xMax && z >= rect.zMin && z <= rect.zMax && (!rect.poly || roofPointInPolygon(rect.poly, x, z)))) inside++;
     }
-    return { level: top, rects, box, fill: total ? inside / total : 0 };
+    return {
+      level: top, rects, box, fill: total ? inside / total : 0,
+      components: decomposition.components, hipSupported: decomposition.supported,
+      warnings: decomposition.supported ? [] : ['Empreinte de toiture concave/non orthogonale non décomposable sans approximation'],
+      openSpaces
+    };
   }
-  function hasDrawnRoof(data, level) {
-    const fp = roofFootprint(data);
-    if (!fp) return true;
-    const area = (fp.box.xMax - fp.box.xMin) * (fp.box.zMax - fp.box.zMin);
-    const covered = (data.canopies || []).filter(c => !c.auto && (c.type === 'hip' || c.type === 'slab') && (Number(c.level) || 0) >= level - 1)
-      .reduce((s, c) => s + Math.max(0, Math.min(c.xMax, fp.box.xMax) - Math.max(c.xMin, fp.box.xMin)) * Math.max(0, Math.min(c.zMax, fp.box.zMax) - Math.max(c.zMin, fp.box.zMin)), 0);
-    return covered >= area * 0.5;
+  function canopyContainsPoint(canopy, x, z) {
+    if (Array.isArray(canopy.poly) && !roofPointInPolygon(canopy.poly, x, z)) return false;
+    if (Number.isFinite(Number(canopy.xMin)) && Number.isFinite(Number(canopy.xMax)) && Number.isFinite(Number(canopy.zMin)) && Number.isFinite(Number(canopy.zMax))) {
+      return x >= canopy.xMin && x <= canopy.xMax && z >= canopy.zMin && z <= canopy.zMax;
+    }
+    if (Number.isFinite(Number(canopy.x)) && Number.isFinite(Number(canopy.z)) && Number.isFinite(Number(canopy.w)) && Number.isFinite(Number(canopy.d))) {
+      return Math.abs(x - canopy.x) <= canopy.w / 2 && Math.abs(z - canopy.z) <= canopy.d / 2;
+    }
+    return false;
+  }
+  function hasDrawnRoof(data, level, region) {
+    if (!region) return false;
+    const existing = (data.canopies || []).filter(canopy => !canopy.auto && ['hip', 'slab'].includes(canopy.type) && (Number(canopy.level) || 0) >= level - 1);
+    if (!existing.length) return false;
+    const xMin = Number(region.xMin), xMax = Number(region.xMax), zMin = Number(region.zMin), zMax = Number(region.zMax);
+    if (![xMin, xMax, zMin, zMax].every(Number.isFinite) || xMax <= xMin || zMax <= zMin) return false;
+    let inside = 0, covered = 0;
+    for (let x = xMin + 0.1; x < xMax; x += 0.2) for (let z = zMin + 0.1; z < zMax; z += 0.2) {
+      if (region.poly && !roofPointInPolygon(region.poly, x, z)) continue;
+      inside++;
+      if (existing.some(canopy => canopyContainsPoint(canopy, x, z))) covered++;
+    }
+    // N'ignore une emprise que si elle est presque entièrement couverte par une toiture dessinée.
+    return inside > 0 && covered / inside >= 0.98;
   }
   function hipRoof(b, overhang = 0.6, pitchDeg = 27) {
     const x0 = b.xMin - overhang, x1 = b.xMax + overhang, z0 = b.zMin - overhang, z1 = b.zMax + overhang;
@@ -497,15 +610,25 @@ const HouseAuto = (() => {
     const style = ['hip', 'flat', 'none'].includes(data.config?.roofStyle) ? data.config.roofStyle : 'auto';
     if (style === 'none') return [];
     const fp = roofFootprint(data);
-    if (!fp || hasDrawnRoof(data, fp.level)) return [];
+    if (!fp) return [];
     const y = LevelHeights.wallHeight(data.config, fp.level);
     // Par défaut, toit-terrasse : il suit exactement l'emprise dessinée sans inventer de volume.
     // Une toiture à pentes change la silhouette du projet : elle reste un choix explicite (« 4 pans »).
     if (style === 'hip') {
-      return [Object.assign({ type: 'hip', name: 'Toiture automatique — 4 pans', level: fp.level, y, color: '#4A524C', auto: true }, hipRoof(fp.box))];
+      // Une toiture concave est décomposée en ailes rectangulaires indépendantes ; on ne couvre
+      // jamais le vide de la bounding box globale. Les contours non orthogonaux sont refusés,
+      // faute de géométrie d'intersection de pans suffisamment fiable.
+      if (!fp.hipSupported || !Array.isArray(fp.components) || !fp.components.length) return [];
+      const components = fp.components.filter(component => !hasDrawnRoof(data, fp.level, component));
+      return components.map((component, index) => Object.assign({
+        type: 'hip',
+        name: components.length > 1 ? `Toiture automatique — aile ${index + 1}` : 'Toiture automatique — 4 pans',
+        level: fp.level, y, color: '#4A524C', auto: true
+      }, hipRoof(component)));
     }
     // Toit-terrasse : une dalle par volume bâti, léger débord, teinte enduit clair.
-    const slabs = fp.rects.map((r, i) => Object.assign({ type: 'slab', name: `Toit-terrasse automatique ${i + 1}`, level: fp.level, y, thick: 0.3, color: '#E6E1D6', auto: true,
+    const uncovered = fp.rects.filter(rect => !hasDrawnRoof(data, fp.level, rect));
+    const slabs = uncovered.map((r, i) => Object.assign({ type: 'slab', name: `Toit-terrasse automatique ${i + 1}`, level: fp.level, y, thick: 0.3, color: '#E6E1D6', auto: true,
       xMin: r.xMin - 0.2, xMax: r.xMax + 0.2, zMin: r.zMin - 0.2, zMax: r.zMax + 0.2 }, r.poly ? { poly: r.poly.map(p => [p[0], p[1]]) } : {}));
     return slabs.concat(parapets(slabs, fp.level, y + 0.3));
   }

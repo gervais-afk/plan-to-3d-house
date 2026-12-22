@@ -24,75 +24,119 @@ const Vectorization = (() => {
    * @param {object} options — { simplify, snapToGrid }
    * @returns {Array} — vecteurs optimisés
    */
+  const DEFAULT_MERGE_TOLERANCE = 0.01; // 1 cm, en mètres
+  const PARALLEL_SIN_TOLERANCE = 1e-3; // environ 0,057°
+
+  function finitePoint(point) {
+    return Array.isArray(point) && point.length >= 2 && Number.isFinite(Number(point[0])) && Number.isFinite(Number(point[1]));
+  }
+
+  function segmentOf(vector) {
+    const points = vector?.points;
+    if (!Array.isArray(points) || points.length < 2 || !finitePoint(points[0]) || !finitePoint(points[1])) return null;
+    const p1 = [Number(points[0][0]), Number(points[0][1])];
+    const p2 = [Number(points[1][0]), Number(points[1][1])];
+    const dx = p2[0] - p1[0], dz = p2[1] - p1[1];
+    const length = Math.hypot(dx, dz);
+    if (length <= 1e-9) return null;
+    return { p1, p2, dx, dz, length, ux: dx / length, uz: dz / length };
+  }
+
+  function vectorLevel(vector) {
+    const value = vector?.level ?? vector?.metadata?.level;
+    return value === undefined || value === null ? 0 : Number(value);
+  }
+
+  function vectorOpenings(vector) {
+    if (Array.isArray(vector?.openings)) return vector.openings;
+    return Array.isArray(vector?.metadata?.openings) ? vector.metadata.openings : [];
+  }
+
   function wallsToVectors(walls, options = {}) {
     const opts = {
       simplify: true,
       snapToGrid: 0.05, // 5cm
+      mergeTolerance: DEFAULT_MERGE_TOLERANCE,
       ...options
     };
 
-    let vectors = walls.map(wall => ({
-      type: 'wall',
-      points: [wall.from, wall.to],
-      thickness: wall.thick || 0.15,
-      layer: wall.type === 'ext' ? 'ARCH-WALL-EXT' : 'ARCH-WALL-INT',
-      loadBearing: wall.loadBearing || false,
-      metadata: {
-        length: Math.hypot(
-          wall.to[0] - wall.from[0],
-          wall.to[1] - wall.from[1]
-        ),
-        angle: Math.atan2(
-          wall.to[1] - wall.from[1],
-          wall.to[0] - wall.from[0]
-        )
-      }
-    }));
+    let vectors = (Array.isArray(walls) ? walls : []).map(wall => {
+      const from = Array.isArray(wall.from) ? [...wall.from] : wall.from;
+      const to = Array.isArray(wall.to) ? [...wall.to] : wall.to;
+      const dx = to[0] - from[0], dz = to[1] - from[1];
+      const vector = {
+        type: 'wall',
+        points: [from, to],
+        thickness: wall.thick || 0.15,
+        layer: wall.type === 'ext' ? 'ARCH-WALL-EXT' : 'ARCH-WALL-INT',
+        loadBearing: wall.loadBearing || false,
+        level: Number.isFinite(Number(wall.level)) ? Number(wall.level) : 0,
+        openings: Array.isArray(wall.openings) ? wall.openings.map(opening => ({ ...opening })) : [],
+        metadata: {
+          length: Math.hypot(dx, dz),
+          angle: Math.atan2(dz, dx),
+          level: Number.isFinite(Number(wall.level)) ? Number(wall.level) : 0
+        }
+      };
+      if (wall.id !== undefined) vector.id = wall.id;
+      return vector;
+    });
 
     if (opts.simplify) {
-      vectors = simplifyVectors(vectors);
+      vectors = simplifyVectors(vectors, opts.mergeTolerance);
     }
 
     if (opts.snapToGrid > 0) {
-      vectors = snapToGrid(vectors, opts.snapToGrid);
+      vectors = snapToGrid(vectors, opts.snapToGrid).map(vector => {
+        const segment = segmentOf(vector);
+        return segment ? {
+          ...vector,
+          metadata: {
+            ...(vector.metadata || {}),
+            length: segment.length,
+            angle: Math.atan2(segment.dz, segment.dx)
+          }
+        } : vector;
+      });
     }
 
     return vectors;
   }
 
   /**
-   * Simplifie les vecteurs (fusion colinéaires, suppression doublons).
+   * Simplifie les murs colinéaires uniquement s'ils se touchent ou se recouvrent.
+   * La tolérance spatiale est exprimée en mètres et sert aussi à autoriser un petit jeu aux jonctions.
    */
-  function simplifyVectors(vectors) {
+  function simplifyVectors(vectors, tolerance = DEFAULT_MERGE_TOLERANCE) {
     const simplified = [];
     const used = new Set();
+    const mergeTolerance = Number.isFinite(Number(tolerance)) ? Math.max(0, Number(tolerance)) : DEFAULT_MERGE_TOLERANCE;
 
-    for (let i = 0; i < vectors.length; i++) {
+    for (let i = 0; i < (Array.isArray(vectors) ? vectors.length : 0); i++) {
       if (used.has(i)) continue;
 
-      let current = { ...vectors[i], points: [...vectors[i].points] };
+      let current = { ...vectors[i], points: Array.isArray(vectors[i].points) ? vectors[i].points.map(point => [...point]) : vectors[i].points };
+      if (!Array.isArray(current.points) || current.points.length < 2) {
+        used.add(i);
+        simplified.push(current);
+        continue;
+      }
+      if (Array.isArray(vectors[i].openings)) current.openings = vectors[i].openings.map(opening => ({ ...opening }));
       used.add(i);
 
-      // Chercher vecteurs colinéaires connectés
       let changed = true;
       while (changed) {
         changed = false;
         for (let j = 0; j < vectors.length; j++) {
           if (used.has(j)) continue;
           const other = vectors[j];
+          // Les entités non murales ne sont jamais simplifiées comme des murs.
+          if ((current.type && current.type !== 'wall') || (other.type && other.type !== 'wall')) continue;
+          if (!areColinear(current, other, mergeTolerance)) continue;
 
-          if (areColinear(current, other, 0.01)) {
-            // Fusionner
-            const allPoints = [...current.points, ...other.points];
-            const start = allPoints.reduce((min, p) => 
-              p[0] + p[1] < min[0] + min[1] ? p : min, allPoints[0]);
-            const end = allPoints.reduce((max, p) => 
-              p[0] + p[1] > max[0] + max[1] ? p : max, allPoints[0]);
-            
-            current.points = [start, end];
-            used.add(j);
-            changed = true;
-          }
+          current = mergeWallVectors(current, other);
+          used.add(j);
+          changed = true;
         }
       }
 
@@ -102,22 +146,71 @@ const Vectorization = (() => {
     return simplified;
   }
 
+  function mergeWallVectors(current, other) {
+    const segment = segmentOf(current);
+    const otherSegment = segmentOf(other);
+    if (!segment || !otherSegment) return current;
+
+    const projections = [0, segment.length,
+      (otherSegment.p1[0] - segment.p1[0]) * segment.ux + (otherSegment.p1[1] - segment.p1[1]) * segment.uz,
+      (otherSegment.p2[0] - segment.p1[0]) * segment.ux + (otherSegment.p2[1] - segment.p1[1]) * segment.uz];
+    const min = Math.min(...projections), max = Math.max(...projections);
+    const start = [segment.p1[0] + segment.ux * min, segment.p1[1] + segment.uz * min];
+    const end = [segment.p1[0] + segment.ux * max, segment.p1[1] + segment.uz * max];
+    const mergedSegment = { p1: start, p2: end, dx: end[0] - start[0], dz: end[1] - start[1], length: Math.hypot(end[0] - start[0], end[1] - start[1]) };
+    mergedSegment.ux = mergedSegment.dx / mergedSegment.length;
+    mergedSegment.uz = mergedSegment.dz / mergedSegment.length;
+
+    const openings = [];
+    for (const source of [current, other]) {
+      const sourceSegment = segmentOf(source);
+      for (const opening of vectorOpenings(source)) {
+        const copy = { ...opening };
+        if (Number.isFinite(Number(opening.at)) && sourceSegment) {
+          const openingPoint = [sourceSegment.p1[0] + sourceSegment.ux * Number(opening.at), sourceSegment.p1[1] + sourceSegment.uz * Number(opening.at)];
+          copy.at = (openingPoint[0] - start[0]) * mergedSegment.ux + (openingPoint[1] - start[1]) * mergedSegment.uz;
+        }
+        openings.push(copy);
+      }
+    }
+
+    const length = mergedSegment.length;
+    const angle = Math.atan2(mergedSegment.dz, mergedSegment.dx);
+    return {
+      ...current,
+      points: [start, end],
+      openings,
+      loadBearing: Boolean(current.loadBearing || other.loadBearing),
+      metadata: { ...(current.metadata || {}), length, angle, level: vectorLevel(current) }
+    };
+  }
+
   /**
-   * Vérifie si deux vecteurs sont colinéaires.
+   * Vrai seulement si les segments sont parallèles, coplanaires à la tolérance donnée et
+   * si leurs projections sur l'axe du premier se touchent ou se recouvrent.
    */
-  function areColinear(v1, v2, tolerance) {
-    const p1 = v1.points[0];
-    const p2 = v1.points[1];
-    const p3 = v2.points[0];
-    const p4 = v2.points[1];
+  function areColinear(v1, v2, tolerance = DEFAULT_MERGE_TOLERANCE) {
+    const first = segmentOf(v1), second = segmentOf(v2);
+    const distanceTolerance = Number.isFinite(Number(tolerance)) ? Math.max(0, Number(tolerance)) : DEFAULT_MERGE_TOLERANCE;
+    if (!first || !second) return false;
+    if (!Number.isFinite(vectorLevel(v1)) || !Number.isFinite(vectorLevel(v2)) || vectorLevel(v1) !== vectorLevel(v2)) return false;
+    if (v1.type && v2.type && v1.type !== v2.type) return false;
+    if (v1.layer && v2.layer && v1.layer !== v2.layer) return false;
+    if (Number.isFinite(Number(v1.thickness)) && Number.isFinite(Number(v2.thickness)) && Math.abs(Number(v1.thickness) - Number(v2.thickness)) > distanceTolerance) return false;
 
-    // Calculer l'aire du quadrilatère (si ~0, colinéaire)
-    const area = Math.abs(
-      (p2[0] - p1[0]) * (p4[1] - p3[1]) -
-      (p2[1] - p1[1]) * (p4[0] - p3[0])
-    );
+    const cross = first.ux * second.uz - first.uz * second.ux;
+    if (Math.abs(cross) > PARALLEL_SIN_TOLERANCE) return false;
 
-    return area < tolerance;
+    const lineDistance = point => Math.abs((point[0] - first.p1[0]) * first.uz - (point[1] - first.p1[1]) * first.ux);
+    if (Math.max(lineDistance(second.p1), lineDistance(second.p2)) > distanceTolerance) return false;
+
+    const projections = [
+      (second.p1[0] - first.p1[0]) * first.ux + (second.p1[1] - first.p1[1]) * first.uz,
+      (second.p2[0] - first.p1[0]) * first.ux + (second.p2[1] - first.p1[1]) * first.uz
+    ];
+    const secondMin = Math.min(...projections), secondMax = Math.max(...projections);
+    const gap = Math.max(0, -secondMax, secondMin - first.length);
+    return gap <= distanceTolerance;
   }
 
   /**

@@ -27,38 +27,107 @@ const ArchitectCopilot = (() => {
   };
 
   function computeRoomArea(room) {
-    if (!room) return 0;
-    if (Number.isFinite(Number(room.area)) && Number(room.area) > 0) return Number(room.area);
-    const pts = Array.isArray(room.polygon) ? room.polygon : (Array.isArray(room.points) ? room.points : []);
-    if (pts.length >= 3) {
-      let sum = 0;
-      for (let i = 0; i < pts.length; i += 1) {
-        const a = pts[i];
-        const b = pts[(i + 1) % pts.length];
-        const ax = Array.isArray(a) ? Number(a[0]) : Number(a?.x || 0);
-        const ay = Array.isArray(a) ? Number(a[1]) : Number(a?.y || 0);
-        const bx = Array.isArray(b) ? Number(b[0]) : Number(b?.x || 0);
-        const by = Array.isArray(b) ? Number(b[1]) : Number(b?.y || 0);
-        sum += ax * by - bx * ay;
+    if (!room || typeof room !== 'object') return 0;
+    const explicitArea = Number(room.area);
+    if (Number.isFinite(explicitArea) && explicitArea > 0) return explicitArea;
+
+    const polygon = Array.isArray(room.poly) ? room.poly
+      : Array.isArray(room.polygon) ? room.polygon
+        : Array.isArray(room.points) ? room.points : [];
+    if (polygon.length >= 3) {
+      const points = polygon.map(point => {
+        if (Array.isArray(point)) return [Number(point[0]), Number(point[1])];
+        return [Number(point?.x), Number(point?.z ?? point?.y)];
+      });
+      if (points.every(point => point.every(Number.isFinite))) {
+        let twiceArea = 0;
+        for (let i = 0; i < points.length; i++) {
+          const a = points[i], b = points[(i + 1) % points.length];
+          twiceArea += a[0] * b[1] - b[0] * a[1];
+        }
+        const polygonArea = Math.abs(twiceArea) / 2;
+        if (polygonArea > 0) return polygonArea;
       }
-      return Math.abs(sum) * 0.5;
     }
-    const w = Number(room.width || room.w || 0);
-    const d = Number(room.depth || room.h || room.height || 0);
-    return w > 0 && d > 0 ? w * d : 0;
+
+    const bounds = room.bounds && typeof room.bounds === 'object' ? room.bounds : room;
+    const minMaxWidth = Number(bounds.xMax) - Number(bounds.xMin);
+    const minMaxDepth = Number(bounds.zMax) - Number(bounds.zMin);
+    const width = Number.isFinite(minMaxWidth) && minMaxWidth > 0
+      ? minMaxWidth
+      : Number(bounds.w ?? bounds.width ?? room.w ?? room.width);
+    const depth = Number.isFinite(minMaxDepth) && minMaxDepth > 0
+      ? minMaxDepth
+      : Number(bounds.d ?? bounds.depth ?? room.d ?? room.depth ?? room.h ?? room.height);
+    return Number.isFinite(width) && Number.isFinite(depth) && width > 0 && depth > 0 ? width * depth : 0;
+  }
+
+  function openingDimension(opening, shortName, longName) {
+    const value = opening?.[shortName] ?? opening?.[longName];
+    const number = Number(value);
+    return Number.isFinite(number) && number > 0 ? number : 0;
+  }
+
+  function collectOpenings(project, walls) {
+    const openings = [];
+    const seenObjects = new Set();
+    const seenSignatures = new Set();
+    const signature = (opening, context = {}) => {
+      const type = String(opening?.type || '').toLowerCase();
+      const level = opening?.level ?? context.level ?? 0;
+      const wallRef = opening?.wallId ?? opening?.wallIndex ?? context.wallId ?? context.wallIndex;
+      const roomRef = opening?.roomId ?? context.roomId;
+      const at = Number.isFinite(Number(opening?.at)) ? Number(opening.at).toFixed(4) : '';
+      const width = openingDimension(opening, 'w', 'width').toFixed(4);
+      const height = openingDimension(opening, 'h', 'height').toFixed(4);
+      const id = opening?.id ?? opening?._id;
+      if (id !== undefined && id !== null) return `id:${id}:${level}`;
+      if (wallRef !== undefined && wallRef !== null) return `wall:${wallRef}:${level}:${type}:${at}:${width}:${height}`;
+      if (roomRef !== undefined && roomRef !== null) return `room:${roomRef}:${level}:${type}:${at}:${width}:${height}`;
+      return null; // Sans identifiant de mur, deux baies identiques peuvent être distinctes.
+    };
+    const add = (opening, context) => {
+      if (!opening || typeof opening !== 'object') return;
+      if (seenObjects.has(opening)) return;
+      seenObjects.add(opening);
+      const key = signature(opening, context);
+      if (key && seenSignatures.has(key)) return;
+      if (key) seenSignatures.add(key);
+      openings.push(opening);
+    };
+
+    (Array.isArray(project?.openings) ? project.openings : []).forEach(opening => add(opening, {}));
+    walls.forEach((wall, wallIndex) => {
+      (Array.isArray(wall?.openings) ? wall.openings : []).forEach(opening => add(opening, {
+        wallId: wall?.id,
+        wallIndex,
+        level: wall?.level
+      }));
+    });
+    (Array.isArray(project?.rooms) ? project.rooms : []).forEach(room => {
+      (Array.isArray(room?.openings) ? room.openings : []).forEach(opening => add(opening, {
+        roomId: room?.id,
+        level: room?.level
+      }));
+    });
+    return openings;
   }
 
   function calculateMetrics(project = {}) {
     const walls = Array.isArray(project?.walls) ? project.walls : [];
     const rooms = Array.isArray(project?.rooms) ? project.rooms : [];
-    const openings = Array.isArray(project?.openings) && project.openings.length
-      ? project.openings
-      : walls.flatMap(w => (Array.isArray(w?.openings) ? w.openings : []));
-    const habitableM2 = Number(rooms.reduce((acc, r) => acc + computeRoomArea(r), 0).toFixed(1));
+    const openings = collectOpenings(project, walls);
+    const habitableM2 = Number(rooms.filter(room => room?.habitable !== false).reduce((acc, room) => acc + computeRoomArea(room), 0).toFixed(1));
     const wallHeight = Number(project?.config?.wallHeight || 2.8);
-    const windows = openings.filter(o => o && o.type === 'window');
-    const doors = openings.filter(o => o && o.type === 'door');
-    const glazingM2 = Number(windows.reduce((acc, w) => acc + (Number(w.width || 1.2) * Number(w.height || 1.35)), 0).toFixed(1));
+    const windows = openings.filter(opening => opening && opening.type === 'window');
+    const glazedOpenings = openings.filter(opening => opening && (opening.type === 'window' || opening.type === 'bay'));
+    const doors = openings.filter(opening => opening && opening.type === 'door');
+    const glazingM2Raw = glazedOpenings.reduce((sum, opening) => {
+      const width = openingDimension(opening, 'w', 'width');
+      const height = openingDimension(opening, 'h', 'height');
+      return width > 0 && height > 0 ? sum + width * height : sum;
+    }, 0);
+    const glazingM2 = Number(glazingM2Raw.toFixed(2));
     const glazingRatioPct = habitableM2 > 0 ? Math.round((glazingM2 / habitableM2) * 100) : 0;
 
     return {
@@ -121,8 +190,9 @@ const ArchitectCopilot = (() => {
       });
     }
 
-    const narrowDoors = (Array.isArray(project?.openings) ? project.openings : [])
-      .filter(o => o && o.type === 'door' && Number(o.width || 0.9) < 0.85);
+    const projectOpenings = collectOpenings(project, Array.isArray(project?.walls) ? project.walls : []);
+    const narrowDoors = projectOpenings
+      .filter(opening => opening && opening.type === 'door' && openingDimension(opening, 'w', 'width') > 0 && openingDimension(opening, 'w', 'width') < 0.85);
     if (narrowDoors.length > 0) {
       suggestions.push({
         type: 'pmr',
