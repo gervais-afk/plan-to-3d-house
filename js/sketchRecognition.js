@@ -591,19 +591,20 @@ const SketchRecognition = (() => {
     const openings = [];
     const minDoorWidthPx = 30;  // ~0.6m min
     const maxDoorWidthPx = 80;  // ~2m max
-    
-    // Pour chaque mur, chercher des zones de faible gradient (ouvertures)
-    for (const wall of walls) {
+    if (!edges || !Number.isFinite(pxPerMeter) || pxPerMeter <= 0 || !Array.isArray(walls)) return openings;
+
+    // Pour chaque mur en pixels, chercher des zones de faible gradient (ouvertures).
+    for (let wallIndex = 0; wallIndex < walls.length; wallIndex++) {
+      const wall = walls[wallIndex];
+      if (!wall || ![wall.x1, wall.y1, wall.x2, wall.y2].every(Number.isFinite)) continue;
       const dx = wall.x2 - wall.x1;
       const dy = wall.y2 - wall.y1;
       const len = Math.hypot(dx, dy);
       if (len < minDoorWidthPx * 2) continue;
-      
-      const ux = dx / len; // vecteur unitaire le long du mur
+
+      const ux = dx / len;
       const uy = dy / len;
-      
-      // Échantillonner le gradient le long du mur
-      const samples = Math.floor(len);
+      const samples = Math.floor(len) + 1;
       const gradientProfile = [];
       for (let s = 0; s < samples; s++) {
         const px = Math.round(wall.x1 + ux * s);
@@ -612,44 +613,38 @@ const SketchRecognition = (() => {
           gradientProfile.push({ pos: s, value: edges[py * width + px] });
         }
       }
-      
-      // Chercher les creux dans le gradient (ouvertures)
+
       let inGap = false;
       let gapStart = 0;
-      
-      for (let i = 0; i < gradientProfile.length; i++) {
-        const { pos, value } = gradientProfile[i];
-        const isLow = value < 50; // Seuil de gradient faible
-        
+      const addOpening = endPos => {
+        const gapWidth = endPos - gapStart;
+        if (gapWidth < minDoorWidthPx || gapWidth > maxDoorWidthPx) return;
+        const centerDistance = gapStart + gapWidth / 2;
+        const centerX = wall.x1 + ux * centerDistance;
+        const centerY = wall.y1 + uy * centerDistance;
+        const widthM = gapWidth / pxPerMeter;
+        openings.push({
+          wallIndex,
+          type: widthM < 1.0 ? 'door' : 'window',
+          at: round2(centerDistance / pxPerMeter),
+          width: round2(widthM),
+          centerPx: [centerX, centerY]
+        });
+      };
+
+      for (const { pos, value } of gradientProfile) {
+        const isLow = value < 50;
         if (isLow && !inGap) {
           inGap = true;
           gapStart = pos;
         } else if (!isLow && inGap) {
           inGap = false;
-          const gapWidth = pos - gapStart;
-          
-          if (gapWidth >= minDoorWidthPx && gapWidth <= maxDoorWidthPx) {
-            // Ouverture détectée
-            const centerX = wall.x1 + ux * (gapStart + gapWidth / 2);
-            const centerY = wall.y1 + uy * (gapStart + gapWidth / 2);
-            const widthM = gapWidth / pxPerMeter;
-            const atM = (gapStart + gapWidth / 2) / pxPerMeter;
-            
-            // Heuristique : porte si largeur ~0.7-1m, fenêtre si ~1-1.5m
-            const type = widthM < 1.0 ? 'door' : 'window';
-            
-            openings.push({
-              wallIndex: walls.indexOf(wall),
-              type,
-              at: round2(atM),
-              width: round2(widthM),
-              centerPx: [centerX, centerY]
-            });
-          }
+          addOpening(pos);
         }
       }
+      if (inGap && gradientProfile.length) addOpening(gradientProfile[gradientProfile.length - 1].pos + 1);
     }
-    
+
     return openings;
   }
 
@@ -659,79 +654,105 @@ const SketchRecognition = (() => {
    * @param {number} tolerance — distance max pour fusion (m)
    * @returns {Array}
    */
-  function mergeColinearWalls(walls, tolerance = 0.1) {
-    const merged = [];
-    const used = new Set();
-    
-    for (let i = 0; i < walls.length; i++) {
-      if (used.has(i)) continue;
-      let current = { ...walls[i], from: [...walls[i].from], to: [...walls[i].to] };
-      used.add(i);
-      
-      let changed = true;
-      while (changed) {
-        changed = false;
-        for (let j = 0; j < walls.length; j++) {
-          if (used.has(j)) continue;
-          const other = walls[j];
-          
-          // Vérifier colinéarité et connexion
-          if (areColinearAndConnected(current, other, tolerance)) {
-            // Fusionner : étendre current
-            const endpoints = [current.from, current.to, other.from, other.to];
-            const xs = endpoints.map(p => p[0]);
-            const zs = endpoints.map(p => p[1]);
-            
-            // Déterminer l'axe dominant
-            const dx = Math.abs(Math.max(...xs) - Math.min(...xs));
-            const dz = Math.abs(Math.max(...zs) - Math.min(...zs));
-            
-            if (dx > dz) {
-              current.from = [Math.min(...xs), current.from[1]];
-              current.to = [Math.max(...xs), current.to[1]];
-            } else {
-              current.from = [current.from[0], Math.min(...zs)];
-              current.to = [current.to[0], Math.max(...zs)];
-            }
-            
-            used.add(j);
-            changed = true;
-          }
+  function wallSegment(wall) {
+    if (!Array.isArray(wall?.from) || !Array.isArray(wall?.to) ||
+        ![...wall.from.slice(0, 2), ...wall.to.slice(0, 2)].every(value => Number.isFinite(Number(value)))) return null;
+    const from = [Number(wall.from[0]), Number(wall.from[1])];
+    const to = [Number(wall.to[0]), Number(wall.to[1])];
+    const dx = to[0] - from[0], dz = to[1] - from[1];
+    const length = Math.hypot(dx, dz);
+    if (length <= 1e-9) return null;
+    return { from, to, dx, dz, length, ux: dx / length, uz: dz / length };
+  }
+
+  function wallLevel(wall) {
+    return wall?.level === undefined || wall?.level === null ? 0 : Number(wall.level);
+  }
+
+  function areColinearAndConnected(w1, w2, tolerance = 0.1) {
+    const first = wallSegment(w1), second = wallSegment(w2);
+    const distanceTolerance = Number.isFinite(Number(tolerance)) ? Math.max(0, Number(tolerance)) : 0.1;
+    if (!first || !second || !Number.isFinite(wallLevel(w1)) || !Number.isFinite(wallLevel(w2)) || wallLevel(w1) !== wallLevel(w2)) return false;
+    if (w1.type && w2.type && w1.type !== w2.type) return false;
+    if (Number.isFinite(Number(w1.thick)) && Number.isFinite(Number(w2.thick)) && Math.abs(Number(w1.thick) - Number(w2.thick)) > distanceTolerance) return false;
+
+    const parallel = first.ux * second.uz - first.uz * second.ux;
+    if (Math.abs(parallel) > 1e-3) return false;
+    const lineDistance = point => Math.abs((point[0] - first.from[0]) * first.uz - (point[1] - first.from[1]) * first.ux);
+    if (Math.max(lineDistance(second.from), lineDistance(second.to)) > distanceTolerance) return false;
+
+    const projections = [second.from, second.to].map(point =>
+      (point[0] - first.from[0]) * first.ux + (point[1] - first.from[1]) * first.uz);
+    const secondMin = Math.min(...projections), secondMax = Math.max(...projections);
+    const gap = Math.max(0, -secondMax, secondMin - first.length);
+    return gap <= distanceTolerance;
+  }
+
+  function mergeWallPair(current, other) {
+    const first = wallSegment(current), second = wallSegment(other);
+    if (!first || !second) return current;
+    const projections = [0, first.length,
+      (second.from[0] - first.from[0]) * first.ux + (second.from[1] - first.from[1]) * first.uz,
+      (second.to[0] - first.from[0]) * first.ux + (second.to[1] - first.from[1]) * first.uz];
+    const min = Math.min(...projections), max = Math.max(...projections);
+    const from = [first.from[0] + first.ux * min, first.from[1] + first.uz * min];
+    const to = [first.from[0] + first.ux * max, first.from[1] + first.uz * max];
+    const dx = to[0] - from[0], dz = to[1] - from[1];
+    const length = Math.hypot(dx, dz);
+    const ux = dx / length, uz = dz / length;
+    const openings = [];
+
+    for (const source of [current, other]) {
+      const segment = wallSegment(source);
+      for (const opening of Array.isArray(source.openings) ? source.openings : []) {
+        const copy = { ...opening };
+        if (Number.isFinite(Number(opening.at)) && segment) {
+          const center = [segment.from[0] + segment.ux * Number(opening.at), segment.from[1] + segment.uz * Number(opening.at)];
+          copy.at = (center[0] - from[0]) * ux + (center[1] - from[1]) * uz;
         }
+        openings.push(copy);
       }
-      
-      merged.push(current);
     }
-    
-    return merged;
+
+    return { ...current, from, to, length, openings };
   }
 
   /**
-   * Vérifie si deux murs sont colinéaires et connectés.
+   * Fusionne les murs coplanaires qui se touchent ou se recouvrent, sans confondre les niveaux.
+   * Les ouvertures restent attachées et leur abscisse `at` est recalculée dans le mur fusionné.
+   * @param {Array} walls
+   * @param {number} tolerance — distance max pour fusion (m)
+   * @returns {Array}
    */
-  function areColinearAndConnected(w1, w2, tolerance) {
-    // Verticaux (x quasi-identique)
-    if (Math.abs(w1.from[0] - w1.to[0]) < 0.01 && Math.abs(w2.from[0] - w2.to[0]) < 0.01) {
-      if (Math.abs(w1.from[0] - w2.from[0]) > tolerance) return false;
-      // Vérifier connexion en Z
-      const z1Min = Math.min(w1.from[1], w1.to[1]);
-      const z1Max = Math.max(w1.from[1], w1.to[1]);
-      const z2Min = Math.min(w2.from[1], w2.to[1]);
-      const z2Max = Math.max(w2.from[1], w2.to[1]);
-      return Math.abs(z1Min - z2Max) < tolerance || Math.abs(z1Max - z2Min) < tolerance;
+  function mergeColinearWalls(walls, tolerance = 0.1) {
+    const source = Array.isArray(walls) ? walls : [];
+    const merged = [];
+    const used = new Set();
+
+    for (let i = 0; i < source.length; i++) {
+      if (used.has(i)) continue;
+      let current = {
+        ...source[i],
+        from: Array.isArray(source[i].from) ? [...source[i].from] : source[i].from,
+        to: Array.isArray(source[i].to) ? [...source[i].to] : source[i].to,
+        openings: Array.isArray(source[i].openings) ? source[i].openings.map(opening => ({ ...opening })) : []
+      };
+      used.add(i);
+
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (let j = 0; j < source.length; j++) {
+          if (used.has(j) || !areColinearAndConnected(current, source[j], tolerance)) continue;
+          current = mergeWallPair(current, source[j]);
+          used.add(j);
+          changed = true;
+        }
+      }
+      merged.push(current);
     }
-    
-    // Horizontaux (z quasi-identique)
-    if (Math.abs(w1.from[1] - w1.to[1]) < 0.01 && Math.abs(w2.from[1] - w2.to[1]) < 0.01) {
-      if (Math.abs(w1.from[1] - w2.from[1]) > tolerance) return false;
-      const x1Min = Math.min(w1.from[0], w1.to[0]);
-      const x1Max = Math.max(w1.from[0], w1.to[0]);
-      const x2Min = Math.min(w2.from[0], w2.to[0]);
-      const x2Max = Math.max(w2.from[0], w2.to[0]);
-      return Math.abs(x1Min - x2Max) < tolerance || Math.abs(x1Max - x2Min) < tolerance;
-    }
-    
-    return false;
+
+    return merged;
   }
 
   // =====================================================================
@@ -853,34 +874,18 @@ Si tu ne peux pas identifier avec certitude, retourne des valeurs par défaut av
    * @returns {Promise<object>}
    */
   async function recognizeSketch(imageData, options = {}) {
-    if (!imageData) {
-      throw new Error('imageData requis');
-    }
-    
+    if (!imageData) throw new Error('imageData requis');
+
     const opts = { ...DEFAULTS, ...options };
-    
-    // Étape 1 : Niveaux de gris
     const gray = toGrayscale(imageData);
-    
-    // Étape 2 : Réduction bruit
     const denoised = medianFilter(gray, imageData.width, imageData.height);
-    
-    // Étape 3 : Binarisation
     const binary = binarize(denoised, opts.binarizeThreshold);
-    
-    // Étape 4 : Détection contours
     const edges = sobelEdges(binary, imageData.width, imageData.height);
-    
-    // Étape 5 : Détection segments
     const segments = detectLineSegments(edges, imageData.width, imageData.height, opts);
-    
-    // Étape 6 : Redressement
     const straightened = straightenSegments(segments, opts.straightenTolerance);
-    
-    // Étape 7 : Calibration
+
     let pxPerMeter = opts.pxPerMeter || null;
     let calibrationSource = opts.calibrationSource || (opts.pxPerMeter ? 'provided' : null);
-    
     if (!pxPerMeter) {
       if (opts.knownLengthMeters && opts.knownLengthPixels) {
         pxPerMeter = calibrateFromKnown(straightened, opts.knownLengthMeters, opts.knownLengthPixels);
@@ -890,26 +895,38 @@ Si tu ne peux pas identifier avec certitude, retourne des valeurs par défaut av
         calibrationSource = pxPerMeter ? 'door-estimate' : 'none';
       }
     }
-    
-    // Étape 8 : Conversion en murs
-    let walls = pxPerMeter 
-      ? segmentsToWalls(straightened, pxPerMeter, opts.originPx)
+
+    // Les ouvertures sont détectées sur les segments en pixels, avant leur conversion/fusion.
+    // Leur wallIndex temporaire permet de les rattacher au mur source, puis au mur fusionné.
+    const detectedOpenings = Number.isFinite(pxPerMeter) && pxPerMeter > 0
+      ? detectOpenings(edges, imageData.width, imageData.height, straightened, pxPerMeter)
       : [];
-    
-    // Étape 9 : Fusion colinéaires
-    walls = mergeColinearWalls(walls);
-    
-    // Étape 10 : Classification extérieur/intérieur
+    let walls = [];
+    if (Number.isFinite(pxPerMeter) && pxPerMeter > 0) {
+      straightened.forEach((segment, sourceWallIndex) => {
+        const converted = segmentsToWalls([segment], pxPerMeter, opts.originPx);
+        if (!converted.length) return;
+        const wall = converted[0];
+        wall.openings = detectedOpenings
+          .filter(opening => opening.wallIndex === sourceWallIndex)
+          .map(opening => ({ ...opening, w: opening.width, sourceWallIndex }));
+        walls.push(wall);
+      });
+    }
+
+    walls = mergeColinearWalls(walls, opts.wallMergeTolerance === undefined ? 0.1 : opts.wallMergeTolerance);
     walls = classifyWallsByHeuristic(walls);
-    
-    // Étape 11 : Enrichissement IA (optionnel)
+    const openings = walls.flatMap((wall, wallIndex) => (wall.openings || []).map(opening => {
+      const { sourceWallIndex, ...attached } = opening;
+      return { ...attached, wallIndex };
+    }));
+
     const enriched = await enrichWithAI({
       segments: straightened,
       walls,
+      openings,
       imageData
     }, options);
-    
-    // Score de confiance global
     const confidence = computeConfidence({
       segmentsCount: straightened.length,
       wallsCount: walls.length,
@@ -917,7 +934,7 @@ Si tu ne peux pas identifier avec certitude, retourne des valeurs par défaut av
       calibrationSource,
       enriched: enriched.enriched
     });
-    
+
     return {
       success: walls.length > 0,
       width: imageData.width,
@@ -925,6 +942,8 @@ Si tu ne peux pas identifier avec certitude, retourne des valeurs par défaut av
       segmentsDetected: straightened.length,
       wallsDetected: walls.length,
       walls,
+      openings,
+      openingsVerifiable: Number.isFinite(pxPerMeter) && pxPerMeter > 0,
       pxPerMeter,
       calibrationSource,
       confidence,
@@ -934,9 +953,6 @@ Si tu ne peux pas identifier avec certitude, retourne des valeurs par défaut av
     };
   }
 
-  /**
-   * Calcule un score de confiance global.
-   */
   function computeConfidence(data) {
     let score = 0;
     if (data.segmentsCount >= 4) score += 25;

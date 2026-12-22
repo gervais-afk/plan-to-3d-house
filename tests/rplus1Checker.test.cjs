@@ -60,6 +60,9 @@ const createCompliantProject = () => ({
         habitable: true,
         type: 'chambre'
       }
+    ],
+    canopies: [
+      { type: 'slab', level: 1, xMin: 0, xMax: 5, zMin: 0, zMax: 6 }
     ]
   },
   config: {
@@ -201,6 +204,29 @@ test('RPlus1Checker - checkSurfaceConsistency() devrait avertir si l\'étage est
   
   assert.ok(result.warnings.length > 0);
   assert.ok(result.warnings.some(w => w.includes('débord') || w.includes('grand')));
+});
+
+test('RPlus1Checker - checkRoofCoverage() distingue toiture absente et couverture mesurée', () => {
+  const room = { id: 'r1', name: 'Séjour', level: 1, bounds: { xMin: 0, xMax: 5, zMin: 0, zMax: 6 }, area: 30, habitable: true };
+  const missing = RPlus1Checker.checkRoofCoverage({ rooms: [room] });
+  assert.strictEqual(missing.status, 'partial');
+  assert.strictEqual(missing.valid, false);
+  assert.ok(missing.unverifiable.some(message => message.includes('toiture absente')));
+
+  const covered = RPlus1Checker.checkRoofCoverage({
+    rooms: [room],
+    canopies: [{ type: 'slab', level: 1, xMin: 0, xMax: 5, zMin: 0, zMax: 6 }]
+  });
+  assert.strictEqual(covered.status, 'verified');
+  assert.strictEqual(covered.valid, true);
+});
+
+test('RPlus1Checker - generateReport() rapporte une toiture insuffisante sans erreur interne', () => {
+  const project = createCompliantProject();
+  project.level1.canopies[0].xMax = 1;
+  const report = RPlus1Checker.generateReport(project.level0, project.level1, project);
+  assert.strictEqual(report.valid, false);
+  assert.ok(report.errors.some(error => error.rule === 'Couverture de toiture'));
 });
 
 test('RPlus1Checker - generateReport() devrait générer un rapport complet', () => {

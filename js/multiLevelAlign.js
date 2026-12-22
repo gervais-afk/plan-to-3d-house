@@ -23,7 +23,7 @@ const MultiLevelAlign = (() => {
 
   /** Centre géométrique d'un rectangle (trémie ou pièce). */
   function bboxCenter(obj) {
-    return [(obj.xMin + obj.xMax) / 2, (obj.zMin + obj.zMax) / 2];
+    return [(Number(obj?.xMin) + Number(obj?.xMax)) / 2, (Number(obj?.zMin) + Number(obj?.zMax)) / 2];
   }
 
   /** Angle entre deux vecteurs (radians). */
@@ -44,57 +44,61 @@ const MultiLevelAlign = (() => {
    * @param {number} maxDistance — distance max pour considérer deux éléments comme communs (défaut 2m)
    * @returns {Array<{p0: number[], p1: number[], type: string}>} — paires d'ancres
    */
-  function findCommonAnchors(level0, level1, maxDistance = 2.0) {
+  function findCommonAnchors(level0 = {}, level1 = {}, maxDistance = 2.0) {
     const anchors = [];
-    
-    // 1. Trémies d'escalier (ancrage le plus fiable)
-    const stairwells0 = Array.isArray(level0.stairwells) ? level0.stairwells : [];
-    const stairwells1 = Array.isArray(level1.stairwells) ? level1.stairwells : [];
-    
-    for (const s0 of stairwells0) {
-      const center0 = bboxCenter(s0);
-      for (const s1 of stairwells1) {
-        const center1 = bboxCenter(s1);
-        if (dist(center0, center1) < maxDistance) {
-          anchors.push({ p0: center0, p1: center1, type: 'stairwell' });
-        }
+    const used0 = [];
+    const used1 = [];
+    const max = Number.isFinite(Number(maxDistance)) ? Math.max(0, Number(maxDistance)) : 2.0;
+    const duplicateTolerance = 1e-4;
+
+    const addMatches = (items0, items1, type) => {
+      const candidates = [];
+      items0.forEach((item0, index0) => {
+        if (!Array.isArray(item0.point) || !item0.point.every(Number.isFinite)) return;
+        items1.forEach((item1, index1) => {
+          if (!Array.isArray(item1.point) || !item1.point.every(Number.isFinite)) return;
+          const distance = dist(item0.point, item1.point);
+          if (distance < max) candidates.push({ item0, item1, index0, index1, distance });
+        });
+      });
+      candidates.sort((a, b) => a.distance - b.distance || a.index0 - b.index0 || a.index1 - b.index1);
+
+      const claimed0 = new Set();
+      const claimed1 = new Set();
+      for (const candidate of candidates) {
+        if (claimed0.has(candidate.index0) || claimed1.has(candidate.index1)) continue;
+        if (used0.some(point => dist(point, candidate.item0.point) <= duplicateTolerance) ||
+            used1.some(point => dist(point, candidate.item1.point) <= duplicateTolerance)) continue;
+        claimed0.add(candidate.index0);
+        claimed1.add(candidate.index1);
+        used0.push([...candidate.item0.point]);
+        used1.push([...candidate.item1.point]);
+        anchors.push({ p0: [...candidate.item0.point], p1: [...candidate.item1.point], type });
       }
-    }
-    
-    // 2. Colonnes structurelles
-    const columns0 = Array.isArray(level0.columns) ? level0.columns : [];
-    const columns1 = Array.isArray(level1.columns) ? level1.columns : [];
-    
-    for (const c0 of columns0) {
-      const pos0 = [c0.x, c0.z];
-      for (const c1 of columns1) {
-        const pos1 = [c1.x, c1.z];
-        if (dist(pos0, pos1) < maxDistance) {
-          anchors.push({ p0: pos0, p1: pos1, type: 'column' });
-        }
-      }
-    }
-    
-    // 3. Murs porteurs (intersections de façades)
-    // Simplifié : utilise les extrémités des murs extérieurs
-    const walls0 = (Array.isArray(level0.walls) ? level0.walls : [])
-      .filter(w => w.type === 'ext' && Array.isArray(w.from) && Array.isArray(w.to));
-    const walls1 = (Array.isArray(level1.walls) ? level1.walls : [])
-      .filter(w => w.type === 'ext' && Array.isArray(w.from) && Array.isArray(w.to));
-    
-    // Extrait les extrémités des murs
-    const endpoints0 = walls0.flatMap(w => [w.from, w.to]);
-    const endpoints1 = walls1.flatMap(w => [w.from, w.to]);
-    
-    // Match les extrémités proches
-    for (const e0 of endpoints0) {
-      for (const e1 of endpoints1) {
-        if (dist(e0, e1) < maxDistance) {
-          anchors.push({ p0: e0, p1: e1, type: 'wall-endpoint' });
-        }
-      }
-    }
-    
+    };
+
+    const stairwells0 = (Array.isArray(level0.stairwells) ? level0.stairwells : [])
+      .map((item, index) => ({ point: bboxCenter(item), index }))
+      .filter(item => item.point.every(Number.isFinite));
+    const stairwells1 = (Array.isArray(level1.stairwells) ? level1.stairwells : [])
+      .map((item, index) => ({ point: bboxCenter(item), index }))
+      .filter(item => item.point.every(Number.isFinite));
+    addMatches(stairwells0, stairwells1, 'stairwell');
+
+    const columns0 = (Array.isArray(level0.columns) ? level0.columns : [])
+      .map((item, index) => ({ point: [Number(item.x), Number(item.z)], index }));
+    const columns1 = (Array.isArray(level1.columns) ? level1.columns : [])
+      .map((item, index) => ({ point: [Number(item.x), Number(item.z)], index }));
+    addMatches(columns0, columns1, 'column');
+
+    const wallEndpoints = level => (Array.isArray(level.walls) ? level.walls : [])
+      .filter(wall => wall.type === 'ext' && Array.isArray(wall.from) && Array.isArray(wall.to))
+      .flatMap((wall, wallIndex) => [
+        { point: wall.from.slice(0, 2).map(Number), index: `${wallIndex}:from` },
+        { point: wall.to.slice(0, 2).map(Number), index: `${wallIndex}:to` }
+      ]);
+    addMatches(wallEndpoints(level0), wallEndpoints(level1), 'wall-endpoint');
+
     return anchors;
   }
 
@@ -187,86 +191,275 @@ const MultiLevelAlign = (() => {
    * @param {{tx: number, tz: number, theta: number}} transform — transformation
    * @returns {object} — données transformées (nouvel objet, ne modifie pas l'original)
    */
+  function transformedBounds(bounds, transform, label) {
+    if (!bounds || typeof bounds !== 'object') throw new Error(`${label} : emprise absente`);
+    let x0, x1, z0, z1, schema;
+    if ([bounds.xMin, bounds.xMax, bounds.zMin, bounds.zMax].every(value => Number.isFinite(Number(value)))) {
+      x0 = Number(bounds.xMin); x1 = Number(bounds.xMax); z0 = Number(bounds.zMin); z1 = Number(bounds.zMax);
+      schema = 'minmax';
+    } else {
+      const width = Number(bounds.w ?? bounds.width);
+      const depth = Number(bounds.d ?? bounds.depth);
+      if (![bounds.x, bounds.z, width, depth].every(value => Number.isFinite(Number(value))) || width < 0 || depth < 0) {
+        throw new Error(`${label} : emprise non transformable`);
+      }
+      x0 = Number(bounds.x); x1 = x0 + width; z0 = Number(bounds.z); z1 = z0 + depth;
+      schema = { x: Object.prototype.hasOwnProperty.call(bounds, 'x'), z: Object.prototype.hasOwnProperty.call(bounds, 'z'),
+        w: Object.prototype.hasOwnProperty.call(bounds, 'w'), width: Object.prototype.hasOwnProperty.call(bounds, 'width'),
+        d: Object.prototype.hasOwnProperty.call(bounds, 'd'), depth: Object.prototype.hasOwnProperty.call(bounds, 'depth') };
+    }
+    const poly = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]].map(point => applyTransform(point, transform.tx, transform.tz, transform.theta));
+    const xs = poly.map(point => point[0]), zs = poly.map(point => point[1]);
+    const result = { ...bounds };
+    const minX = Math.min(...xs), maxX = Math.max(...xs), minZ = Math.min(...zs), maxZ = Math.max(...zs);
+    if (schema === 'minmax') Object.assign(result, { xMin: minX, xMax: maxX, zMin: minZ, zMax: maxZ });
+    else {
+      const width = maxX - minX, depth = maxZ - minZ;
+      if (schema.x) result.x = minX;
+      if (schema.z) result.z = minZ;
+      if (schema.w) result.w = width;
+      if (schema.width) result.width = width;
+      if (schema.d) result.d = depth;
+      if (schema.depth) result.depth = depth;
+      // Assure une emprise standard lisible par les consommateurs historiques.
+      if (!schema.x && !schema.z) Object.assign(result, { xMin: minX, xMax: maxX, zMin: minZ, zMax: maxZ });
+    }
+    return { bounds: result, poly };
+  }
+
+  function transformedPoly(poly, transform, label) {
+    if (!Array.isArray(poly) || poly.length < 3) throw new Error(`${label} : contour polygonal invalide`);
+    return poly.map((point, index) => {
+      if (Array.isArray(point) && point.length >= 2 && Number.isFinite(Number(point[0])) && Number.isFinite(Number(point[1]))) {
+        return applyTransform([Number(point[0]), Number(point[1])], transform.tx, transform.tz, transform.theta);
+      }
+      if (point && Number.isFinite(Number(point.x)) && Number.isFinite(Number(point.z))) {
+        const moved = applyTransform([Number(point.x), Number(point.z)], transform.tx, transform.tz, transform.theta);
+        return { ...point, x: moved[0], z: moved[1] };
+      }
+      throw new Error(`${label}.poly[${index}] : point non transformable`);
+    });
+  }
+
+  function transformExplicitPointFields(item, transform, label) {
+    for (const key of ['position', 'point', 'center', 'anchor', 'look', 'target', 'lookAt', 'pos', 'cameraPosition', 'targetPosition']) {
+      if (!Object.prototype.hasOwnProperty.call(item, key)) continue;
+      const value = item[key];
+      if (Array.isArray(value)) {
+        if (value.length >= 3 && value.slice(0, 3).every(component => Number.isFinite(Number(component)))) {
+          const moved = applyTransform([Number(value[0]), Number(value[2])], transform.tx, transform.tz, transform.theta);
+          item[key] = [moved[0], value[1], moved[1], ...value.slice(3)];
+        } else if (value.length === 2 && value.every(component => Number.isFinite(Number(component)))) {
+          item[key] = applyTransform([Number(value[0]), Number(value[1])], transform.tx, transform.tz, transform.theta);
+        } else {
+          throw new Error(`${label}.${key} : point non transformable`);
+        }
+      } else if (value && typeof value === 'object' && Number.isFinite(Number(value.x)) && Number.isFinite(Number(value.z))) {
+        const moved = applyTransform([Number(value.x), Number(value.z)], transform.tx, transform.tz, transform.theta);
+        item[key] = { ...value, x: moved[0], z: moved[1] };
+      } else {
+        throw new Error(`${label}.${key} : point non transformable`);
+      }
+    }
+    if (Number.isFinite(Number(item.x)) && Number.isFinite(Number(item.z))) {
+      const moved = applyTransform([Number(item.x), Number(item.z)], transform.tx, transform.tz, transform.theta);
+      item.x = moved[0]; item.z = moved[1];
+    }
+    if (Number.isFinite(Number(item.yaw))) item.yaw = Number(item.yaw) + transform.theta;
+    if (Number.isFinite(Number(item.heading))) item.heading = Number(item.heading) + transform.theta;
+    return item;
+  }
+
+  function transformRoom(room, transform, index) {
+    const label = `rooms[${index}]`;
+    let corners = null;
+    if (Array.isArray(room.poly)) room.poly = transformedPoly(room.poly, transform, label);
+    if (room.bounds) {
+      const result = transformedBounds(room.bounds, transform, `${label}.bounds`);
+      room.bounds = result.bounds;
+      corners = result.poly;
+    }
+    if (Array.isArray(room.poly) && room.poly.length >= 3) {
+      const coords = room.poly.map(point => Array.isArray(point) ? point : [point.x, point.z]);
+      const xs = coords.map(point => Number(point[0])), zs = coords.map(point => Number(point[1]));
+      if (room.bounds) {
+        const b = room.bounds;
+        if ('xMin' in b || 'xMax' in b) Object.assign(b, { xMin: Math.min(...xs), xMax: Math.max(...xs), zMin: Math.min(...zs), zMax: Math.max(...zs) });
+        else {
+          if ('x' in b) b.x = Math.min(...xs);
+          if ('z' in b) b.z = Math.min(...zs);
+          if ('w' in b) b.w = Math.max(...xs) - Math.min(...xs);
+          if ('width' in b) b.width = Math.max(...xs) - Math.min(...xs);
+          if ('d' in b) b.d = Math.max(...zs) - Math.min(...zs);
+          if ('depth' in b) b.depth = Math.max(...zs) - Math.min(...zs);
+        }
+      } else {
+        room.bounds = { xMin: Math.min(...xs), xMax: Math.max(...xs), zMin: Math.min(...zs), zMax: Math.max(...zs) };
+      }
+    } else if (corners) {
+      // Les bounds transformés gardent aussi le contour exact d'un rectangle tourné.
+      room.poly = corners;
+    } else {
+      throw new Error(`${label} : ni poly ni bounds transformables`);
+    }
+    if (Array.isArray(room.openings)) room.openings = room.openings.map((opening, i) => transformExplicitPointFields(opening, transform, `${label}.openings[${i}]`));
+  }
+
+  function transformBoxEntity(item, transform, label, { allowCenter = true } = {}) {
+    let transformed = false;
+    if (Array.isArray(item.poly)) {
+      item.poly = transformedPoly(item.poly, transform, `${label}.poly`);
+      transformed = true;
+    }
+    const hasMinMax = ['xMin', 'xMax', 'zMin', 'zMax'].some(key => Object.prototype.hasOwnProperty.call(item, key));
+    const hasBounds = Boolean(item.bounds);
+    if (hasBounds) {
+      const result = transformedBounds(item.bounds, transform, `${label}.bounds`);
+      item.bounds = result.bounds;
+      if (!Array.isArray(item.poly)) item.poly = result.poly;
+      transformed = true;
+    } else if (hasMinMax) {
+      const result = transformedBounds(item, transform, label);
+      Object.assign(item, result.bounds);
+      if (!Array.isArray(item.poly)) item.poly = result.poly;
+      transformed = true;
+    }
+    if (allowCenter && Number.isFinite(Number(item.x)) && Number.isFinite(Number(item.z))) {
+      const moved = applyTransform([Number(item.x), Number(item.z)], transform.tx, transform.tz, transform.theta);
+      item.x = moved[0]; item.z = moved[1];
+      if (Number.isFinite(Number(item.rotY))) item.rotY = Number(item.rotY) + transform.theta;
+      else if (Number.isFinite(transform.theta)) item.rotY = transform.theta;
+      transformed = true;
+    }
+    if (!transformed) throw new Error(`${label} : élément spatial non transformable`);
+    return item;
+  }
+
+  function transformFacadeElement(element, transform, label) {
+    if (!element || typeof element !== 'object') throw new Error(`${label} : élément absent`);
+    if (element.kind === 'solid') {
+      if (!Array.isArray(element.vertices)) throw new Error(`${label} : sommets de façade absents`);
+      element.vertices = element.vertices.map((vertex, index) => {
+        if (!Array.isArray(vertex) || vertex.length < 3 || ![vertex[0], vertex[1], vertex[2]].every(value => Number.isFinite(Number(value)))) {
+          throw new Error(`${label}.vertices[${index}] : sommet non transformable`);
+        }
+        const point = applyTransform([Number(vertex[0]), Number(vertex[2])], transform.tx, transform.tz, transform.theta);
+        return [point[0], vertex[1], point[1], ...vertex.slice(3)];
+      });
+      return;
+    }
+    if (element.kind === 'arch') {
+      const originalAxis = element.axis;
+      const originalAt = Number(element.at);
+      const values = ['from', 'to', 'archFrom', 'archTo'].map(key => Number(element[key]));
+      if (!['x', 'z'].includes(originalAxis) || !Number.isFinite(originalAt) || !values.every(Number.isFinite)) {
+        throw new Error(`${label} : arc de façade incomplet`);
+      }
+      const quarterTurns = Math.round(transform.theta / (Math.PI / 2));
+      if (Math.abs(transform.theta - quarterTurns * Math.PI / 2) > 1e-7) {
+        throw new Error(`${label} : une rotation non orthogonale ne peut pas être représentée par l'axe x/z de la façade`);
+      }
+      const base = originalAxis === 'x' ? [0, originalAt] : [originalAt, 0];
+      const tangentPoint = originalAxis === 'x' ? [1, originalAt] : [originalAt, 1];
+      const movedBase = applyTransform(base, transform.tx, transform.tz, transform.theta);
+      const movedTangent = applyTransform(tangentPoint, transform.tx, transform.tz, transform.theta);
+      const tangent = [movedTangent[0] - movedBase[0], movedTangent[1] - movedBase[1]];
+      const newAxis = Math.abs(tangent[0]) > 0.5 ? 'x' : 'z';
+      element.axis = newAxis;
+      element.at = newAxis === 'x' ? movedBase[1] : movedBase[0];
+      const movedValues = values.map(value => {
+        const point = originalAxis === 'x' ? [value, originalAt] : [originalAt, value];
+        const moved = applyTransform(point, transform.tx, transform.tz, transform.theta);
+        return newAxis === 'x' ? moved[0] : moved[1];
+      });
+      element.from = Math.min(movedValues[0], movedValues[1]);
+      element.to = Math.max(movedValues[0], movedValues[1]);
+      element.archFrom = Math.min(movedValues[2], movedValues[3]);
+      element.archTo = Math.max(movedValues[2], movedValues[3]);
+      return;
+    }
+    throw new Error(`${label} : type de façade « ${element.kind || 'inconnu'} » non transformable`);
+  }
+
+  function transformCameraRecord(camera, transform, label) {
+    if (!camera || typeof camera !== 'object') throw new Error(`${label} : caméra invalide`);
+    let positionTransformed = false;
+    for (const key of ['pos', 'look', 'position', 'target', 'lookAt', 'point', 'cameraPosition', 'targetPosition']) {
+      if (!Object.prototype.hasOwnProperty.call(camera, key)) continue;
+      const holder = { [key]: camera[key] };
+      transformExplicitPointFields(holder, transform, label);
+      camera[key] = holder[key];
+      positionTransformed = true;
+    }
+    if (Number.isFinite(Number(camera.x)) && Number.isFinite(Number(camera.z))) {
+      const moved = applyTransform([Number(camera.x), Number(camera.z)], transform.tx, transform.tz, transform.theta);
+      camera.x = moved[0]; camera.z = moved[1];
+      positionTransformed = true;
+    }
+    if (Number.isFinite(Number(camera.yaw))) camera.yaw = Number(camera.yaw) + transform.theta;
+    if (Number.isFinite(Number(camera.heading))) camera.heading = Number(camera.heading) + transform.theta;
+    if (camera.camera && typeof camera.camera === 'object') {
+      transformCameraRecord(camera.camera, transform, `${label}.camera`);
+      positionTransformed = true;
+    }
+    if (!positionTransformed) throw new Error(`${label} : position de caméra non transformable`);
+    return camera;
+  }
+
+  function transformCameraList(container, key, transform) {
+    if (!Array.isArray(container?.[key])) return;
+    container[key] = container[key].map((camera, index) => transformCameraRecord(camera, transform, `${key}[${index}]`));
+  }
+
+  /**
+   * Applique une transformation à une copie complète du niveau ; l'original n'est jamais modifié.
+   * Les éléments à coordonnées explicites non représentables provoquent une erreur au lieu d'être ignorés.
+   */
   function applyAlignment(levelData, transform) {
-    const { tx, tz, theta } = transform;
-    
-    // Clone profond pour ne pas modifier l'original
+    if (!transform || ![transform.tx, transform.tz, transform.theta].every(value => Number.isFinite(Number(value)))) {
+      throw new Error('Transformation de niveau invalide');
+    }
+    const movedTransform = { tx: Number(transform.tx), tz: Number(transform.tz), theta: Number(transform.theta) };
     const aligned = JSON.parse(JSON.stringify(levelData));
-    
-    // Transforme les murs
-    if (Array.isArray(aligned.walls)) {
-      for (const wall of aligned.walls) {
-        if (Array.isArray(wall.from)) wall.from = applyTransform(wall.from, tx, tz, theta);
-        if (Array.isArray(wall.to)) wall.to = applyTransform(wall.to, tx, tz, theta);
-      }
+
+    if (Array.isArray(aligned.walls)) aligned.walls.forEach((wall, index) => {
+      if (!Array.isArray(wall.from) || !Array.isArray(wall.to)) throw new Error(`walls[${index}] : extrémités non transformables`);
+      wall.from = applyTransform(wall.from, movedTransform.tx, movedTransform.tz, movedTransform.theta);
+      wall.to = applyTransform(wall.to, movedTransform.tx, movedTransform.tz, movedTransform.theta);
+      if (Array.isArray(wall.openings)) wall.openings = wall.openings.map((opening, openingIndex) =>
+        transformExplicitPointFields(opening, movedTransform, `walls[${index}].openings[${openingIndex}]`));
+    });
+
+    if (Array.isArray(aligned.rooms)) aligned.rooms.forEach((room, index) => transformRoom(room, movedTransform, index));
+    if (Array.isArray(aligned.columns)) aligned.columns.forEach((column, index) => {
+      if (!Number.isFinite(Number(column.x)) || !Number.isFinite(Number(column.z))) throw new Error(`columns[${index}] : coordonnées non transformables`);
+      const point = applyTransform([Number(column.x), Number(column.z)], movedTransform.tx, movedTransform.tz, movedTransform.theta);
+      column.x = point[0]; column.z = point[1];
+    });
+    if (Array.isArray(aligned.stairwells)) aligned.stairwells.forEach((stairwell, index) => transformBoxEntity(stairwell, movedTransform, `stairwells[${index}]`, { allowCenter: true }));
+    if (Array.isArray(aligned.stairs)) aligned.stairs.forEach((stair, index) => transformBoxEntity(stair, movedTransform, `stairs[${index}]`, { allowCenter: true }));
+    if (Array.isArray(aligned.canopies)) aligned.canopies.forEach((canopy, index) => transformBoxEntity(canopy, movedTransform, `canopies[${index}]`, { allowCenter: true }));
+    if (Array.isArray(aligned.furniture)) aligned.furniture.forEach((item, index) => {
+      if (!Number.isFinite(Number(item.x)) || !Number.isFinite(Number(item.z))) throw new Error(`furniture[${index}] : coordonnées non transformables`);
+      const point = applyTransform([Number(item.x), Number(item.z)], movedTransform.tx, movedTransform.tz, movedTransform.theta);
+      item.x = point[0]; item.z = point[1];
+      if (Number.isFinite(Number(item.rotY))) item.rotY += movedTransform.theta;
+    });
+    for (const key of ['facade', 'facades']) if (Array.isArray(aligned[key])) {
+      aligned[key].forEach((element, index) => transformFacadeElement(element, movedTransform, `${key}[${index}]`));
     }
-    
-    // Transforme les pièces (polygones et bounds)
-    if (Array.isArray(aligned.rooms)) {
-      for (const room of aligned.rooms) {
-        if (Array.isArray(room.poly)) {
-          room.poly = room.poly.map(p => applyTransform(p, tx, tz, theta));
-        }
-        if (room.bounds) {
-          const corners = [
-            [room.bounds.xMin, room.bounds.zMin],
-            [room.bounds.xMax, room.bounds.zMin],
-            [room.bounds.xMax, room.bounds.zMax],
-            [room.bounds.xMin, room.bounds.zMax]
-          ].map(p => applyTransform(p, tx, tz, theta));
-          
-          room.bounds = {
-            xMin: Math.min(...corners.map(p => p[0])),
-            xMax: Math.max(...corners.map(p => p[0])),
-            zMin: Math.min(...corners.map(p => p[1])),
-            zMax: Math.max(...corners.map(p => p[1]))
-          };
-        }
-      }
+
+    transformCameraList(aligned, 'tourWaypoints', movedTransform);
+    transformCameraList(aligned, 'renderShots', movedTransform);
+    transformCameraList(aligned, 'cameras', movedTransform);
+    if (aligned.styleBible && typeof aligned.styleBible === 'object') transformCameraList(aligned.styleBible, 'cameras', movedTransform);
+    if (aligned.config?.walkStart) transformCameraRecord(aligned.config.walkStart, movedTransform, 'config.walkStart');
+    if (aligned.config?.walkBounds) {
+      const result = transformedBounds(aligned.config.walkBounds, movedTransform, 'config.walkBounds');
+      aligned.config.walkBounds = result.bounds;
+      aligned.config.walkBounds.poly = result.poly;
     }
-    
-    // Transforme les colonnes
-    if (Array.isArray(aligned.columns)) {
-      for (const col of aligned.columns) {
-        if (typeof col.x === 'number' && typeof col.z === 'number') {
-          const [newX, newZ] = applyTransform([col.x, col.z], tx, tz, theta);
-          col.x = newX;
-          col.z = newZ;
-        }
-      }
-    }
-    
-    // Transforme les trémies
-    if (Array.isArray(aligned.stairwells)) {
-      for (const stairwell of aligned.stairwells) {
-        const corners = [
-          [stairwell.xMin, stairwell.zMin],
-          [stairwell.xMax, stairwell.zMin],
-          [stairwell.xMax, stairwell.zMax],
-          [stairwell.xMin, stairwell.zMax]
-        ].map(p => applyTransform(p, tx, tz, theta));
-        
-        stairwell.xMin = Math.min(...corners.map(p => p[0]));
-        stairwell.xMax = Math.max(...corners.map(p => p[0]));
-        stairwell.zMin = Math.min(...corners.map(p => p[1]));
-        stairwell.zMax = Math.max(...corners.map(p => p[1]));
-      }
-    }
-    
-    // Transforme les meubles
-    if (Array.isArray(aligned.furniture)) {
-      for (const furn of aligned.furniture) {
-        if (typeof furn.x === 'number' && typeof furn.z === 'number') {
-          const [newX, newZ] = applyTransform([furn.x, furn.z], tx, tz, theta);
-          furn.x = newX;
-          furn.z = newZ;
-          if (typeof furn.rotY === 'number') {
-            furn.rotY += theta;
-          }
-        }
-      }
-    }
-    
+
     return aligned;
   }
 
@@ -285,18 +478,19 @@ const MultiLevelAlign = (() => {
   function validateAlignment(transform, maxError = 0.10, maxRotation = 0.087) {
     const warnings = [];
     let valid = true;
-    
-    if (transform.error > maxError) {
-      warnings.push(`Erreur résiduelle ${transform.error.toFixed(2)} m > ${(maxError * 100).toFixed(0)} cm — recalage imprécis`);
+    if (!transform || ![transform.tx, transform.tz, transform.theta, transform.error].every(value => Number.isFinite(Number(value)))) {
+      return { valid: false, warnings: ['Transformation ou erreur résiduelle non finie'] };
+    }
+
+    if (Number(transform.error) > maxError) {
+      warnings.push(`Erreur résiduelle ${Number(transform.error).toFixed(2)} m > ${(maxError * 100).toFixed(0)} cm — recalage imprécis`);
       valid = false;
     }
-    
-    if (Math.abs(transform.theta) > maxRotation) {
-      const degrees = (transform.theta * 180 / Math.PI).toFixed(1);
-      warnings.push(`Rotation ${degrees}° > 5° — décalage angulaire important (scan incliné ?)`);
+    if (Math.abs(Number(transform.theta)) > maxRotation) {
+      const degrees = (Number(transform.theta) * 180 / Math.PI).toFixed(1);
+      warnings.push(`Rotation ${degrees}° > ${(maxRotation * 180 / Math.PI).toFixed(1)}° — décalage angulaire important (scan incliné ?)`);
       valid = false;
     }
-    
     return { valid, warnings };
   }
 
@@ -314,35 +508,27 @@ const MultiLevelAlign = (() => {
    */
   function alignLevels(level0, level1, options = {}) {
     const { maxDistance = 2.0, maxError = 0.10, maxRotation = 0.087 } = options;
-    
-    // 1. Identification des ancres
     const anchors = findCommonAnchors(level0, level1, maxDistance);
-    
+
     if (anchors.length < 2) {
-      return {
-        valid: false,
-        transform: null,
-        alignedLevel1: level1,
-        warnings: [`Seulement ${anchors.length} ancre(s) trouvée(s) — besoin d'au moins 2 pour le recalage`]
-      };
+      const message = `Seulement ${anchors.length} ancre(s) trouvée(s) — besoin d'au moins 2 pour le recalage`;
+      return { valid: false, status: 'rejected', message, transform: null, alignedLevel1: level1, anchors, warnings: [message] };
     }
-    
-    // 2. Calcul de la transformation
+
     const transform = computeAlignment(anchors);
-    
-    // 3. Validation
     const validation = validateAlignment(transform, maxError, maxRotation);
-    
-    // 4. Application de la transformation
-    const alignedLevel1 = applyAlignment(level1, transform);
-    
-    return {
-      valid: validation.valid,
-      transform,
-      alignedLevel1,
-      anchors,
-      warnings: validation.warnings
-    };
+    if (!validation.valid) {
+      const message = `Recalage refusé : ${validation.warnings.join(' ; ')}`;
+      return { valid: false, status: 'rejected', message, transform, alignedLevel1: level1, anchors, warnings: validation.warnings };
+    }
+
+    try {
+      const alignedLevel1 = applyAlignment(level1, transform);
+      return { valid: true, status: 'aligned', message: 'Recalage validé et appliqué', transform, alignedLevel1, anchors, warnings: validation.warnings };
+    } catch (error) {
+      const message = `Recalage refusé : ${error.message || 'élément du niveau non transformable'}`;
+      return { valid: false, status: 'rejected', message, transform, alignedLevel1: level1, anchors, warnings: [...validation.warnings, message] };
+    }
   }
 
   return {
