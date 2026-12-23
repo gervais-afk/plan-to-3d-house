@@ -124,7 +124,11 @@ async function serveStatic(req, res, file, relative, access, options = {}) {
   try {
     let stat;
     try {
-      if (await fs.promises.realpath(file) !== file) return notFound(); // lien symbolique ou casse différente
+      // Lien symbolique ou casse différente sous la racine : refusé. La racine, elle, peut être donnée
+      // sous un autre nom (nom court de Windows, dossier temporaire lié) : on la résout d'abord.
+      const root = options.root || path.resolve(file, ...relative.split('/').map(() => '..'));
+      const [realRoot, realFile] = await Promise.all([fs.promises.realpath(root), fs.promises.realpath(file)]);
+      if (realFile !== path.join(realRoot, path.relative(root, file))) return notFound();
       stat = await fs.promises.stat(file);
     } catch { return notFound(); }
     if (!stat.isFile()) return notFound();

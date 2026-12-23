@@ -134,6 +134,35 @@ test('OpenGraph dynamique : filtre Porte E et ne divulgue jamais un dossier priv
   }
 });
 
+// Le dossier temporaire de Windows peut être un nom court (RUNNER~1) : la racine n'est alors pas son
+// propre chemin réel. Une jonction reproduit ce cas partout, sans dépendre des noms courts.
+test('Racine atteinte par un autre nom : ses fichiers sont servis, un lien placé dedans reste refusé', async () => {
+  const real = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'archicam-root-')));
+  const alias = `${real}-alias`;
+  const outside = `${real}-dehors`;
+  try {
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, 'secret.txt'), 'secret');
+    fs.writeFileSync(path.join(real, 'page.txt'), 'bonjour');
+    fs.symlinkSync(real, alias, 'junction');
+    fs.symlinkSync(outside, path.join(real, 'lien'), 'junction');
+    const get = relative => new Promise((resolve, reject) => {
+      const server = http.createServer((req, res) => serveStatic(req, res, path.join(alias, relative), relative, {}, { root: alias, url: new URL(req.url, 'http://localhost') }));
+      server.listen(0, '127.0.0.1', () => http.get(`http://127.0.0.1:${server.address().port}/`, res => {
+        res.resume();
+        res.on('end', () => server.close(() => resolve(res.statusCode)));
+      }).on('error', err => server.close(() => reject(err))));
+    });
+    assert.equal(await get('page.txt'), 200);
+    assert.equal(await get('lien/secret.txt'), 404);
+    if (process.platform === 'win32') assert.equal(await get('PAGE.txt'), 404, 'casse différente refusée');
+  } finally {
+    for (const link of [alias, path.join(real, 'lien')]) try { fs.unlinkSync(link); } catch { /* lien non créé */ }
+    fs.rmSync(real, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  }
+});
+
 test('Présence des contrôles WhatsApp / 4G léger dans les pages et liste blanche portail', () => {
   const indexHtml = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
   const portalHtml = fs.readFileSync(path.join(ROOT, 'portal.html'), 'utf8');
