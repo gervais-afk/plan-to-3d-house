@@ -2221,7 +2221,7 @@ window.startProjectViewer = () => {
     } else setMode('scroll');
   });
 
-  // Capture locale du parcours complet via MediaRecorder (aucun appel IA).
+  // Film du parcours, calculé image par image (js/filmExport.js). Sans FFmpeg sur le serveur : capture en temps réel.
   // Durée pilotée par le rythme cinématographique choisi (52 s par défaut en Cinéma lent, 72 s en Très lent).
   const exportVideoButton = document.getElementById('btn-export-video');
   const exportVideoStatus = document.getElementById('video-export-status');
@@ -2240,14 +2240,128 @@ window.startProjectViewer = () => {
     if (exportVideoStatus) exportVideoStatus.textContent = message;
   }
 
+  async function postJson(endpoint, body) {
+    const response = await fetch(projectApi(endpoint), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+    return result;
+  }
+  async function renderedSequences() {
+    const response = await fetch(projectApi('api/sequences'), { cache: 'no-store' });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.json();
+  }
+  const filmSignature = () => FilmExport.signature(HOUSE_DATA, houseScene, scrollTour.pace);
+  async function refreshGalleryMedia() {
+    galleryMediaCache = null;
+    galleryInitialized = false;
+    if (!gallery.classList.contains('hidden')) await buildGallery();
+  }
+
+  /** Vue et commandes au moment de l'export ; la fonction renvoyée les rétablit. */
+  function lockVisit() {
+    const saved = {
+      mode: currentMode, pinned: pinnedView, scrollY: window.scrollY,
+      position: houseScene.camera.position.clone(), quaternion: houseScene.camera.quaternion.clone(), fov: houseScene.camera.fov,
+      yaw: walkController.yaw, pitch: walkController.pitch, measures: clientTools.measureGroup.visible
+    };
+    if (currentMode === 'walk') setMode('scroll');
+    clearTimeout(photoDebounceTimer);
+    hidePhotoOverlay();
+    if (feedback.placing) feedback.cancel();
+    releaseView(false);
+    clientTools.toggleMeasure(false);
+    clientTools.measureGroup.visible = false;
+    clientTools.fields.disabled = variants.fields.disabled = feedback.fields.disabled = true;
+    const locked = [btnToggleMode, btnNight, btnQuality, btnPlanStyle, btnPhotoMode, btnSection, btnExplode, btnTimelapse, document.getElementById('btn-renders'), aiSequenceButton]
+      .filter(control => control && !control.disabled);
+    locked.forEach(control => { control.disabled = true; });
+    return () => {
+      clientTools.fields.disabled = variants.fields.disabled = feedback.fields.disabled = false;
+      clientTools.measureGroup.visible = saved.measures;
+      locked.forEach(control => { control.disabled = false; });
+      scrollTour.resetSmoothing();
+      window.scrollTo(0, saved.scrollY);
+      if (saved.mode === 'walk') {
+        setMode('walk');
+        const camera = houseScene.camera;
+        camera.position.copy(saved.position); camera.quaternion.copy(saved.quaternion);
+        camera.fov = saved.fov; camera.updateProjectionMatrix();
+        walkController.yaw = saved.yaw; walkController.pitch = saved.pitch;
+        walkController.updateCameraRotation();
+      } else {
+        setMode('scroll');
+        updateFromScroll();
+      }
+      if (saved.pinned) pinView(saved.pinned);
+    };
+  }
+
   async function exportCinematicVideo() {
-    if (invited) return;
+    if (invited || aiSequenceRun) return;
     if (exportingPDF) { setVideoExportStatus('Patientez jusqu’à la fin de l’export PDF.'); return; }
     if (tourRecording) {
       tourRecording.stopRequested = true;
-      exportVideoButton.textContent = '⏳ Finalisation…';
+      exportVideoButton.textContent = 'Arrêt…';
       return;
     }
+    exportVideoButton.disabled = true;
+    let known;
+    try { known = await renderedSequences(); } catch { known = { ffmpeg: false, sequences: [] }; }
+    exportVideoButton.disabled = false;
+    if (!known.ffmpeg) return recordLiveTour();
+    await assetsReady;
+    const signature = filmSignature(), seconds = currentTourDuration();
+    const unfinished = known.sequences.find(s => s.kind === 'film' && s.signature === signature && s.totalSeconds === seconds && s.segments[0]?.rendered);
+    const choice = await FilmExport.ask({ seconds, unfinished });
+    if (choice && !tourRecording) await renderFilm({ ...choice, seconds, signature });
+  }
+
+  async function renderFilm({ fps, width, height, blur, resume, seconds, signature }) {
+    const state = tourRecording = { offline: true, stopRequested: false };
+    const unlock = lockVisit();
+    const sequence = resume ? resume.sequence : FilmExport.sequenceId(), frames = FilmExport.frameCount(seconds, fps), from = resume ? resume.segments[0].rendered : 0;
+    const saveManifest = complete => postJson('api/save-sequence-manifest', { sequence, manifest: { kind: 'film', complete, signature, totalSeconds: seconds, blur, fps, width, height,
+      passes: ['color'], segments: [{ index: 1, label: 'Visite cinématique', start: 0, end: 1, seconds, frames, aerial: true }] } });
+    let film = null, sending = Promise.resolve(), status = '';
+    try {
+      setVideoExportStatus('Préparation du film…');
+      await saveManifest(false);
+      film = FilmExport.camera({ hs: houseScene, tour: scrollTour, indoors: () => eyeIndoors() && houseScene.elevationProgress >= 0.99, width, height, fps, seconds, blur });
+      for (let k = 0; k < from; k++) { film.skip(k); if (k % 100 === 99) await new Promise(resolve => setTimeout(resolve)); }
+      const startedAt = performance.now();
+      for (let k = from; k < frames; k++) {
+        const data = film.render(k);
+        await sending; // une image d'avance au plus sur l'envoi
+        sending = postJson('api/save-sequence-frame', { sequence, segment: 1, pass: 'color', frame: k + 1, data });
+        const done = Math.floor((k + 1) / frames * 100), left = (performance.now() - startedAt) / 1000 / (k + 1 - from) * (frames - k - 1);
+        exportVideoButton.textContent = `Arrêter · ${done} %`;
+        if (k % fps === 0) setVideoExportStatus(`Film : image ${k + 1} sur ${frames}${k > from + 10 ? ` · encore ${FilmExport.remaining(left)}` : ''}.`);
+        if (state.lost) throw new Error('la carte graphique s’est interrompue');
+        if (state.stopRequested) throw new Error('arrêt demandé');
+      }
+      await sending;
+      await saveManifest(true);
+      exportVideoButton.disabled = true;
+      exportVideoButton.textContent = 'Assemblage…';
+      setVideoExportStatus('Images prêtes, assemblage du film…');
+      const { item } = await postJson('api/assemble-film', { sequence, source: 'color' });
+      await refreshGalleryMedia();
+      status = `${item.label} prête (${item.duration} s, ${(item.size / 1048576).toFixed(1).replace('.', ',')} Mo, MP4). Disponible dans la galerie.`;
+    } catch (error) {
+      status = `Film interrompu : ${error.message}. Relancez l’export pour le reprendre où il s’est arrêté.`;
+    } finally {
+      await sending.catch(() => {});
+      film?.release();
+      tourRecording = null;
+      unlock();
+      exportVideoButton.disabled = false;
+      Icons.label(exportVideoButton, 'video', 'Exporter l’animation vidéo');
+      setVideoExportStatus(status);
+    }
+  }
+
+  async function recordLiveTour() {
     if (!window.MediaRecorder || !houseScene.renderer.domElement.captureStream) {
       exportVideoButton.disabled = true;
       exportVideoButton.textContent = '⏳ Rendu FFmpeg…';
@@ -2426,6 +2540,7 @@ window.startProjectViewer = () => {
       <header class="book-head"><div><p class="book-kicker">Vidéo vers vidéo</p><h2>Séquence pour l’IA</h2>
         <p class="book-intro">Le parcours est rendu image par image, à cadence exacte, en segments courts. Chaque image est livrée en passes : <strong>couleur</strong>, <strong>profondeur</strong>, <strong>contours</strong> et <strong>clay</strong> (maquette blanche). Avec Runway, Luma ou ComfyUI (Wan VACE), la profondeur et les contours verrouillent la géométrie : l’IA ne change que la matière et la lumière.</p></div>
         <button type="submit" value="close" class="btn-toggle btn-small" aria-label="Fermer">×</button></header>
+      <section class="book-block" data-seq="history" hidden><label class="ai-seq-history">Séquence <select data-seq="existing"></select></label></section>
       <section class="book-block ai-seq-settings">
         <label>Rythme cinématographique <select data-seq="duration">
           <option value="72">Très lent · 72 s (contemplatif)</option>
@@ -2450,7 +2565,7 @@ window.startProjectViewer = () => {
       <section class="book-block" data-seq="relay" hidden><h3>Vidéo IA guidée par la profondeur</h3>
         <p class="book-note">Chaque segment part chez fal.ai avec sa passe profondeur comme contrôle : la géométrie de chaque image est imposée par la maquette, l’IA ne génère que la matière et la lumière. Service payant, devis affiché avant l’envoi.</p>
         <ul class="ai-seq-list" data-seq="relay-list"></ul>
-        <div class="book-actions"><span role="status" data-seq="relay-status"></span><button type="button" class="btn-toggle" data-seq="relay-go">Générer les vidéos IA…</button></div></section>
+        <div class="book-actions"><span role="status" data-seq="relay-status"></span><button type="button" class="btn-toggle" data-seq="film" disabled>Assembler le film IA</button><button type="button" class="btn-toggle" data-seq="relay-go">Générer les vidéos IA…</button></div></section>
     </form>`;
     document.body.append(dialog);
     const q = sel => dialog.querySelector(`[data-seq="${sel}"]`);
@@ -2494,6 +2609,31 @@ window.startProjectViewer = () => {
     };
     dialog.querySelectorAll('select, [data-pass], [data-seq-opt]').forEach(input => input.addEventListener('change', refresh));
     q('go').addEventListener('click', () => renderAiSequence(dialog));
+    q('film').addEventListener('click', () => assembleAiFilm(dialog));
+    // Séquences déjà sur le disque : suivre des vidéos en cours, ou finir un rendu interrompu
+    q('existing').addEventListener('change', () => {
+      const chosen = (dialog._known || []).find(s => s.sequence === q('existing').value) || null;
+      dialog._resume = chosen && !chosen.complete ? chosen : null;
+      dialog._sequence = chosen && chosen.complete ? chosen.sequence : null;
+      q('relay').hidden = true;
+      dialog.querySelectorAll('.ai-seq-settings select, .ai-seq-settings input, .ai-seq-list input').forEach(input => { input.disabled = Boolean(chosen); });
+      q('go').disabled = Boolean(chosen && chosen.complete);
+      q('go').textContent = dialog._resume ? 'Reprendre le rendu' : 'Rendre la séquence';
+      q('status').textContent = dialog._resume && dialog._resume.signature !== filmSignature()
+        ? 'Le projet ou son aspect a changé depuis : cette séquence ne peut plus être reprise.' : '';
+      if (dialog._resume && q('status').textContent) q('go').disabled = true;
+      if (dialog._sequence && chosen.passes.includes('depth')) showDepthRelay(dialog);
+    });
+    dialog._history = async (keep = '') => {
+      try { dialog._known = (await renderedSequences()).sequences.filter(s => s.kind === 'ia'); } catch { dialog._known = []; }
+      q('history').hidden = !dialog._known.length;
+      q('existing').replaceChildren(new Option('Nouvelle séquence', ''), ...dialog._known.map(s => {
+        const total = s.segments.reduce((n, x) => n + x.frames, 0), done = s.segments.reduce((n, x) => n + x.rendered, 0);
+        const date = new Date(s.created).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
+        return new Option(`${date} · ${s.segments.length} segment${s.segments.length > 1 ? 's' : ''} · ${s.complete ? 'complète' : `interrompue à ${Math.floor(done / total * 100)} %`}`, s.sequence);
+      }));
+      q('existing').value = keep;
+    };
     q('relay-go').addEventListener('click', () => relayDepthVideo(dialog));
     dialog.addEventListener('close', () => { if (aiSequenceRun) aiSequenceRun.stop = true; });
     dialog._refresh = refresh;
@@ -2502,10 +2642,18 @@ window.startProjectViewer = () => {
   async function renderAiSequence(dialog) {
     const q = sel => dialog.querySelector(`[data-seq="${sel}"]`);
     if (aiSequenceRun) { aiSequenceRun.stop = true; q('go').textContent = '⏳ Arrêt…'; return; }
-    const segments = dialog._chosen || [], o = dialog._settings;
+    const resume = dialog._resume;
+    const segments = resume ? resume.segments : dialog._chosen || [];
+    const o = resume ? { ...resume, livingPeople: resume.livingPeople !== false, livingEnvironment: resume.livingEnvironment !== false } : dialog._settings;
     if (!segments.length || !o.passes.length) { q('status').textContent = 'Choisissez au moins un segment et une passe.'; return; }
     const run = aiSequenceRun = { stop: false };
-    const sequence = `seq-${new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').toLowerCase()}`;
+    let finished = false;
+    const sequence = resume ? resume.sequence : FilmExport.sequenceId();
+    const saveManifest = complete => postJson('api/save-sequence-manifest', { sequence, manifest: {
+      complete, signature: filmSignature(), totalSeconds: o.totalSeconds, fps: o.fps, width: o.width, height: o.height, passes: o.passes, segments,
+      pace: o.totalSeconds >= 65 ? 'contemplatif' : 'cinema', livingPeople: o.livingPeople, livingEnvironment: o.livingEnvironment
+    } });
+    const wind = houseScene._windTime;
     const total = segments.reduce((n, s) => n + s.frames, 0);
     let done = 0;
     q('go').textContent = '⏹ Arrêter';
@@ -2513,46 +2661,42 @@ window.startProjectViewer = () => {
       await assetsReady;
       if (currentMode === 'walk') setMode('scroll');
       hidePhotoOverlay();
+      await saveManifest(false);
       const frameDt = 1 / Math.max(1, o.fps || 24);
       for (const segment of segments) {
         const far = segment.aerial ? 60 : 10; // profondeur contrastée : une pièce fait 3 à 6 m
         for (let k = 0; k < segment.frames; k++) {
+          if (resume && k < segment.rendered) { done++; continue; }
           if (run.stop) throw new Error('arrêtée à votre demande');
+          if (houseScene.contextLost) throw new Error('la carte graphique s’est interrompue');
+          const progress = AiSequence.frameProgress(segment, k);
           const frame = AiSequence.captureFrame(
             { hs: houseScene, studio, tour: scrollTour },
-            AiSequence.frameProgress(segment, k),
-            { width: o.width, height: o.height, passes: o.passes, far, frameDt, dwell: true }
+            progress,
+            { width: o.width, height: o.height, passes: o.passes, far, frameDt, dwell: true, time: progress * o.totalSeconds }
           );
           for (const pass of o.passes) {
-            const response = await fetch(projectApi('api/save-sequence-frame'), { method: 'POST', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ sequence, segment: segment.index, pass, frame: k + 1, data: frame[pass] }) });
-            if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `HTTP ${response.status}`);
+            await postJson('api/save-sequence-frame', { sequence, segment: segment.index, pass, frame: k + 1, data: frame[pass] });
           }
           done++;
           q('status').textContent = `Segment ${segment.index} · image ${k + 1}/${segment.frames} · ${Math.round(done / total * 100)} %`;
-          await new Promise(requestAnimationFrame); // l'interface reste réactive
         }
       }
-      const response = await fetch(projectApi('api/save-sequence-manifest'), { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sequence,
-          manifest: {
-            fps: o.fps, width: o.width, height: o.height, passes: o.passes, segments,
-            pace: o.totalSeconds >= 65 ? 'contemplatif' : 'cinema',
-            livingPeople: o.livingPeople,
-            livingEnvironment: o.livingEnvironment
-          }
-        })
-      });
-      const result = await response.json();
-      if (!response.ok || !result.ok) throw new Error(result.error || `HTTP ${response.status}`);
+      const result = await saveManifest(true);
       q('status').textContent = `Séquence prête : ${total} images × ${o.passes.length} passes, dans ${result.folder} (prompts & mode d’emploi : LISEZMOI.txt).`;
+      dialog._resume = null;
       if (o.passes.includes('depth')) { dialog._sequence = sequence; showDepthRelay(dialog); }
+      finished = true;
     } catch (error) {
-      q('status').textContent = `Séquence interrompue : ${error.message}.`;
+      q('status').textContent = `Séquence interrompue : ${error.message}. Choisissez-la dans la liste « Séquence » pour la reprendre.`;
     } finally {
       aiSequenceRun = null;
+      houseScene._windTime = wind;
+      await dialog._history(finished ? sequence : '');
+      dialog._resume = null;
+      q('go').disabled = finished;
       q('go').textContent = 'Rendre la séquence';
+      dialog.querySelectorAll('.ai-seq-settings select, .ai-seq-settings input, .ai-seq-list input').forEach(input => { input.disabled = finished; });
       scrollTour.update(scrollProgress);
       houseScene.render();
     }
@@ -2568,7 +2712,7 @@ window.startProjectViewer = () => {
   }
   function paintDepthRelay(dialog, quote) {
     const list = dialog.querySelector('[data-seq="relay-list"]');
-    const states = { pending: 'en file d’attente', in_progress: 'génération en cours', completed: 'terminée', failed: 'échec' };
+    const states = { pending: 'en file d’attente', in_progress: 'génération en cours', completed: 'terminée', failed: 'échec', expired: 'expirée', cancelled: 'annulée' };
     list.replaceChildren(...quote.segments.map(s => {
       const li = document.createElement('li');
       const label = document.createElement('span');
@@ -2581,8 +2725,41 @@ window.startProjectViewer = () => {
         link.href = s.video; link.target = '_blank'; link.rel = 'noopener'; link.textContent = ' Voir la vidéo';
         info.append(link);
       }
+      if (s.status === 'pending' || s.status === 'in_progress') {
+        const cancel = document.createElement('button');
+        cancel.type = 'button'; cancel.className = 'btn-toggle btn-small'; cancel.textContent = 'Annuler';
+        cancel.setAttribute('aria-label', `Annuler la génération du segment ${s.index}`);
+        cancel.addEventListener('click', () => cancelDepthJob(dialog, s.index, cancel));
+        li.append(cancel);
+      }
       return li;
     }));
+    dialog.querySelector('[data-seq="film"]').disabled = !quote.segments.length || quote.segments.some(s => !s.video);
+  }
+  async function cancelDepthJob(dialog, index, button) {
+    const status = dialog.querySelector('[data-seq="relay-status"]');
+    button.disabled = true;
+    try {
+      const response = await fetch(depthRelayApi(dialog, `&segment=${index}`), { method: 'DELETE' });
+      const job = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(job.error || `HTTP ${response.status}`);
+      status.textContent = `Segment ${index} : ${job.error || 'annulé'}`;
+      paintDepthRelay(dialog, await depthRelayQuote(dialog));
+    } catch (error) {
+      status.textContent = `Segment ${index} : ${error.message}`;
+      button.disabled = false;
+    }
+  }
+  async function assembleAiFilm(dialog) {
+    const status = dialog.querySelector('[data-seq="relay-status"]'), button = dialog.querySelector('[data-seq="film"]');
+    button.disabled = true;
+    status.textContent = 'Assemblage du film IA…';
+    try {
+      const { item } = await postJson('api/assemble-film', { sequence: dialog._sequence, source: 'ai' });
+      await refreshGalleryMedia();
+      status.textContent = `${item.label} prêt (${item.duration} s). Disponible dans la galerie.`;
+    } catch (error) { status.textContent = `Assemblage impossible : ${error.message}.`; }
+    finally { button.disabled = false; }
   }
   async function showDepthRelay(dialog) {
     const section = dialog.querySelector('[data-seq="relay"]');
@@ -2615,19 +2792,25 @@ window.startProjectViewer = () => {
         const result = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(`segment ${s.index} : ${result.error || `HTTP ${response.status}`}`);
       }
-      const watched = [...todo, ...running].map(s => s.index);
-      while (dialog.open && watched.length) {
-        status.textContent = `${watched.length} vidéo${watched.length > 1 ? 's' : ''} en cours de génération (plusieurs minutes)…`;
+      const watched = [...todo, ...running].map(s => s.index), sequence = dialog._sequence;
+      let trouble = '';
+      while (dialog.open && watched.length && dialog._sequence === sequence) {
+        status.textContent = `${watched.length} vidéo${watched.length > 1 ? 's' : ''} en cours de génération (plusieurs minutes)…${trouble}`;
+        trouble = '';
         await new Promise(resolve => setTimeout(resolve, 10000));
+        if (dialog._sequence !== sequence) break;
         for (const index of [...watched]) {
           const response = await fetch(depthRelayApi(dialog, `&segment=${index}`));
           const job = await response.json().catch(() => ({}));
-          if (!response.ok) throw new Error(`segment ${index} : ${job.error || `HTTP ${response.status}`}`);
-          if (job.status === 'completed' || job.status === 'failed') watched.splice(watched.indexOf(index), 1);
+          // Une coupure passagère n'arrête pas le suivi des autres segments
+          if (!response.ok) { trouble = ` Segment ${index} : ${job.error || `HTTP ${response.status}`}`; continue; }
+          if (['completed', 'failed', 'expired', 'cancelled'].includes(job.status)) watched.splice(watched.indexOf(index), 1);
         }
         paintDepthRelay(dialog, await depthRelayQuote(dialog));
       }
-      status.textContent = watched.length ? 'Suivi interrompu : rouvrez la séquence pour le reprendre.' : 'Vidéos IA prêtes : seg-XX/ia-profondeur.mp4 dans le dossier de la séquence.';
+      const { segments } = await depthRelayQuote({ _sequence: sequence }), lost = segments.filter(s => s.status && !s.video && !watched.includes(s.index)).length;
+      if (dialog._sequence === sequence) status.textContent = watched.length ? 'Suivi interrompu : rouvrez la séquence pour le reprendre.'
+        : lost ? `Génération terminée, ${lost} segment${lost > 1 ? 's' : ''} sans vidéo : vous pouvez les relancer.` : 'Vidéos IA prêtes : vous pouvez assembler le film.';
     } catch (error) {
       status.textContent = `Relais interrompu : ${error.message}.`;
     } finally { button.disabled = false; }
@@ -2637,6 +2820,7 @@ window.startProjectViewer = () => {
     const dialog = aiSequenceDialog();
     dialog._refresh();
     dialog.showModal();
+    dialog._history().then(() => dialog.querySelector('[data-seq="existing"]').dispatchEvent(new Event('change')));
   });
 
   window.addEventListener('keydown', (e) => {
@@ -2935,6 +3119,7 @@ window.startProjectViewer = () => {
     const dt = Math.min(0.1, (now - lastFrame) / 1000);
     lastFrame = now;
     if (!inVisit() && !tourRecording) return;
+    if (tourRecording?.offline || aiSequenceRun) return; // l'export pose lui-même chaque image
 
     // Garde-fou 60 FPS : repli automatique en qualité normale si < 45 FPS pendant 3 s (onglet visible)
     if (!tourRecording && !houseScene.ecoMode && houseScene.quality === 'high' && now > 5000 && document.visibilityState === 'visible' && document.hasFocus()) {

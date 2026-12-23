@@ -147,3 +147,146 @@ test('film : la mention non contractuelle est toujours inscrite', () => {
   const windows = captionFonts(file => /arial\.ttf$/i.test(file) && !file.startsWith('/'));
   assert.ok(windows && windows.serif === windows.sans);
 });
+
+// ------------------------------------------------------------------------------------------------ délais, annulation, expiration
+async function withJob(fetchFal, run) {
+  writeSequence(24);
+  const saved = { ...relay.deps }, times = { ...relay.TIMEOUTS };
+  process.env.FAL_KEY = 'cle-de-test';
+  const file = path.join(dir, 'seg-01', 'ia-profondeur.json');
+  const write = job => fs.writeFileSync(file, JSON.stringify({ requestId: 'r1', statusUrl: 'https://queue.fal.run/s/r1/status', responseUrl: 'https://queue.fal.run/s/r1', status: 'in_progress', submittedAt: new Date().toISOString(), ...job }));
+  const invoke = async fn => { const res = fakeRes(); await fn(res, url('&segment=1')); return res; };
+  try {
+    relay.deps.assemble = async (framesDir, fps, output) => { fs.writeFileSync(output, 'mp4'); return output; };
+    relay.deps.fetch = fetchFal;
+    write({});
+    await run({ write, read: () => JSON.parse(fs.readFileSync(file, 'utf8')), status: () => invoke(relay.depthVideoStatus), cancel: () => invoke(relay.cancelDepthVideo),
+      submit: async () => { const res = fakeRes(); await relay.submitDepthVideo({}, res, url(), { sequence: SEQUENCE, segment: 1 }); return res; } });
+  } finally { Object.assign(relay.deps, saved); Object.assign(relay.TIMEOUTS, times); delete process.env.FAL_KEY; }
+}
+const silent = (target, { signal }) => new Promise((resolve, reject) => { const keep = setTimeout(() => {}, 5000); signal.addEventListener('abort', () => { clearTimeout(keep); reject(signal.reason); }); });
+
+test('fal muet : le suivi et l’envoi rendent la main, sans perdre la tâche ni bloquer le segment', async () => {
+  await withJob(silent, async ({ status, submit, write, read }) => {
+    relay.TIMEOUTS.poll = relay.TIMEOUTS.submit = 30;
+    await assert.rejects(status(), /pas répondu/);
+    assert.equal(read().status, 'in_progress', 'coupure passagère : la tâche reste suivie');
+    write({ status: 'failed' });
+    const sent = await submit();
+    assert.equal(sent.status, 504);
+    assert.match(sent.body.error, /tableau de bord/, 'risque de double facturation signalé');
+    assert.equal((await submit()).status, 504, 'verrou libéré');
+  });
+});
+
+test('tâche oubliée par fal, trop ancienne ou vidéo disparue : expirée, et le segment peut être relancé', async () => {
+  let reply;
+  await withJob(async (target, options = {}) => {
+    if (options.method === 'POST') return json(200, { request_id: 'r2', status_url: 'https://queue.fal.run/s/r2/status', response_url: 'u' });
+    return reply(target);
+  }, async ({ status, submit, write, read }) => {
+    reply = () => json(404, {});
+    assert.equal((await status()).body.status, 'expired');
+    assert.equal((await submit()).status, 202);
+    assert.equal(read().cancelUrl, 'https://queue.fal.run/s/r2/cancel');
+    write({ submittedAt: new Date(Date.now() - 25 * 3600 * 1000).toISOString() });
+    reply = () => json(200, { status: 'IN_QUEUE' });
+    assert.equal((await status()).body.status, 'expired');
+    write({});
+    reply = target => target.endsWith('/status') ? json(200, { status: 'COMPLETED' }) : target.includes('queue') ? json(200, { video: { url: 'https://cdn.example/x.mp4' } })
+      : { ok: false, status: 410, arrayBuffer: async () => Buffer.alloc(0) };
+    assert.equal((await status()).body.status, 'expired');
+    write({});
+    reply = target => target.endsWith('/status') ? json(200, { status: 'COMPLETED' }) : json(503, {});
+    await assert.rejects(status(), /503/);
+    assert.equal(read().status, 'in_progress', 'panne de fal : la vidéo payée n’est pas abandonnée');
+  });
+});
+
+test('annulation : transmise à fal, refusée si la vidéo est prête, jamais écrasée par un suivi en retard', async () => {
+  const calls = [];
+  let cancelReply = json(202, { status: 'CANCELLATION_REQUESTED' }), slow = null;
+  await withJob(async (target, options = {}) => {
+    calls.push([options.method || 'GET', target]);
+    if (options.method === 'PUT') return cancelReply;
+    if (slow) await slow;
+    return json(200, { status: 'IN_PROGRESS' });
+  }, async ({ status, cancel, write, read }) => {
+    let release; slow = new Promise(r => { release = r; });
+    const late = status();
+    assert.equal((await cancel()).body.status, 'cancelled');
+    assert.deepEqual(calls.at(-1), ['PUT', 'https://queue.fal.run/s/r1/cancel']);
+    release();
+    assert.equal((await late).body.status, 'cancelled');
+    assert.equal(read().status, 'cancelled');
+    write({});
+    cancelReply = json(400, { status: 'ALREADY_COMPLETED' });
+    assert.equal((await cancel()).status, 409);
+    assert.equal(read().status, 'in_progress', 'le suivi ira chercher la vidéo');
+  });
+});
+
+// ------------------------------------------------------------------------------------------------ film maître
+const film = require('../server/routes/film');
+const { saveSequenceManifest } = require('../server/routes/projectVideo');
+const { Readable } = require('node:stream');
+const { execFileSync } = require('node:child_process');
+const segment = (index, start, end, frames) => ({ index, start, end, frames, label: `S${index}`, seconds: 1 });
+
+test('film : une seule image par jonction, segments disjoints gardés entiers', () => {
+  const segments = [segment(1, 0, 0.3, 10), segment(2, 0.3, 0.6, 10), segment(4, 0.8, 1, 10)];
+  assert.equal(film.filmFrames(segments), 29);
+  const sequence = { fps: 24, width: 1280, height: 720, segments };
+  const color = film.assemblyArgs({ dir: 'd', sequence, source: 'color', output: 'o' });
+  assert.deepEqual(color.flatMap((a, i) => (a === '-start_number' ? [color[i + 1]] : [])), ['1', '2', '1']);
+  const ai = film.assemblyArgs({ dir: 'd', sequence, source: 'ai', output: 'o' }).join(' ');
+  assert.equal(ai.split('trim=start_frame=1').length - 1, 1);
+});
+
+test('rendu interrompu : manifeste écrit d’avance, avancement compté sans trou, envoi IA refusé avant la fin', async () => {
+  fs.rmSync(dir, { recursive: true, force: true });
+  const post = manifest => new Promise(resolve => {
+    const req = Readable.from([Buffer.from(JSON.stringify({ sequence: SEQUENCE, manifest }))]); req.headers = {};
+    const res = fakeRes(), end = res.end; res.setHeader = () => {}; res.end = text => { end(text); resolve(res); };
+    saveSequenceManifest(req, res, url());
+  });
+  const manifest = { fps: 24, width: 64, height: 36, passes: ['color', 'depth'], signature: 'abc', totalSeconds: 52, segments: [segment(1, 0, 1, 20)] };
+  assert.equal((await post({ ...manifest, complete: false })).status, 200);
+  for (const [pass, ext, last] of [['color', 'jpg', 12], ['depth', 'png', 11]]) {
+    fs.mkdirSync(path.join(dir, 'seg-01', pass), { recursive: true });
+    for (let k = 1; k <= last; k++) fs.writeFileSync(path.join(dir, 'seg-01', pass, `${String(k).padStart(4, '0')}.${ext}`), 'x');
+  }
+  fs.writeFileSync(path.join(dir, 'seg-01', 'depth', '0015.png'), 'x');
+  const saved = { ...film.deps };
+  film.deps.ffmpeg = async () => {};
+  try {
+    const list = fakeRes(); await film.listSequences(list, url());
+    const [entry] = list.body.sequences.filter(s => s.sequence === SEQUENCE);
+    assert.equal(entry.segments[0].rendered, 11, 'dernière image complète dans toutes les passes');
+    assert.equal(entry.complete, false); assert.equal(entry.signature, 'abc'); assert.equal(entry.totalSeconds, 52);
+    const quote = fakeRes(); relay.depthVideoQuote(quote, url());
+    assert.equal(quote.status, 400); assert.match(quote.body.error, /inachevée/);
+    const early = fakeRes(); await film.assembleFilm(early, url(), { sequence: SEQUENCE, source: 'color' });
+    assert.equal(early.status, 400); assert.match(early.body.error, /à terminer pour le segment 1/);
+    const created = JSON.parse(fs.readFileSync(path.join(dir, 'sequence.json'))).created;
+    await post({ ...manifest, complete: true });
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'sequence.json'))).created, created, 'date de départ gardée');
+  } finally { Object.assign(film.deps, saved); }
+});
+
+const probe = file => { try { return execFileSync('ffprobe', ['-v', 'error', '-count_frames', '-select_streams', 'v', '-show_entries', 'stream=nb_read_frames,width,height,r_frame_rate', '-of', 'csv=p=0', file], { encoding: 'utf8' }).trim(); } catch (e) { return e.code === 'ENOENT' ? null : String(e); } };
+test('film réel : FFmpeg produit le nombre exact d’images, images 3D comme vidéos IA', { skip: probe(__filename) === null && 'FFmpeg absent' }, async () => {
+  fs.rmSync(dir, { recursive: true, force: true });
+  const segments = [segment(1, 0, 0.5, 20), segment(2, 0.5, 1, 18)], sequence = { fps: 24, width: 128, height: 72, segments };
+  for (const s of segments) {
+    const seg = path.join(dir, `seg-0${s.index}`), color = path.join(seg, 'color');
+    fs.mkdirSync(color, { recursive: true });
+    execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=128x72:rate=24', '-frames:v', String(s.frames), path.join(color, '%04d.jpg')]);
+    execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=160x96:rate=24', '-frames:v', String(s.frames), '-pix_fmt', 'yuv420p', path.join(seg, 'ia-profondeur.mp4')]);
+  }
+  for (const source of ['color', 'ai']) {
+    const output = path.join(dir, `${source}.mp4`);
+    await film.deps.ffmpeg(film.assemblyArgs({ dir, sequence, source, output }));
+    assert.equal(probe(output), '128,72,24/1,37', source);
+  }
+});

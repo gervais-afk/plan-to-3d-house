@@ -1307,14 +1307,14 @@ body.fps-active .crosshair {
 .book-dialog { width: min(760px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; border: 0; border-radius: 14px; background: var(--paper); color: var(--ink); font-family: var(--font-sans); box-shadow: 0 30px 80px rgba(0, 0, 0, .35); }
 .book-dialog::backdrop { background: rgba(14, 17, 22, .6); backdrop-filter: blur(4px); }
 .book-form { display: grid; gap: 0; }
-.book-head { display: flex; justify-content: space-between; gap: 16px; padding: 22px 24px 16px; background: var(--night-2); color: var(--paper); }
-.book-head .btn-toggle { color: var(--paper); border-color: rgba(255, 255, 255, .35); background: transparent; align-self: flex-start; }
+.book-head { display: flex; justify-content: space-between; gap: 16px; padding: 22px 24px 16px; background: var(--night-2); color: var(--on-night); }
+.book-head .btn-toggle { color: var(--on-night); border-color: rgba(255, 255, 255, .35); background: transparent; align-self: flex-start; }
 .book-kicker { font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--accent-soft); margin-bottom: 4px; }
 .book-head h2 { font-family: var(--serif); font-size: 26px; font-weight: 700; margin-bottom: 6px; }
 .book-intro { font-size: 12.5px; line-height: 1.5; color: var(--on-night-2); max-width: 560px; }
 .book-block { padding: 16px 24px; border-top: 1px solid var(--rule); }
 .book-block h3 { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 800; margin-bottom: 4px; }
-.book-block h3 span { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--night-2); color: var(--paper); font-size: 11px; }
+.book-block h3 span { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--night-2); color: var(--on-night); font-size: 11px; }
 .book-block h3 small { font-weight: 500; color: var(--muted); font-size: 11px; }
 .book-note { font-size: 11.5px; color: var(--muted); margin-bottom: 10px; line-height: 1.45; }
 .book-sheets { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 6px; }
@@ -1354,7 +1354,7 @@ body.fps-active .crosshair {
 .book-check { display: flex; gap: 8px; font-size: 13px; font-weight: 700; cursor: pointer; }
 .book-actions { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 12px; flex-wrap: wrap; }
 .book-actions [role="status"] { font-size: 12px; color: var(--muted); }
-.book-primary { background: var(--night-2); color: var(--paper); border-color: var(--night-2); padding: 10px 16px; font-weight: 800; }
+.book-primary { background: var(--night-2); color: var(--on-night); border-color: var(--night-2); padding: 10px 16px; font-weight: 800; }
 .book-primary:disabled { opacity: .45; cursor: not-allowed; }
 .book-dialog .book-files { color: var(--ink); border-color: var(--ink); }
 
@@ -1531,6 +1531,8 @@ body.is-presenting .guided-kicker { color: var(--accent-soft); }
 .ai-seq-settings label { display: grid; gap: 4px; font-weight: 700; }
 .ai-seq-settings fieldset { display: flex; flex-wrap: wrap; gap: 6px 14px; border: 1px solid var(--rule-soft); border-radius: 8px; padding: 8px 10px; }
 .ai-seq-settings fieldset label { display: inline-flex; gap: 6px; font-weight: 600; }
+.ai-seq-history { display: grid; gap: 4px; font-size: 13px; font-weight: 700; }
+.ai-seq-list li { align-items: center; }
 .ai-seq-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; font-size: 12.5px; }
 .ai-seq-list li { display: flex; justify-content: space-between; gap: 10px; padding: 7px 10px; background: var(--surface); border-radius: 6px; }
 .ai-seq-list small { color: var(--muted); white-space: nowrap; }

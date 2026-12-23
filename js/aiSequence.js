@@ -15,27 +15,43 @@ const AiSequence = (() => {
   /**
    * Découpe le parcours en segments courts, en suivant les étapes (waypoints) du parcours guidé.
    * Sur la courbe du parcours, l'étape i se trouve à la progression i / (n − 1).
+   * Une étape plus longue que le maximum est coupée en parts égales ; un reste trop court rejoint son voisin.
    * @param {Array} waypoints   HOUSE_DATA.tourWaypoints
    * @param {object} o          { totalSeconds, fps, maxSegmentSeconds, skipBefore }
    */
+  const MODEL_FRAMES = { min: 17, max: 241 }; // bornes de num_frames du modèle (server/routes/depthVideo.js)
   function plan(waypoints, { totalSeconds = 24, fps = 24, maxSegmentSeconds = 5, skipBefore = 0 } = {}) {
     const n = Array.isArray(waypoints) ? waypoints.length : 0;
     if (n < 2) return [];
     const spans = n - 1, spanSeconds = totalSeconds / spans;
     const perSegment = Math.max(1, Math.floor(maxSegmentSeconds / spanSeconds + 1e-9));
-    const segments = [];
+    const groups = [];
     for (let i = 0; i < spans; i += perSegment) {
       const j = Math.min(spans, i + perSegment);
-      const start = i / spans, end = j / spans;
-      if (end <= skipBefore + 1e-9) continue; // phase « élévation des murs » écartée par défaut
-      const from = Math.max(start, skipBefore);
-      const seconds = (end - from) * totalSeconds;
-      const frames = Math.max(2, Math.round(seconds * fps));
-      const labels = waypoints.slice(i, j + 1).map(w => w.label).filter(Boolean);
-      const label = [...new Set(labels)].slice(0, 2).join(' → ') || `Segment ${segments.length + 1}`;
-      const aerial = waypoints.slice(i, j + 1).some(w => w.pos[1] > 5.5);
-      segments.push({ index: segments.length + 1, start: from, end, seconds: Math.round(seconds * 100) / 100, frames, label, aerial });
+      if (j / spans <= skipBefore + 1e-9) continue; // phase « élévation des murs » écartée par défaut
+      groups.push({ i, j, start: Math.max(i / spans, skipBefore), end: j / spans });
     }
+    const framesOf = g => Math.round((g.end - g.start) * totalSeconds * fps);
+    for (let g = 0; g < groups.length && groups.length > 1;) {
+      if (framesOf(groups[g]) >= MODEL_FRAMES.min) { g++; continue; }
+      const k = g + 1 < groups.length ? g : g - 1, [a, b] = groups.slice(k, k + 2);
+      groups.splice(k, 2, { i: a.i, j: b.j, start: a.start, end: b.end });
+      g = k;
+    }
+    const height = u => { const f = u * spans, a = Math.min(spans - 1, Math.floor(f)); return waypoints[a].pos[1] + (waypoints[a + 1].pos[1] - waypoints[a].pos[1]) * (f - a); };
+    const segments = [];
+    groups.forEach(({ i, j, start, end }) => {
+      const parts = Math.max(1, Math.ceil((end - start) * totalSeconds / maxSegmentSeconds - 1e-6), Math.ceil(framesOf({ start, end }) / MODEL_FRAMES.max));
+      const labels = waypoints.slice(i, j + 1).map(w => w.label).filter(Boolean);
+      const name = [...new Set(labels)].slice(0, 2).join(' → ');
+      for (let part = 0; part < parts; part++) {
+        const from = part ? start + (end - start) * part / parts : start, to = part + 1 < parts ? start + (end - start) * (part + 1) / parts : end;
+        const seconds = (to - from) * totalSeconds, index = segments.length + 1;
+        const heights = [height(from), height(to), ...waypoints.filter((_, w) => w / spans > from && w / spans < to).map(w => w.pos[1])];
+        segments.push({ index, start: from, end: to, seconds: Math.round(seconds * 100) / 100, frames: Math.max(2, Math.round(seconds * fps)),
+          label: `${name || `Segment ${index}`}${parts > 1 ? ` (${part + 1}/${parts})` : ''}`, aerial: heights.some(y => y > 5.5) });
+      }
+    });
     return segments;
   }
 
@@ -180,7 +196,9 @@ const AiSequence = (() => {
    * Si frameDt > 0, fait progresser l'animation vivante de la scène (arbres, nuages, eau, personnages).
    * @returns {{ color?: string, depth?: string, edges?: string, clay?: string }} images en data URL
    */
-  function captureFrame({ hs, studio, tour }, p, { width = 1280, height = 720, passes = ['color', 'depth', 'edges'], far = 20, frameDt = 0, dwell = false } = {}) {
+  function captureFrame({ hs, studio, tour }, p, { width = 1280, height = 720, passes = ['color', 'depth', 'edges'], far = 20, frameDt = 0, dwell = false, time = null } = {}) {
+    // Instant du parcours imposé : le vent et les personnages sont identiques si l'image est rendue de nouveau
+    if (time !== null && hs) hs._windTime = time - frameDt;
     if (frameDt > 0 && hs && typeof hs.updateRealism === 'function') hs.updateRealism(frameDt);
     const curveP = dwell && tour && typeof tour.remapProgress === 'function' ? tour.remapProgress(p) : p;
     const shot = shotAt(tour, curveP);
@@ -208,7 +226,7 @@ const AiSequence = (() => {
     return out;
   }
 
-  return { plan, frameProgress, edgesFromGray, shotAt, captureFrame };
+  return { MODEL_FRAMES, plan, frameProgress, edgesFromGray, shotAt, captureFrame };
 })();
 
 if (typeof module !== 'undefined') module.exports = AiSequence;

@@ -1556,6 +1556,7 @@ class HouseScene {
   }
 
   onResize() {
+    if (this.fixedSize) return; // film en cours : la définition ne suit pas la fenêtre
     const bounds = this.container.getBoundingClientRect();
     this.width = Math.max(1, Math.round(bounds.width || window.innerWidth));
     this.height = Math.max(1, Math.round(bounds.height || window.innerHeight));

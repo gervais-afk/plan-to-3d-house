@@ -404,12 +404,25 @@ function saveSequenceFrame(req, res, url) {
     } catch (error) { sendJson(res, 400, { error: error.message }); }
   });
 }
+function dropAbandonedFilms(root, keep) {
+  if (!fs.existsSync(root)) return;
+  fs.readdirSync(root).filter(name => /^seq-[0-9]{8}t[0-9]{6}$/i.test(name) && name !== keep).forEach(name => {
+    try {
+      if (JSON.parse(fs.readFileSync(path.join(root, name, 'sequence.json'), 'utf8')).kind === 'film') fs.rmSync(path.join(root, name), { recursive: true, force: true });
+    } catch { /* dossier illisible : laissé tel quel */ }
+  });
+}
 function saveSequenceManifest(req, res, url) {
   readBody(req, res, 256 * 1024, body => {
     try {
       const { sequence, manifest } = body || {};
       const { dir, prefix } = sequenceDir(url, sequence);
       if (!manifest || typeof manifest !== 'object' || !Array.isArray(manifest.segments)) throw new Error('manifeste de séquence invalide');
+      const film = manifest.kind === 'film', file = path.join(dir, 'sequence.json');
+      // Un nouveau film remplace les images de travail d'un film abandonné (jamais une séquence IA).
+      if (film && !fs.existsSync(file)) dropAbandonedFilms(path.dirname(dir), path.basename(dir));
+      let created = new Date().toISOString();
+      try { created = JSON.parse(fs.readFileSync(file, 'utf8')).created || created; } catch { /* première écriture */ }
       fs.mkdirSync(dir, { recursive: true });
       const livingPeople = manifest.livingPeople !== false;
       const livingEnvironment = manifest.livingEnvironment !== false;
@@ -426,14 +439,18 @@ function saveSequenceManifest(req, res, url) {
         };
       });
       const clean = {
-        sequence, project: projectSlug(url.searchParams.get('project')), created: new Date().toISOString(),
+        sequence, project: projectSlug(url.searchParams.get('project')), created,
+        // Écrit avant le rendu : `complete` ne passe à vrai qu'une fois toutes les images reçues.
+        kind: film ? 'film' : 'ia', complete: manifest.complete !== false, signature: String(manifest.signature || '').slice(0, 40),
+        totalSeconds: Number(manifest.totalSeconds) || null, blur: Boolean(manifest.blur),
         fps: Number(manifest.fps) || 24, width: Number(manifest.width) || 1280, height: Number(manifest.height) || 720,
         passes: (manifest.passes || []).filter(p => SEQUENCE_PASSES[p]),
         pace, livingPeople, livingEnvironment,
         segments: segsWithPrompts,
         notice: 'Rendu d’ambiance illustratif non contractuel : la géométrie reste verrouillée par depth + edges ; l’IA sublime matières, lumière, végétation au vent et vie humaine naturelle.'
       };
-      writeJsonAtomic(path.join(dir, 'sequence.json'), clean);
+      writeJsonAtomic(file, clean);
+      if (film) return sendJson(res, 200, { ok: true, folder: prefix });
       const lines = [
         'SÉQUENCE CINÉMATOGRAPHIQUE POUR L’IA — ArchiCam Studio',
         `Projet : ${clean.project} · ${clean.fps} images/s · ${clean.width}×${clean.height} · Rythme : ${pace}`,
