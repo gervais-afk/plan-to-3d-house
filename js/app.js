@@ -2884,15 +2884,15 @@ window.startProjectViewer = () => {
     setMode('walk'); walkController.clearMovement();
     climb = {elapsed:0,lastStep:-1};
     stairsButton.dataset.progress='0.00';
-    guidedAnnouncement.textContent=`Montée vers l’étage : 16 marches${{ return: ', deux volées et un palier', quarter: ', quart tournant avec palier', winder: ', quart tournant balancé', helical: ' en hélice autour du poteau', straight: ' d’une seule volée' }[houseScene.stairType] || ''}.`;
+    guidedAnnouncement.textContent=`Montée vers l’étage : ${houseScene.stairSteps} marches${{ return: ', deux volées et un palier', quarter: ', quart tournant avec palier', winder: ', quart tournant balancé', helical: ' en hélice autour du poteau', straight: ' d’une seule volée' }[houseScene.stairType] || ''}.`;
   };
   function advanceStair(dt) {
     const pts=houseScene.stairPath, end=pts.length-1;
     climb.elapsed+=dt;
     const t=motion.matches?end:Math.min(end,climb.elapsed*3.6), i=Math.min(end-1,Math.floor(t)), f=t-i;
     stairsButton.dataset.progress=(t/end).toFixed(2);
-    const step=Math.min(16,Math.ceil(t/end*16));
-    if(step!==climb.lastStep){climb.lastStep=step;guidedAnnouncement.textContent=`Montée de l’escalier : marche ${step} sur 16${step===8&&['return','quarter'].includes(houseScene.stairType)?' · palier':''}.`;}
+    const count=houseScene.stairSteps, step=Math.min(count,Math.ceil(t/end*count));
+    if(step!==climb.lastStep){climb.lastStep=step;guidedAnnouncement.textContent=`Montée de l’escalier : marche ${step} sur ${count}${step===count/2&&['return','quarter'].includes(houseScene.stairType)?' · palier':''}.`;}
     const a=pts[i], b=pts[i+1], camera=houseScene.camera;
     camera.position.lerpVectors(a,b,f);
     camera.position.y=1.59+a.y+(b.y-a.y)*f*f*(3-2*f);

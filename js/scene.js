@@ -367,13 +367,15 @@ class HouseScene {
       });
 
       let floorMesh, line;
-      const opening = (HOUSE_DATA.stairwells || []).find(s => s.level === room.level && s.xMin>b.xMin && s.xMax<b.xMax && s.zMin>b.zMin && s.zMax<b.zMax);
-      if (opening && !room.poly) {
-        const shape = new THREE.Shape([[b.xMin,b.zMin],[b.xMax,b.zMin],[b.xMax,b.zMax],[b.xMin,b.zMax]].map(([x,z])=>new THREE.Vector2(x,-z)));
-        shape.holes.push(new THREE.Path([[opening.xMin,opening.zMin],[opening.xMin,opening.zMax],[opening.xMax,opening.zMax],[opening.xMax,opening.zMin]].map(([x,z])=>new THREE.Vector2(x,-z))));
-        floorMesh = new THREE.Mesh(new THREE.ShapeGeometry(shape),floorMat);
-        floorMesh.rotation.x = -Math.PI/2; floorMesh.position.y = levelY+.005;
-        line = new THREE.LineSegments(new THREE.EdgesGeometry(floorMesh.geometry),new THREE.LineBasicMaterial({color:0x34423a}));
+      // Trémies percées dans le sol, quelle que soit la forme de la pièce et même si elles touchent un mur
+      const wells = PlanGeometry.wellsAt(HOUSE_DATA.stairwells, Number(room.level) || 0)
+        .filter(([[x0, z0], , [x1, z1]]) => x1 > b.xMin && x0 < b.xMax && z1 > b.zMin && z0 < b.zMax);
+      if (wells.length) {
+        const parts = PlanGeometry.region([PlanGeometry.roomPolygon(room)], wells);
+        if (!parts.length) return; // pièce entièrement occupée par la trémie : pas de sol
+        floorMesh = new THREE.Mesh(new THREE.ShapeGeometry(this.planShapes(parts)), floorMat);
+        floorMesh.rotation.x = -Math.PI / 2; floorMesh.position.y = levelY + .005;
+        line = new THREE.LineSegments(new THREE.EdgesGeometry(floorMesh.geometry), new THREE.LineBasicMaterial({ color: 0x34423a }));
         line.rotation.copy(floorMesh.rotation); line.position.copy(floorMesh.position);
       } else if (room.poly) {
         // Pièce polygonale : forme exacte (UV en mètres → répétition 1/m)
@@ -408,40 +410,45 @@ class HouseScene {
     const concretePbr = this.getPbrMaps(concrete.tex, 'floor-concrete');
     const slabMat = new THREE.MeshStandardMaterial({ map: concrete.tex, normalMap: concretePbr.normalMap, roughnessMap: concretePbr.roughnessMap, roughness: 0.82, metalness: 0.01, normalScale: new THREE.Vector2(0.12, 0.12) });
     const foundationMat = slabMat.clone(); foundationMat.transparent = true; foundationMat.opacity = 0;
-    (HOUSE_DATA.rooms || []).filter(room => !(Number(room.level) > 0)).forEach(room => {
-      const b = room.bounds, corners = room.poly || [[b.xMin,b.zMin],[b.xMax,b.zMin],[b.xMax,b.zMax],[b.xMin,b.zMax]];
-      const shape = new THREE.Shape(); corners.forEach((p, i) => i ? shape.lineTo(p[0], -p[1]) : shape.moveTo(p[0], -p[1])); shape.closePath();
-      const mesh = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: 0.16, bevelEnabled: false, curveSegments: 1 }), foundationMat);
-      mesh.rotation.x = -Math.PI / 2; mesh.position.set(0, -0.2, 0); mesh.castShadow = true; mesh.receiveShadow = true; mesh.visible = false;
-      this.scene.add(mesh); this.foundationMeshes.push(mesh);
-    });
+    const rooms = HOUSE_DATA.rooms || [], levelOf = item => Number(item.level) || 0;
+    const plate = (parts, depth, material) => {
+      const mesh = new THREE.Mesh(new THREE.ExtrudeGeometry(this.planShapes(parts), { depth, bevelEnabled: false, curveSegments: 1 }), material);
+      mesh.rotation.x = -Math.PI / 2; mesh.castShadow = true; mesh.receiveShadow = true;
+      this.scene.add(mesh);
+      return mesh;
+    };
+    const ground = PlanGeometry.region(rooms.filter(room => !(levelOf(room) > 0)).map(PlanGeometry.roomPolygon));
+    if (ground.length) {
+      const mesh = plate(ground, 0.16, foundationMat);
+      mesh.position.set(0, -0.2, 0); mesh.visible = false;
+      this.foundationMeshes.push(mesh);
+    }
     // Dalle d'étage : sous chaque pièce de l'étage ET au-dessus de chaque pièce fermée de l'étage inférieur.
     // Un espace oublié à l'étage (dégagement non dessiné) ne laisse ainsi plus de trou au plafond du dessous.
     const OPEN = /terrasse|balcon|v[ée]randa|porche|perron|cour|jardin|all[ée]e|pergola|auvent/i;
-    const levels = new Set((HOUSE_DATA.rooms || []).map(r => Number(r.level) || 0));
-    const slabRooms = [
-      ...(HOUSE_DATA.rooms || []).filter(room => Number(room.level) > 0),
-      ...(HOUSE_DATA.rooms || []).filter(room => levels.has((Number(room.level) || 0) + 1) && !OPEN.test(room.name || ''))
-        .map(room => ({ ...room, level: (Number(room.level) || 0) + 1, slabOnly: true }))
-    ];
-    slabRooms.forEach(room => {
-      const b = room.bounds, corners = room.poly || [[b.xMin,b.zMin],[b.xMax,b.zMin],[b.xMax,b.zMax],[b.xMin,b.zMax]];
-      const shape = new THREE.Shape();
-      corners.forEach((p, i) => i ? shape.lineTo(p[0], -p[1]) : shape.moveTo(p[0], -p[1]));
-      shape.closePath();
-      (HOUSE_DATA.stairwells || []).filter(s => (Number(s.level) || 1) === Number(room.level) && s.xMax > b.xMin && s.xMin < b.xMax && s.zMax > b.zMin && s.zMin < b.zMax).forEach(s => {
-        const hole = new THREE.Path();
-        hole.moveTo(s.xMin, -s.zMin); hole.lineTo(s.xMin, -s.zMax); hole.lineTo(s.xMax, -s.zMax); hole.lineTo(s.xMax, -s.zMin); hole.closePath();
-        shape.holes.push(hole);
-      });
-      const geometry = new THREE.ExtrudeGeometry(shape, { depth: slabThickness, bevelEnabled: false, curveSegments: 1 });
-      const mesh = new THREE.Mesh(geometry, slabMat);
-      const levelY = this.levelOffset(room.level);
-      mesh.rotation.x = -Math.PI / 2;
-      mesh.position.set(0, levelY - slabThickness, 0);
-      mesh.castShadow = true; mesh.receiveShadow = true;
-      mesh.userData = { baseY: levelY - slabThickness, nominalHeight: slabThickness, room };
-      this.scene.add(mesh); this.slabMeshes.push(mesh);
+    // Une seule dalle par niveau, percée par ses trémies : deux plaques superposées scintilleraient. Les cloisons
+    // comblent l'intervalle entre deux pièces dessinées à leurs nus.
+    const pieces = PlanGeometry.wallPieces(HOUSE_DATA.walls);
+    const partitions = level => (HOUSE_DATA.walls || []).flatMap((w, i) => w.type !== 'ext' && (levelOf(w) === level || levelOf(w) === level - 1)
+      ? PlanGeometry.wallSpans(pieces[i]).map(span => PlanGeometry.spanFootprint(w, span)) : []);
+    [...new Set(rooms.map(levelOf))].filter(level => level > 0).sort((a, b) => a - b).forEach(level => {
+      const outlines = rooms.filter(room => levelOf(room) === level || (levelOf(room) === level - 1 && !OPEN.test(room.name || ''))).map(PlanGeometry.roomPolygon);
+      const parts = PlanGeometry.region([...outlines, ...partitions(level)], PlanGeometry.wellsAt(HOUSE_DATA.stairwells, level));
+      if (!parts.length) return;
+      const mesh = plate(parts, slabThickness, slabMat);
+      mesh.userData = { baseY: this.levelOffset(level) - slabThickness, nominalHeight: slabThickness, room: { level } };
+      this.slabMeshes.push(mesh);
+    });
+    this.placeSlabs();
+  }
+
+  /** Contours du plan (x, z) → formes three.js couchées : y = −z. */
+  planShapes(parts) {
+    const points = loop => loop.map(([x, z]) => new THREE.Vector2(x, -z));
+    return parts.map(({ outer, holes }) => {
+      const shape = new THREE.Shape(points(outer));
+      holes.forEach(hole => shape.holes.push(new THREE.Path(points(hole))));
+      return shape;
     });
   }
 
@@ -531,7 +538,8 @@ class HouseScene {
     this.sillMaterial = new THREE.MeshStandardMaterial({ color: 0xe6e0d5, roughness: 0.62, metalness: 0.02 });
 
     const bb = HouseAuto.bbox(HOUSE_DATA);
-    HOUSE_DATA.walls.forEach(w => {
+    const pieces = PlanGeometry.wallPieces(HOUSE_DATA.walls);
+    HOUSE_DATA.walls.forEach((w, index) => {
       if (!w.length) return;
       const side = w.type === 'ext' ? HouseAuto.exteriorSide(HOUSE_DATA, w, bb) : 0;
       const levelY = this.levelOffset(w.level);
@@ -540,25 +548,25 @@ class HouseScene {
       const dir = new THREE.Vector2(w.to[0] - w.from[0], w.to[1] - w.from[1]).normalize();
       const angle = Math.atan2(dir.y, dir.x);
       const t = w.thick;
-      const L = w.length;
 
-      // Angles propres : prolongement de t/2 à chaque extrémité
-      let cursor = -t / 2;
+      // Aux angles, chaque tronçon s'arrête sur la coupe partagée avec le mur voisin (PlanGeometry)
+      const solid = (from, to, height, y) => PlanGeometry.wallSpans(pieces[index], from, to)
+        .forEach(span => this.buildWallSection(p1, dir, span, angle, t, height, y, side));
+      let cursor = -Infinity;
       w.openings.forEach(op => {
         const s = op.at - op.w / 2;
         const e = op.at + op.w / 2;
         const top = op.sill + op.h;
-        if (s - cursor > 0.02) this.buildWallSection(p1, dir, cursor, s - cursor, angle, t, H, levelY, side);
-        if (H - top > 0.02) this.buildWallSection(p1, dir, s, op.w, angle, t, H - top, levelY + top, side);
-        if (op.sill > 0.02) this.buildWallSection(p1, dir, s, op.w, angle, t, op.sill, levelY, side);
+        if (s - cursor > 0.02) solid(cursor, s, H, levelY);
+        if (H - top > 0.02) solid(s, e, H - top, levelY + top);
+        if (op.sill > 0.02) solid(s, e, op.sill, levelY);
         if (op.type === 'window' || op.type === 'bay') {
           this.buildGlassSection(p1, dir, s, op.w, angle, op.h, levelY + op.sill);
           this.buildWindowFrame(p1, dir, s, op.w, angle, op.h, op.sill, t, levelY, side);
         }
         cursor = Math.max(cursor, e);
       });
-      const end = L + t / 2;
-      if (end - cursor > 0.02) this.buildWallSection(p1, dir, cursor, end - cursor, angle, t, H, levelY, side);
+      solid(cursor, Infinity, H, levelY);
     });
   }
 
@@ -573,7 +581,7 @@ class HouseScene {
     this.scene.add(mesh);
     this.wallMeshes.push(mesh);
     if (opts.edges !== false) {
-      const edgeLine = new THREE.LineSegments(new THREE.EdgesGeometry(geo), this.inkEdgeMaterial);
+      const edgeLine = new THREE.LineSegments(opts.edgeGeometry || new THREE.EdgesGeometry(geo), this.inkEdgeMaterial);
       mesh.add(edgeLine);
       this.wallEdges.push(edgeLine);
     }
@@ -584,10 +592,42 @@ class HouseScene {
     return { x: startP2.x + dirNorm.x * dist, z: startP2.y + dirNorm.y * dist };
   }
 
-  buildWallSection(startP2, dirNorm, offsetAlong, length, angle, thickness, height, yOffset, facadeSide) {
-    const p = this.alongWall(startP2, dirNorm, offsetAlong + length / 2);
-    const box = new THREE.BoxGeometry(length, height, thickness);
-    const wall = this.addElevated(box, this.wallPBRMaterial, p.x, p.z, yOffset, height, -angle);
+  /**
+   * Volume d'un tronçon de mur, extrémités coupées suivant `span`, centré sur l'abscisse `centre`.
+   * `spread` élargit la section (plinthe) en prolongeant les mêmes lignes de coupe.
+   */
+  wallSectionGeometry(span, centre, thickness, height, spread = 0) {
+    const width = Math.max(...span.end.points.map(p => p[0])) - Math.min(...span.start.points.map(p => p[0]));
+    // Deux segments en profondeur : la rangée centrale porte la pointe des jonctions à trois murs et plus
+    const geometry = new THREE.BoxGeometry(width, height, thickness + spread, 1, 1, 2);
+    const k = (thickness + spread) / thickness, position = geometry.attributes.position;
+    for (let i = 0; i < position.count; i++) {
+      const row = Math.round(position.getZ(i) / (thickness + spread) * 2) + 1; // 0, 1, 2 : nu négatif, axe, nu positif
+      const { points } = position.getX(i) < 0 ? span.start : span.end, mid = points[1];
+      position.setX(i, mid[0] + (points[row][0] - mid[0]) * k - centre);
+      position.setZ(i, mid[1] + (points[row][1] - mid[1]) * k);
+    }
+    return geometry;
+  }
+
+  /** Traits d'encre d'un tronçon : pas de trait sur les coupes internes entre deux murs. */
+  wallSectionEdges(span, centre, height) {
+    const lines = [], h = height / 2;
+    const add = (a, b, ya, yb) => lines.push(a[0] - centre, ya, a[1], b[0] - centre, yb, b[1]);
+    [0, 2].forEach(row => [-h, h].forEach(y => add(span.start.points[row], span.end.points[row], y, y)));
+    [span.start, span.end].forEach(cut => {
+      [0, 2].forEach((row, i) => { if (cut.edges[i]) add(cut.points[row], cut.points[row], -h, h); });
+      if (!cut.joined) [-h, h].forEach(y => add(cut.points[0], cut.points[2], y, y));
+    });
+    return new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(lines, 3));
+  }
+
+  buildWallSection(startP2, dirNorm, span, angle, thickness, height, yOffset, facadeSide) {
+    const centre = (span.start.points[1][0] + span.end.points[1][0]) / 2;
+    const p = this.alongWall(startP2, dirNorm, centre);
+    const box = this.wallSectionGeometry(span, centre, thickness, height);
+    const wall = this.addElevated(box, this.wallPBRMaterial, p.x, p.z, yOffset, height, -angle, { edgeGeometry: this.wallSectionEdges(span, centre, height) });
+    wall.userData.section = { span, centre, thickness };
     if (!facadeSide) return wall;
 
     // Séparer uniquement la face extérieure sans géométrie superposée ; les deux
@@ -601,7 +641,7 @@ class HouseScene {
     skin.clearGroups();
     const uv = skin.attributes.uv, positions = skin.attributes.position;
     for (let i = 0; i < uv.count; i++) {
-      uv.setXY(i, offsetAlong + length / 2 + positions.getX(i), yOffset + height / 2 + positions.getY(i));
+      uv.setXY(i, centre + positions.getX(i), yOffset + height / 2 + positions.getY(i));
     }
     this.addElevated(skin, this.facadeMaterial, p.x, p.z, yOffset, height, -angle, { edges: false, collide: false });
     return wall;
@@ -810,9 +850,9 @@ class HouseScene {
     (HOUSE_DATA.stairwells || []).filter(s => !fits(s)).forEach(s => console.warn('Trémie trop petite pour un escalier à retour :', s));
     this.stairPath = null;
     wells.forEach(well => {
-      const first = this.stairPath, firstType = this.stairType;
+      const first = this.stairPath, firstType = this.stairType, firstSteps = this.stairSteps;
       this.createStair(well);
-      if (first) { this.stairPath = first; this.stairType = firstType; } // « Prendre l’escalier » suit le premier escalier
+      if (first) { this.stairPath = first; this.stairType = firstType; this.stairSteps = firstSteps; } // « Prendre l’escalier » suit le premier escalier
     });
     // Les marches posées à la main comme mobilier font doublon avec un escalier construit dans la même trémie.
     const inWell = item => wells.some(s => item.x >= s.xMin - 0.3 && item.x <= s.xMax + 0.3 && item.z >= s.zMin - 0.3 && item.z <= s.zMax + 0.3);
@@ -944,6 +984,7 @@ class HouseScene {
     g.landings.forEach(r => box(r.xMax - r.xMin, .14, r.zMax - r.zMin, (r.xMin + r.xMax) / 2, base + r.y - .07, (r.zMin + r.zMax) / 2, wood));
     this.stairPath = g.path.map(p => v(p.x, base + p.y, p.z));
     this.stairType = g.type;
+    this.stairSteps = g.risers;
     group.userData.nominalY = 0; this.scene.add(group); this.furnitureMeshes.push(group);
   }
   // Compatibilité : ancien nom.
@@ -1367,12 +1408,7 @@ class HouseScene {
     if (this.glassMaterial) this.glassMaterial.opacity = 0.26 * joineryProgress;
     if (this.frameMaterial) { this.frameMaterial.transparent = true; this.frameMaterial.opacity = joineryProgress; }
 
-    const slabProgress = Math.max(0, Math.min(1, (e - 0.53) / 0.12));
-    this.slabMeshes.forEach(mesh => {
-      mesh.visible = slabProgress > 0.01;
-      mesh.scale.z = Math.max(0.01, slabProgress);
-      mesh.position.y = mesh.userData.baseY + (mesh.userData.nominalHeight || 0.18) * (1 - slabProgress);
-    });
+    this.placeSlabs();
 
     const floorProgress = Math.max(0, Math.min(1, (e - 0.66) / 0.12));
     this.finishFloorMeshes.forEach(mesh => { mesh.material.opacity = floorProgress; });
@@ -1397,6 +1433,17 @@ class HouseScene {
     this.labelMaterials.forEach(m => { m.opacity = alpha2D; });
     if (this.blueprintGrid) this.blueprintGrid.visible = alpha2D > 0.05;
     this.updatePlanOverlay();
+  }
+
+  /** Coulage des dalles puis écart de la vue éclatée : seule formule de leur position, à chaque image. */
+  placeSlabs() {
+    const poured = Math.max(0, Math.min(1, ((this.elevationProgress || 0) - 0.53) / 0.12));
+    this.slabMeshes.forEach(mesh => {
+      const { baseY, nominalHeight = 0.18, room } = mesh.userData;
+      mesh.visible = poured > 0.01;
+      mesh.scale.z = Math.max(0.01, poured);
+      mesh.position.y = baseY + nominalHeight * (1 - poured) + 1.5 * Math.max(1, Number(room?.level) || 1) * (this.exploded || 0);
+    });
   }
 
   toggleSectionCut() {
@@ -1451,10 +1498,7 @@ class HouseScene {
     if (this.canopyGroup) this.canopyGroup.children.forEach(mesh => {
       if (mesh.userData.explodable) mesh.position.y = mesh.userData.explodeBaseY + 5 * this.exploded;
     });
-    this.slabMeshes.forEach(mesh => {
-      const lvl = Math.max(1, Number(mesh.userData.room?.level) || 1);
-      mesh.position.y = mesh.userData.baseY + (mesh.userData.nominalHeight || 0.18) * (1 - Math.max(0, Math.min(1, (this.elevationProgress - 0.38) / 0.14))) + 1.5 * lvl * this.exploded;
-    });
+    this.placeSlabs();
   }
 
   onResize() {

@@ -181,12 +181,13 @@ const BIMExport = (() => {
       const storey = storeys.get(lower) || storeys.get(levels[0]);
       const upperStorey = storeys.get(upper);
       const rise = Math.max(0.5, (upperStorey ? upperStorey.elevation : H.floor(upper)) - storey.elevation);
-      let blocks = [];
+      let blocks = [], count = 16;
       if (HA?.stairGeometry) {
         const g = HA.stairGeometry(s, rise);
+        count = g.risers;
         blocks = [...g.flights.flatMap(f => f.treads), ...(g.landings || [])];
       } else {
-        const risers = 16, dx = s.xMax - s.xMin, dz = s.zMax - s.zMin, alongX = dx >= dz;
+        const risers = count, dx = s.xMax - s.xMin, dz = s.zMax - s.zMin, alongX = dx >= dz;
         for (let k = 0; k < risers; k++) {
           const y = (k + 1) * rise / risers;
           blocks.push(alongX
@@ -194,7 +195,7 @@ const BIMExport = (() => {
             : { xMin: s.xMin, xMax: s.xMax, zMin: s.zMin + k * dz / risers, zMax: s.zMin + (k + 1) * dz / risers, y });
         }
       }
-      const stepH = Math.min(0.18, rise / 16);
+      const stepH = Math.min(0.18, rise / count);
       const solids = blocks.map(b => {
         const z0 = Math.max(0, b.y - stepH), h = Math.max(0.04, b.y - z0);
         if (Array.isArray(b.poly) && b.poly.length >= 3) return extrude(polyProfile(b.poly), h, z0);

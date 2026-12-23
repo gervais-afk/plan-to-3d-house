@@ -46,7 +46,7 @@ const ScriptManifest = (() => {
     three: ['assets/vendor/three/three.min.js'],
     // Facultatifs : la visite reste utilisable si l'un d'eux manque.
     threeExtras: ['GLTFLoader.js', 'RGBELoader.js', 'RoomEnvironment.js'].map(name => `assets/vendor/three/${name}`),
-    viewer: js(['icons', 'data', 'projectLoader', 'doorGeometry', 'scene', 'variantState', 'solarStudy', 'realism', 'assets', 'presentationPlan',
+    viewer: js(['icons', 'data', 'projectLoader', 'doorGeometry', 'planGeometry', 'scene', 'variantState', 'solarStudy', 'realism', 'assets', 'presentationPlan',
       'renderStudio', 'aiSequence', 'scrollTour', 'walkController', 'minimap', 'clientFinishes', 'solarOptions', 'clientTools',
       'clientVariants', 'clientDecisions', 'clientFeedback', 'woodGrain', 'clientBrochure', 'sheetClassifier', 'planBook', 'aiPrompt',
       'fidelityCheck', 'gateReviewUI', 'aiStudioSuite', 'app', 'presentMode'])

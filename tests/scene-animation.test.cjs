@@ -13,7 +13,7 @@ const HouseScene = context.HouseScene;
 function simulate(frameDt, steps) {
   const scene = Object.create(HouseScene.prototype);
   const roof = { position: { y: 0 }, userData: { explodable: true, explodeBaseY: 2 } };
-  const slab = { position: { y: 0 }, userData: { room: { level: 1 }, baseY: 3, nominalHeight: 0.18 } };
+  const slab = { position: { y: 0 }, scale: { z: 1 }, userData: { room: { level: 1 }, baseY: 3, nominalHeight: 0.18 } };
   scene.explodedTarget = 1;
   scene.exploded = 0;
   scene.elevationProgress = 1;

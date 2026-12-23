@@ -278,8 +278,8 @@
       // Plinthe au pied des murs pleins, à la hauteur de leur niveau.
       const level = LevelHeights.levelAt(HOUSE_DATA.config, u.baseY + 0.001);
       if (u.nominalHeight < LevelHeights.wallHeight(HOUSE_DATA.config, level) - 0.01) return;
-      const p = m.geometry.parameters;
-      this.addElevated(new THREE.BoxGeometry(p.width, 0.08, p.depth + 0.024), plinthMat, m.position.x, m.position.z, u.baseY, 0.08, m.rotation.y, opt);
+      const { span, centre, thickness } = u.section;
+      this.addElevated(this.wallSectionGeometry(span, centre, thickness, 0.08, 0.024), plinthMat, m.position.x, m.position.z, u.baseY, 0.08, m.rotation.y, opt);
     });
 
     HOUSE_DATA.walls.forEach(w => {
