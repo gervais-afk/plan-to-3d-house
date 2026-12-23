@@ -870,7 +870,7 @@ window.ProjectCoverReady = (() => {
     }
     function render() {
       const money = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 });
-      const format = value => unit.value === 'EUR' ? `${money.format(value / 655.957)} €` : CostEstimate.formatXAF(value);
+      const format = value => unit.value === 'EUR' ? `${money.format(value / CostEstimate.EUR_PARITY_XAF)} €` : CostEstimate.formatXAF(value);
       const table = (title, headings, rows) => {
         const frame = element('div', '', 'workspace-table');
         const t = document.createElement('table');

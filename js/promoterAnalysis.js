@@ -17,7 +17,10 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (root) {
   'use strict';
 
-  const EUR_PARITY_XAF = 655.957;
+
+  // Parité fixe FCFA/EUR : une seule source, CostEstimate (chargé avant ce module, voir scriptManifest.js).
+  const EUR_PARITY_XAF = resolveCostEstimate()?.EUR_PARITY_XAF;
+  if (!EUR_PARITY_XAF) throw new Error('CostEstimate doit être chargé avant PromoterAnalysis.');
 
   const DEFAULT_SETTINGS = {
     units: 1,
@@ -193,17 +196,54 @@
     };
   }
 
+  /**
+   * Sensibilité à ±10 % : une seule hypothèse bouge à la fois, tout le reste est recalculé.
+   * Béton et acier : la variation du poste au bordereau est reportée sur les travaux, imprévus compris.
+   * @returns {{ step:number, base:object, factors:Array, skipped:Array }} facteurs triés par effet sur la marge.
+   */
+  function sensitivity(project, options = {}, step = 0.10) {
+    const CE = resolveCostEstimate(options);
+    const est = options.estimate || CE.estimate(project || {}, project?.estimate || {});
+    const base = analyze(project, { ...options, estimate: est });
+    const cfg = base.settings;
+    const netYield = a => (a.costs.totalMid > 0 ? a.rental.netAnnualRent / a.costs.totalMid * 100 : 0);
+    const run = (promoter, worksDelta = 0) => {
+      const total = Object.fromEntries(['low', 'mid', 'high'].map(k => [k, est.total[k] + worksDelta]));
+      const a = analyze(project, { ...options, estimate: { ...est, total }, promoter: { ...cfg, ...promoter } });
+      return { margin: a.sale.marginMid, deltaMargin: a.sale.marginMid - base.sale.marginMid, netYield: netYield(a), deltaYield: netYield(a) - netYield(base) };
+    };
+    const costOf = prefix => (est.materials || []).filter(m => m.id.startsWith(prefix)).reduce((sum, m) => sum + m.cost, 0) * (1 + (est.settings?.contingency || 0));
+    const concrete = costOf('ba-'), steel = costOf('ha-');
+    const candidates = [
+      { id: 'beton', label: 'Prix du béton', ok: concrete > 0, reason: 'lot béton armé absent du métré', at: f => run({}, concrete * (f - 1)) },
+      { id: 'acier', label: 'Prix de l’acier', ok: steel > 0, reason: 'lot béton armé absent du métré', at: f => run({}, steel * (f - 1)) },
+      { id: 'foncier', label: 'Foncier', ok: base.costs.landCost > 0, reason: 'aucun foncier renseigné', at: f => run({ landCostTotal: base.costs.landCost * f }) },
+      { id: 'vente', label: 'Prix de vente au m²', ok: cfg.salePriceM2 > 0, reason: 'prix de vente nul', at: f => run({ salePriceM2: cfg.salePriceM2 * f }) },
+      { id: 'occupation', label: 'Taux d’occupation', ok: cfg.monthlyRentPerUnit > 0, reason: 'loyer nul', at: f => run({ occupancyRate: cfg.occupancyRate * f }),
+        note: cfg.occupancyRate * (1 + step) > 1 ? 'hausse plafonnée à 100 %' : '' }
+    ];
+    const factors = candidates.filter(c => c.ok).map(({ id, label, at, note = '' }) => ({ id, label, note, down: at(1 - step), up: at(1 + step) }));
+    const weight = f => Math.max(Math.abs(f.down.deltaMargin), Math.abs(f.up.deltaMargin));
+    const yieldWeight = f => Math.max(Math.abs(f.down.deltaYield), Math.abs(f.up.deltaYield));
+    factors.sort((a, b) => weight(b) - weight(a) || yieldWeight(b) - yieldWeight(a));
+    return { step, base: { margin: base.sale.marginMid, netYield: netYield(base) }, factors,
+      skipped: candidates.filter(c => !c.ok).map(({ id, label, reason }) => ({ id, label, reason })) };
+  }
+
+  let jsPdfPromise = null;
   function loadJsPDF(options = {}) {
     if (options.JsPDF) return Promise.resolve(options.JsPDF);
     if (root.jspdf?.jsPDF) return Promise.resolve(root.jspdf.jsPDF);
     if (typeof document === 'undefined') return Promise.reject(new Error('jsPDF indisponible hors navigateur.'));
-    return new Promise((resolve, reject) => {
+    // Double-clic : une seule balise, une seule attente. Un échec n'est pas mémorisé.
+    jsPdfPromise ||= new Promise((resolve, reject) => {
       const script = document.createElement('script');
       script.src = 'assets/vendor/jspdf-4.2.1.umd.min.js';
       script.onload = () => (root.jspdf?.jsPDF ? resolve(root.jspdf.jsPDF) : reject(new Error('jsPDF introuvable après chargement.')));
       script.onerror = () => reject(new Error('Chargement de jsPDF impossible.'));
       document.head.append(script);
-    });
+    }).catch(error => { jsPdfPromise = null; throw error; });
+    return jsPdfPromise;
   }
 
   /**
@@ -373,6 +413,7 @@
     DEFAULT_SETTINGS,
     settings,
     analyze,
+    sensitivity,
     exportPDF,
     toEUR,
     pdfSafe

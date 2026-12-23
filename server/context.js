@@ -6,8 +6,10 @@ const DeliverableGate = require('../js/deliverableGate');
 const { createPortal, safePath } = require('./privatePortal');
 const { sendJson, readBody, writeJsonAtomic } = require('./http');
 const { migrateProject } = require('./projectSchema');
+const { STRUCTURE_DEFAULTS } = require('../js/costEstimate');
 
-const ROOT = fs.realpathSync(path.join(__dirname, '..'));
+// Forme native (casse réelle, noms longs) : c'est celle que server/static.js compare à chaque lecture.
+const ROOT = fs.realpathSync.native(path.join(__dirname, '..'));
 const PROJECTS = path.join(ROOT, 'projects');
 const portal = createPortal({ root: ROOT, projects: PROJECTS, send: sendJson, read: readBody });
 
@@ -174,8 +176,14 @@ const ESTIMATE_BOOLEANS = new Set(['vat', 'studies', 'exterior', 'land']);
 const ESTIMATE_NUMBERS = new Set(['version', 'perM2', 'annexWeight', 'grossShare', 'contingency', 'rangeLow', 'rangeHigh',
   'permitOther', 'blockPrice15', 'blockPrice20', 'blocksPerM2', 'blockWaste', 'tileWaste',
   'studiesLow', 'studiesHigh', 'exteriorLow', 'exteriorHigh', 'plotArea']);
+// Lot béton armé : mêmes clés que CostEstimate.STRUCTURE_DEFAULTS. L'éditeur les enregistre avec les autres
+// réglages ; les refuser bloquait tout enregistrement du projet après une modification de l'estimation.
+const structureSettingsValid = value => isRecord(value) && Object.entries(value).every(([key, item]) =>
+  Object.hasOwn(STRUCTURE_DEFAULTS, key) && (key === 'enabled' ? typeof item === 'boolean'
+    : Number.isFinite(item) && item >= (key === 'foundationLevel' ? -20 : 0) && item <= 1e9));
 function estimateSettingsValid(value) {
   return isRecord(value) && Object.entries(value).every(([key, item]) =>
+    (key === 'structure' && structureSettingsValid(item)) ||
     (ESTIMATE_TEXT.has(key) && typeof item === 'string' && /^[a-zA-Z0-9-]{1,20}$/.test(item)) ||
     (ESTIMATE_BOOLEANS.has(key) && typeof item === 'boolean') ||
     (ESTIMATE_NUMBERS.has(key) && ((key === 'perM2' && item === null) || (Number.isFinite(item) && item >= 0 && item <= 1e9))));

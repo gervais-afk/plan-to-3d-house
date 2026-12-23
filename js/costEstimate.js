@@ -62,7 +62,10 @@ const CostEstimate = (() => {
     douala: { label: 'Douala', k: 1.00, permit: { perM2: 2500 } },
     yaounde: { label: 'Yaoundé', k: 1.03, permit: { share: 0.01 } },
     bafoussam: { label: 'Bafoussam', k: 0.98, permit: null },
-    'buea-kribi': { label: 'Buea / Kribi', k: 1.04, permit: null },
+    buea: { label: 'Buea', k: 1.04, permit: null },
+    kribi: { label: 'Kribi', k: 1.04, permit: null },
+    // Ancien identifiant fusionné : conservé pour les projets déjà enregistrés, plus proposé dans les listes.
+    'buea-kribi': { label: 'Buea / Kribi', k: 1.04, permit: null, legacy: true },
     bamenda: { label: 'Bamenda', k: 1.06, permit: null },
     ngaoundere: { label: 'Ngaoundéré', k: 1.09, permit: null },
     garoua: { label: 'Garoua', k: 1.12, permit: null },
@@ -104,6 +107,7 @@ const CostEstimate = (() => {
     concreteWaste: 0.05, steelWaste: 0.10,
     concretePrice: 75000, ha12Price: 7800, ha10Price: 5400, stirrupPrice: 3500
   });
+  const STEEL_PRICE_KEYS = { 'ha-12': 'ha12Price', 'ha-10': 'ha10Price', 'ha-6': 'stirrupPrice', 'ha-8': 'stirrupPrice' };
   const STRUCTURE_SOURCE = 'Hypothèses BA/HA utilisateur — prix Cameroun à confirmer';
   const STRUCTURE_WARNINGS = Object.freeze([
     'Avant-métré seulement : sections, dosage 350 kg/m³, enrobage, ancrages et recouvrements à valider par un ingénieur structure et une étude de sol. Le dosage ne garantit pas une classe de résistance.',
@@ -137,11 +141,31 @@ const CostEstimate = (() => {
     return diameterMm ** 2 / 162;
   }
 
+  // Le graphe ne dépend que des axes, niveaux et types de murs : il est gardé par empreinte de ces seules
+  // données. Le comparateur et la sensibilité recalculent le même plan plusieurs fois par saisie.
+  const geometryCache = new Map();
+  const GEOMETRY_CACHE_SIZE = 8;
+  /** Graphe structurel du plan (résultat figé et partagé : ne pas le modifier). */
+  function structuralGeometry(project) {
+    const walls = Array.isArray(project?.walls) ? project.walls : [];
+    const id = JSON.stringify(walls.map(w => [w?.from, w?.to, w?.level, w?.type, w?.thick]));
+    let geometry = geometryCache.get(id);
+    if (geometry) geometryCache.delete(id); // remis en fin de liste : le plus ancien usage sort en premier
+    else {
+      geometry = computeStructuralGeometry(project);
+      for (const list of [geometry.spans, geometry.junctions]) { list.forEach(Object.freeze); Object.freeze(list); }
+      Object.freeze(geometry);
+      if (geometryCache.size >= GEOMETRY_CACHE_SIZE) geometryCache.delete(geometryCache.keys().next().value);
+    }
+    geometryCache.set(id, geometry);
+    return geometry;
+  }
+
   /** Graphe local par niveau : intersections T/X, segments superposés et doublons.
    * Tolérance métrique 1 µm pour les clés ; ne répare pas un plan mal raccordé.
    * O(n²), suffisant pour ce métré à la demande, pas destiné au rendu par frame.
    */
-  function structuralGeometry(project) {
+  function computeStructuralGeometry(project) {
     const cross = (a, b) => a[0] * b[1] - a[1] * b[0];
     const sub = (a, b) => [a[0] - b[0], a[1] - b[1]];
     const key = p => p.map(v => Math.round(v * 1e6)).join(',');
@@ -686,8 +710,11 @@ const CostEstimate = (() => {
     const rate = priceRange(s);
     const works = scale(rate, reference);
     const contingency = scale(works, s.contingency);
+    // TVA : seulement sur une référence publiée HT (même assiette que le calculateur public :
+    // travaux toiture comprise, imprévus, études et extérieurs ; jamais le terrain ni la taxe de permis).
+    const vatRate = s.vat && !s.perM2 && PROFILES[s.profile].ht ? VAT : 0;
     const permitRule = CITIES[s.city].permit;
-    const permit = permitRule?.perM2 ? reference * permitRule.perM2 : permitRule?.share ? works.mid * permitRule.share : s.permitOther;
+    const permit = permitRule?.perM2 ? reference * permitRule.perM2 : permitRule?.share ? works.mid / (1 + vatRate) * permitRule.share : s.permitOther;
     const fixed = value => ({ low: value, mid: value, high: value });
     const total = { low: works.low + contingency.low + permit, mid: works.mid + contingency.mid + permit, high: works.high + contingency.high + permit };
     const phases = buildPhases(works, s, q);
@@ -702,13 +729,21 @@ const CostEstimate = (() => {
     const tilePrice = s.tileFormat === '60x60' ? finite(mp.tile60Price, tile.price) : finite(mp.tile40Price, tile.price);
     const roofKeyMap = { dalle: 'roofDallePrice', aluzinc: 'roofAluzincPrice', galva: 'roofGalvaPrice', prelaquee: 'roofPrelaqueePrice' };
     const roofPrice = finite(mp[roofKeyMap[s.roofType]], roof.price);
-    const matSource = id => (mp[id] != null ? 'Mercuriale cabinet' : SPEC);
-    const row = (id, label, quantity, unit, unitPrice, source, sourced = true) => ({ id, label, quantity, unit, unitPrice, cost: quantity * unitPrice, source, sourced });
+    const tileKey = s.tileFormat === '60x60' ? 'tile60Price' : 'tile40Price';
+    // Origine du prix : mercuriale du cabinet, référence publiée, prix saisi dans le projet, ou hypothèse à confirmer.
+    const origin = (price, key, fallback, sourced) => mp[key] != null && price === mp[key] ? 'cabinet'
+      : price !== fallback ? 'saisi' : sourced ? 'reference' : 'hypothese';
+    const ORIGIN_SOURCE = { cabinet: 'Mercuriale cabinet', saisi: 'Prix saisi dans le projet' };
+    const row = (id, label, quantity, unit, unitPrice, source, sourced, key, fallback) => {
+      const priceOrigin = origin(unitPrice, key, fallback, sourced);
+      return { id, label, quantity, unit, unitPrice, cost: quantity * unitPrice, priceOrigin,
+        source: ORIGIN_SOURCE[priceOrigin] || source, sourced: sourced || priceOrigin === 'cabinet' };
+    };
     const materials = [
-      row('parpaing-20', 'Parpaings creux de 20 (murs extérieurs)', blocks(q.wall20), 'u', s.blockPrice20, mp.blockPrice20 != null ? 'Mercuriale cabinet' : SPEC),
-      row('parpaing-15', 'Parpaings de 15 (cloisons)', blocks(q.wall15), 'u', s.blockPrice15, mp.blockPrice15 != null ? 'Mercuriale cabinet' : 'Bativel'),
-      row('carrelage', `${tile.label} (surface carrelée, chutes ${Math.round(s.tileWaste * 100)} %)`, Math.ceil(q.tiledArea * (1 + s.tileWaste) * 10) / 10, 'm²', tilePrice, matSource(s.tileFormat === '60x60' ? 'tile60Price' : 'tile40Price')),
-      row('couverture', `${roof.label} (surface couverte estimée)`, Math.ceil(q.roofArea * 10) / 10, 'm²', roofPrice, matSource(roofKeyMap[s.roofType]))
+      row('parpaing-20', 'Parpaings creux de 20 (murs extérieurs)', blocks(q.wall20), 'u', s.blockPrice20, SPEC, true, 'blockPrice20', DEFAULTS.blockPrice20),
+      row('parpaing-15', 'Parpaings de 15 (cloisons)', blocks(q.wall15), 'u', s.blockPrice15, 'Bativel', true, 'blockPrice15', DEFAULTS.blockPrice15),
+      row('carrelage', `${tile.label} (surface carrelée, chutes ${Math.round(s.tileWaste * 100)} %)`, Math.ceil(q.tiledArea * (1 + s.tileWaste) * 10) / 10, 'm²', tilePrice, SPEC, true, tileKey, tile.price),
+      row('couverture', `${roof.label} (surface couverte estimée)`, Math.ceil(q.roofArea * 10) / 10, 'm²', roofPrice, SPEC, true, roofKeyMap[s.roofType], roof.price)
     ].filter(item => item.quantity > 0);
     const structure = reinforcedConcrete(project, s.structure);
     if (s.structure.enabled) {
@@ -720,12 +755,12 @@ const CostEstimate = (() => {
       for (const [id, label, volume] of concreteParts) {
         if (volume > 0) materials.push(row(`ba-${id}`,
           `BA/HA — ${label} — béton 350 kg/m³ (pertes ${Math.round(s.structure.concreteWaste * 100)} %, prévisionnel)`,
-          volume * (1 + s.structure.concreteWaste), 'm³', s.structure.concretePrice, STRUCTURE_SOURCE, false));
+          volume * (1 + s.structure.concreteWaste), 'm³', s.structure.concretePrice, STRUCTURE_SOURCE, false, 'concretePrice', STRUCTURE_DEFAULTS.concretePrice));
       }
       for (const steel of structure.steel) {
         if (steel.bars > 0) materials.push(row(steel.id,
           `BA/HA — HA ${steel.diameter}, barre de 12 m (chutes ${Math.round(s.structure.steelWaste * 100)} %, prévisionnel)`,
-          steel.bars, 'barre', steel.price, STRUCTURE_SOURCE, false));
+          steel.bars, 'barre', steel.price, STRUCTURE_SOURCE, false, STEEL_PRICE_KEYS[steel.id], STRUCTURE_DEFAULTS[STEEL_PRICE_KEYS[steel.id]]));
       }
     }
     materials.forEach(item => { item.count = item.quantity; }); // compatibilité avec l'ancien champ « count »
@@ -734,7 +769,7 @@ const CostEstimate = (() => {
     const vrd = project?.site && SV ? SV.computeQuantities(project.site, mp) : null;
     const effectivePlotArea = s.plotArea > 0 ? s.plotArea : (vrd?.plotArea || 0);
     const annexes = [];
-    if (s.studies) annexes.push({ id: 'etudes', label: 'Études, plans et dossiers techniques', low: s.studiesLow, high: s.studiesHigh });
+    if (s.studies) annexes.push({ id: 'etudes', label: `Études, plans et dossiers techniques${vatRate ? ' (TVA 19,25 % incluse)' : ''}`, low: s.studiesLow * (1 + vatRate), mid: (s.studiesLow + s.studiesHigh) / 2 * (1 + vatRate), high: s.studiesHigh * (1 + vatRate) });
     if (s.exterior) {
       if (vrd && vrd.totalCost > 0) {
         const parts = [`clôture ${Math.round(vrd.fenceLength)} ml`];
@@ -744,18 +779,19 @@ const CostEstimate = (() => {
           id: 'exterieurs',
           label: `VRD métrés sur parcelle (${parts.join(' · ')})`,
           low: vrd.lowCost,
+          mid: vrd.totalCost,
           high: vrd.highCost,
           vrdItems: vrd.items
         });
       } else {
-        annexes.push({ id: 'exterieurs', label: `Clôture, assainissement et extérieurs (${Math.round(s.exteriorLow * 100)} à ${Math.round(s.exteriorHigh * 100)} % des travaux)`, low: works.low * s.exteriorLow, high: works.high * s.exteriorHigh });
+        annexes.push({ id: 'exterieurs', label: `Clôture, assainissement et extérieurs (${Math.round(s.exteriorLow * 100)} à ${Math.round(s.exteriorHigh * 100)} % des travaux)`, low: works.low * s.exteriorLow, mid: works.mid * (s.exteriorLow + s.exteriorHigh) / 2, high: works.high * s.exteriorHigh });
       }
     }
     if (s.land && effectivePlotArea > 0) {
       const zone = LAND[s.landZone];
-      annexes.push({ id: 'terrain', label: `Terrain : ${Math.round(effectivePlotArea)} m² en ${zone.label.toLowerCase()} (${zone.low.toLocaleString('fr-FR')} à ${zone.high.toLocaleString('fr-FR')} FCFA/m²)`, low: effectivePlotArea * zone.low, high: effectivePlotArea * zone.high });
+      annexes.push({ id: 'terrain', label: `Terrain : ${Math.round(effectivePlotArea)} m² en ${zone.label.toLowerCase()} (${zone.low.toLocaleString('fr-FR')} à ${zone.high.toLocaleString('fr-FR')} FCFA/m²)`, low: effectivePlotArea * zone.low, mid: effectivePlotArea * (zone.low + zone.high) / 2, high: effectivePlotArea * zone.high });
     }
-    const overall = annexes.length ? { low: total.low + annexes.reduce((sum, a) => sum + a.low, 0), high: total.high + annexes.reduce((sum, a) => sum + a.high, 0) } : null;
+    const overall = annexes.length ? { low: total.low + annexes.reduce((sum, a) => sum + a.low, 0), mid: total.mid + annexes.reduce((sum, a) => sum + a.mid, 0), high: total.high + annexes.reduce((sum, a) => sum + a.high, 0) } : null;
 
     // Surface habitable nette (au nu intérieur, sous-escalier exclu) : conforme Loi Carrez.
     const habitableNet = Math.round(q.habitableNet * 10) / 10;
@@ -791,7 +827,9 @@ const CostEstimate = (() => {
   /** Bordereau d'achats au format CSV (séparateur « ; », décimales à virgule) pour un tableur ou une quincaillerie. */
   function bordereauCSV(result, projectName = 'Projet') {
     const cell = value => {
-      const text = typeof value === 'number' ? String(Math.round(value * 100) / 100).replace('.', ',') : String(value ?? '');
+      let text = typeof value === 'number' ? String(Math.round(value * 100) / 100).replace('.', ',') : String(value ?? '');
+      // Un nom de projet commençant par = + - @ serait exécuté comme formule à l'ouverture du tableur.
+      if (typeof value !== 'number' && /^\s*[=+\-@]/.test(text)) text = `'${text}`;
       return /[;"\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
     };
     const lines = [

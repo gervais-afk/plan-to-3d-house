@@ -21,6 +21,7 @@ const BioclimaticAudit = (() => {
 
   function detectCityKey(project) {
     const estCity = String(project?.estimate?.city || '').toLowerCase().trim();
+    if (estCity === 'buea' || estCity === 'kribi') return 'buea-kribi'; // même zone climatique
     if (estCity && CITIES[estCity]) return estCity;
     const raw = String(project?.meta?.location || project?.config?.city || estCity || 'douala').toLowerCase();
     if (/maroua|extr[êe]me-nord/.test(raw)) return 'maroua';

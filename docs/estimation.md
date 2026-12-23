@@ -40,6 +40,29 @@ await DevisPdf.exportPDF(project, estimate, { cabinet, save: false });
 DevisPdf.buildModel(project, estimate, { cabinet }); // modèle testable sans PDF
 ```
 
+## Règles communes avec le calculateur public
+
+`js/calculatorBridge.js` est la seule table de correspondance entre le calculateur public et l'atelier (`moy` ↔ `moyen`, `prelaque` ↔ `prelaquee`, `peri` ↔ `peripherie`…). Dans *Estimation FCFA → Estimation d'un prospect*, collez le lien reçu : les réglages sont repris, les surfaces déclarées sont comparées au plan, et ce qui ne peut pas être repris est signalé. *Copier le lien de ce projet* fait l'inverse.
+
+- **Toiture : comprise dans le prix au m²** (règle par défaut, des deux côtés). Son prix au m² n'est affiché qu'en repère et ne s'ajoute pas au total.
+  Pour rétablir l'ancien calcul du calculateur public, où la toiture s'ajoutait au total et à la TVA, mettez `roofMode: "ajoutee"` dans son `config.js` (`"incluse"` par défaut), puis redéployez. L'atelier n'a pas ce réglage : dans ce mode, les deux totaux ne concordent plus dès qu'une toiture est choisie.
+- **TVA 19,25 %** : sur travaux (toiture comprise), imprévus, études et extérieurs ; jamais sur le terrain ni la taxe de permis. Dans l'atelier, seulement pour une référence publiée hors taxes.
+- **Permis à Yaoundé** : 1 % des travaux **hors taxes**.
+- **Écart connu** : les valeurs centrales sont identiques, pas les fourchettes. Le public applique −10 % / +15 % au total ; l'atelier additionne la fourchette publiée de chaque poste.
+
+`tests/public-calculator-parity.test.cjs` compare les deux moteurs. Après toute modification de `moteur.js`, recopiez-le dans `tests/fixtures/public-calculator/`.
+
+## Outils de décision (`js/estimateDecisionSupport.js`)
+
+- **Éco / Standard / Premium** (`compareTiers`) : un standing publié par gamme, écart au Standard en montant et en %. Une gamme absente de la référence est indiquée comme telle.
+- **Trésorerie de chantier** (`cashflow`) : courbe en S des cinq tranches, permis au démarrage, imprévus répartis ; le dernier point est égal à l'enveloppe. **La durée et l'enchaînement des tranches sont des hypothèses**, à caler sur le planning de l'entreprise.
+- **Indice de confiance** (`confidence`) : part du montant du bordereau par origine du prix (mercuriale du cabinet, référence publiée, saisie, hypothèse). Il mesure la traçabilité, pas l'exactitude.
+- **Sensibilité à ±10 %** (`PromoterAnalysis.sensitivity`) : béton, acier, foncier, prix de vente, occupation ; un seul facteur varie à la fois.
+
+## Feuille des demandes (Google Sheets)
+
+`docs/apps-script/celluleSure.js` contient la fonction à coller dans le projet Apps Script pour qu'une saisie de visiteur ne devienne jamais une formule. Colonnes P (lien WhatsApp) et Q (statut de relance) exclues ; protections anti-spam existantes inchangées.
+
 ## Avant-métré Béton armé & HA
 
 `CostEstimate.estimate(project, { structure: { … } })` ajoute les postes BA/HA

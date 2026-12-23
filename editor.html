@@ -239,7 +239,8 @@
   <dialog id="dlg-estimate" class="ed-dialog ed-estimate" aria-labelledby="dlg-estimate-title">
     <h3 id="dlg-estimate-title">Métré et estimation — Cameroun (FCFA)</h3>
     <p class="ed-note">Quantités calculées depuis le plan ; prix indicatifs sourcés, modifiables. Ce n’est ni un devis ni un engagement de prix.</p>
-    <div id="est-summary-strip" class="ed-est-summary" aria-live="polite"></div>
+    <div id="est-summary-strip" class="ed-est-summary"></div>
+    <p id="est-live" class="ed-sr-only" role="status" aria-live="polite"></p>
     <div class="ed-est-tabs" role="tablist" aria-label="Sections de l’estimation">
       <button type="button" role="tab" id="est-tab-works" data-est-tab="works" aria-controls="est-panel-works" aria-selected="true">Métré &amp; Travaux</button>
       <button type="button" role="tab" id="est-tab-phases" data-est-tab="phases" aria-controls="est-panel-phases" aria-selected="false" tabindex="-1">Phasage &amp; Achats</button>
@@ -249,6 +250,14 @@
       <form id="est-form">
       <section id="est-panel-works" class="ed-est-panel" role="tabpanel" aria-labelledby="est-tab-works">
         <div class="ed-est-form">
+          <fieldset class="ed-est-group"><legend>Estimation d’un prospect</legend>
+            <div class="ed-field"><label for="est-link">Lien du calculateur public</label><input id="est-link" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Collez le lien reçu sur WhatsApp" aria-describedby="est-link-status"></div>
+            <div class="ed-row ed-est-link-actions">
+              <button type="button" id="est-link-import">Reprendre ces réglages</button>
+              <button type="button" id="est-link-copy">Copier le lien de ce projet</button>
+            </div>
+            <p id="est-link-status" class="ed-note" role="status"></p>
+          </fieldset>
           <fieldset class="ed-est-group"><legend>Prix au m²</legend>
             <div class="ed-field"><label for="est-profile">Référence de prix</label><select id="est-profile" name="profile"></select></div>
             <div class="ed-field"><label for="est-standing">Standing</label><select id="est-standing" name="standing"></select></div>
@@ -272,8 +281,8 @@
             <div class="ed-field"><label for="est-landZone">Situation</label><select id="est-landZone" name="landZone"></select></div>
           </fieldset>
         </div>
-        <div id="est-result" aria-live="polite"></div>
-        <section id="est-decision-support" class="ed-est-group" aria-label="Repères de décision budgétaire" aria-live="polite"></section>
+        <div id="est-result"></div>
+        <section id="est-decision-support" class="ed-est-group" aria-label="Repères de décision budgétaire"></section>
       </section>
 
       <section id="est-panel-phases" class="ed-est-panel" role="tabpanel" aria-labelledby="est-tab-phases" hidden>
@@ -284,6 +293,9 @@
             <div class="ed-field"><label for="est-tileFormat">Carrelage</label><select id="est-tileFormat" name="tileFormat"></select></div>
             <div class="ed-field"><label for="est-tileWaste">Chutes de carrelage (%)</label><input id="est-tileWaste" name="tileWaste" type="number" min="0" max="50" step="1" data-percent></div>
             <div class="ed-field"><label for="est-roofType">Couverture</label><select id="est-roofType" name="roofType"></select></div>
+          </fieldset>
+          <fieldset class="ed-est-group"><legend>Trésorerie de chantier</legend>
+            <div class="ed-field"><label for="est-duration">Durée du chantier (mois)</label><input id="est-duration" type="number" min="2" max="60" step="1" inputmode="numeric" placeholder="selon la surface"></div>
           </fieldset>
           <fieldset class="ed-est-group" id="est-mercuriale-box"><legend>Mercuriale personnalisée du cabinet (.cabinet/)</legend>
             <div class="ed-field"><label for="merc-blockPrice20">Agglo 20 (FCFA/u)</label><input id="merc-blockPrice20" data-merc="blockPrice20" type="number" min="0" step="5" placeholder="425"></div>
@@ -299,7 +311,7 @@
             </div>
           </fieldset>
         </div>
-        <div id="est-phases-result" aria-live="polite"></div>
+        <div id="est-phases-result"></div>
       </section>
     </form>
 
@@ -314,7 +326,7 @@
           <div class="ed-field"><label for="prom-soft">Études &amp; commercialisation (%)</label><input id="prom-soft" type="number" min="0" max="40" step="1" value="10" inputmode="numeric"></div>
           <div class="ed-field"><label for="prom-land">Foncier total si hors estimation (FCFA)</label><input id="prom-land" type="number" min="0" step="500000" value="0" inputmode="numeric"></div>
         </div>
-        <div id="est-promoter-result" aria-live="polite"></div>
+        <div id="est-promoter-result"></div>
       </div>
     </section>
     </div>
@@ -787,6 +799,7 @@
   <script src="js/projectLoader.js"></script>
   <script src="assets/vendor/pdf.min.js"></script>
   <script src="js/costEstimate.js"></script>
+  <script src="js/calculatorBridge.js"></script>
   <script src="js/estimateDecisionSupport.js"></script>
   <script src="js/xlsxExport.js"></script>
   <script src="js/devisPdf.js"></script>

@@ -11,11 +11,9 @@
   const C = CostEstimate;
   const fmt = C.formatXAF;
   const num = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 });
-  const escape = value => String(value).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   const options = (select, entries) => select.replaceChildren(...entries.map(([value, label]) => new Option(label, value)));
 
   options($('est-profile'), Object.entries(C.PROFILES).map(([id, p]) => [id, p.label]));
-  options($('est-city'), Object.entries(C.CITIES).map(([id, c]) => [id, c.label]));
   options($('est-tileFormat'), Object.entries(C.TILES).map(([id, t]) => [id, `${t.label} — ${fmt(t.price)}/m²`]));
   options($('est-roofType'), Object.entries(C.ROOFS).map(([id, r]) => [id, `${r.label} — ${fmt(r.price)}/m²`]));
   options($('est-landZone'), Object.entries(C.LAND).map(([id, z]) => [id, `${z.label} (${num.format(z.low)} à ${num.format(z.high)} FCFA/m²)`]));
@@ -72,6 +70,8 @@
 
   function fill(s) {
     const profile = C.PROFILES[s.profile];
+    // L'ancien identifiant « Buea / Kribi » n'apparaît que pour un projet qui l'utilise déjà.
+    options($('est-city'), Object.entries(C.CITIES).filter(([id, c]) => !c.legacy || id === s.city).map(([id, c]) => [id, c.label]));
     options($('est-standing'), Object.entries(profile.standings).map(([id, st]) => [id, standingLabel(profile, st)]));
     for (const input of formEl.elements) {
       if (!input.name) continue;
@@ -104,20 +104,61 @@
     return C.settings(next);
   }
 
+  /** Élément DOM : h('td', { class: 'x' }, 'texte', enfant). Le texte n'est jamais interprété comme du HTML. */
+  function h(tag, attributes, ...children) {
+    const element = document.createElement(tag);
+    for (const [name, value] of Object.entries(attributes || {})) if (value !== false && value != null) element.setAttribute(name, value);
+    element.append(...children.flat().filter(child => child !== null && child !== undefined && child !== false));
+    return element;
+  }
+  const note = (...children) => h('p', { class: 'ed-note' }, ...children);
+  const warn = text => h('p', { class: 'ed-note warn' }, text);
+  const pair = (term, ...value) => h('div', null, h('dt', null, term), h('dd', null, ...value));
+  const amounts = (low, high) => [h('td', null, fmt(low)), h('td', null, fmt(high))];
+  const amountRow = (label, low, high) => h('tr', null, h('th', { scope: 'row' }, label), amounts(low, high));
+  const eurRow = (low, high) => h('tr', null, h('th', { scope: 'row' }, h('small', null, `Équivalent EUR (parité fixe ${PARITY})`)),
+    h('td', null, h('small', null, C.formatEUR(low))), h('td', null, h('small', null, C.formatEUR(high))));
+  const table = (headings, body, foot) => h('table', { class: 'ed-est-table' },
+    headings && h('thead', null, h('tr', null, headings.map(label => h('th', { scope: 'col' }, label)))),
+    h('tbody', null, body), foot && h('tfoot', null, foot));
+  const PARITY = String(C.EUR_PARITY_XAF).replace('.', ',');
+  const signed = value => `${value > 0 ? '+' : value < 0 ? '−' : ''}${fmt(Math.abs(value))}`;
+  const signedPct = value => `${value > 0 ? '+' : value < 0 ? '−' : ''}${num.format(Math.abs(value))} %`;
+
+  const bare = (value, format = fmt) => format(value).replace(/\s*FCFA$/, ''); // l'unité est dans l'en-tête
+
+  // Une seule annonce par recalcul, une fois la saisie posée : les tableaux et les chiffres animés restent muets.
+  let announceTimer = 0;
+  function announce(text) {
+    clearTimeout(announceTimer);
+    announceTimer = setTimeout(() => { const live = $('est-live'); if (live) live.textContent = text; }, 500);
+  }
+
+  let kpis = null;
   function renderSummary(e) {
     const strip = $('est-summary-strip');
     if (!strip) return;
     if (!e.reference || e.reference <= 0) {
-      strip.innerHTML = '<div class="ed-est-kpi"><span>Enveloppe indicative</span><strong>Tracez au moins une pièce pour calculer</strong></div>';
+      kpis = null;
+      strip.replaceChildren(h('div', { class: 'ed-est-kpi' }, h('span', null, 'Enveloppe indicative'), h('strong', null, 'Tracez au moins une pièce pour calculer')));
+      announce('Tracez au moins une pièce pour calculer l’enveloppe.');
       return;
     }
-    const eurText = typeof C.formatEUR === 'function'
-      ? `${C.formatEUR(e.total.low)} à ${C.formatEUR(e.total.high)}`
-      : 'Parité fixe 655,957';
-    strip.innerHTML = `
-      <div class="ed-est-kpi"><span>Surface de référence</span><strong>${num.format(e.reference)} m² (${num.format(e.quantities.habitable)} m² hab.)</strong></div>
-      <div class="ed-est-kpi"><span>Travaux estimés (FCFA)</span><strong>${fmt(e.total.low)} à ${fmt(e.total.high)}</strong></div>
-      <div class="ed-est-kpi"><span>Équivalent EUR (fixe)</span><strong>${eurText}</strong></div>`;
+    if (!kpis || !strip.contains(kpis.low)) {
+      const value = () => h('b', { class: 'ed-est-count' });
+      kpis = { reference: value(), habitable: value(), low: value(), high: value(), eurLow: value(), eurHigh: value() };
+      const kpi = (label, ...parts) => h('div', { class: 'ed-est-kpi' }, h('span', null, label), h('strong', null, ...parts));
+      strip.replaceChildren(
+        kpi('Surface de référence', kpis.reference, ' m² (', kpis.habitable, ' m² hab.)'),
+        kpi('Travaux estimés (FCFA)', kpis.low, ' à ', kpis.high),
+        kpi('Équivalent EUR (fixe)', kpis.eurLow, ' à ', kpis.eurHigh));
+    }
+    const area = v => num.format(v);
+    for (const [key, value, format] of [['reference', e.reference, area], ['habitable', e.quantities.habitable, area],
+      ['low', e.total.low, fmt], ['high', e.total.high, fmt], ['eurLow', e.total.low, C.formatEUR], ['eurHigh', e.total.high, C.formatEUR]]) {
+      if (window.Motion?.count) Motion.count(kpis[key], value, format); else kpis[key].textContent = format(value);
+    }
+    announce(`Enveloppe travaux : ${fmt(e.total.low)} à ${fmt(e.total.high)}, soit ${C.formatEUR(e.total.low)} à ${C.formatEUR(e.total.high)}.`);
   }
 
   function appendTextElement(parent, tag, text, className) {
@@ -166,6 +207,16 @@
       appendTextElement(host, 'p', comparison.reason, 'ed-note');
     }
 
+    if (settings?.perM2 == null) {
+      appendTextElement(host, 'h4', 'Comparer Éco, Standard et Premium');
+      host.append(table(['Gamme', 'Médiane (FCFA)', 'Écart au Standard'], support.compareTiers(plan, settings).map(tier => tier.available
+        ? h('tr', { class: tier.selected && 'is-current' },
+          h('th', { scope: 'row' }, tier.label, h('small', null, ` ${tier.standingLabel}${tier.selected ? ' · choix actuel' : ''}`)),
+          h('td', null, bare(tier.total.mid)),
+          h('td', null, tier.id === 'standard' ? 'Référence' : [bare(tier.delta, signed), h('small', { class: 'ed-est-sub' }, signedPct(tier.deltaPct))]))
+        : h('tr', null, h('th', { scope: 'row' }, tier.label), h('td', { colspan: 2 }, tier.reason)))));
+    }
+
     if (report.drivers.length) {
       appendTextElement(host, 'h4', 'Postes les plus sensibles');
       const list = document.createElement('ul');
@@ -195,65 +246,140 @@
     const e = C.estimate(plan, settings);
     const q = e.quantities;
     const m2 = value => `${num.format(value)} m²`;
-    const range = (low, high) => `<td>${fmt(low)}</td><td>${fmt(high)}</td>`;
-    const rows = e.lots.map(lot => `<tr><th scope="row">${escape(lot.label)}</th>${range(lot.low, lot.high)}</tr>`).join('');
-    const phaseRows = (e.phases || []).map(p => `<tr><th scope="row">${p.step}. ${escape(p.label)} <small>(${num.format(p.sharePct)} % — ${escape(p.milestone)})</small></th>${range(p.low, p.high)}</tr>`).join('');
-    const annexRows = e.annexes.map(a => `<tr><th scope="row">${escape(a.label)}</th>${range(a.low, a.high)}</tr>`).join('');
     renderSummary(e);
     renderDecisionSupport(plan, settings);
 
+    const worksHost = $('est-result'), phasesHost = $('est-phases-result');
     if (q.habitable + q.annexes <= 0) {
-      $('est-result').innerHTML = '<p class="ed-note warn">Tracez d’abord des pièces : la surface de référence est nulle.</p>';
-      if ($('est-phases-result')) $('est-phases-result').innerHTML = '<p class="ed-note warn">Tracez d’abord des pièces pour afficher le phasage et le bordereau d’achats.</p>';
+      worksHost.replaceChildren(warn('Tracez d’abord des pièces : la surface de référence est nulle.'));
+      phasesHost?.replaceChildren(warn('Tracez d’abord des pièces pour afficher le phasage et le bordereau d’achats.'));
       renderPromoter(e);
       return;
     }
 
-    $('est-result').innerHTML = `<h4>Métré du plan</h4>
-      <dl class="ed-est-quantities">
-        <div><dt>Surface habitable</dt><dd>${m2(q.habitable)}</dd></div>
-        <div><dt>Annexes (porche, terrasse…)</dt><dd>${m2(q.annexes)}</dd></div>
-        <div><dt>Surface de référence</dt><dd>${m2(e.reference)}</dd></div>
-        <div><dt>Murs extérieurs / cloisons</dt><dd>${num.format(q.extLength)} m / ${num.format(q.intLength)} m</dd></div>
-        <div><dt>Maçonnerie nette</dt><dd>${m2(q.wall20 + q.wall15)}</dd></div>
-        <div><dt>Ouvertures</dt><dd>${q.doors} portes · ${q.windows + q.bays} fenêtres et baies</dd></div>
-      </dl>
-      <h4>Estimation des travaux (${fmt(e.rate.low)} à ${fmt(e.rate.high)}/m²)</h4>
-      <p class="ed-note">${escape(e.rate.label)}</p>
-      <table class="ed-est-table">
-        <thead><tr><th scope="col">Poste</th><th scope="col">Bas</th><th scope="col">Haut</th></tr></thead>
-        <tbody>${rows}</tbody>
-        <tfoot>
-          <tr><th scope="row">Enveloppe travaux</th>${range(e.total.low, e.total.high)}</tr>
-          ${typeof C.formatEUR === 'function' ? `<tr><th scope="row"><small>Équivalent EUR (parité fixe 655,957)</small></th><td><small>${C.formatEUR(e.total.low)}</small></td><td><small>${C.formatEUR(e.total.high)}</small></td></tr>` : ''}
-        </tfoot>
-      </table>
-      ${e.overall ? `<h4>Budget global</h4>
-      <table class="ed-est-table">
-        <tbody>${annexRows}</tbody>
-        <tfoot>
-          <tr><th scope="row">Budget global du projet</th>${range(e.overall.low, e.overall.high)}</tr>
-          ${typeof C.formatEUR === 'function' ? `<tr><th scope="row"><small>Équivalent EUR (parité fixe 655,957)</small></th><td><small>${C.formatEUR(e.overall.low)}</small></td><td><small>${C.formatEUR(e.overall.high)}</small></td></tr>` : ''}
-        </tfoot>
-      </table>` : ''}
-      <p class="ed-note">${escape(e.excluded)}</p>`;
+    worksHost.replaceChildren(...[
+      h('h4', null, 'Métré du plan'),
+      h('dl', { class: 'ed-est-quantities' },
+        pair('Surface habitable', m2(q.habitable)),
+        pair('Annexes (porche, terrasse…)', m2(q.annexes)),
+        pair('Surface de référence', m2(e.reference)),
+        pair('Murs extérieurs / cloisons', `${num.format(q.extLength)} m / ${num.format(q.intLength)} m`),
+        pair('Maçonnerie nette', m2(q.wall20 + q.wall15)),
+        pair('Ouvertures', `${q.doors} portes · ${q.windows + q.bays} fenêtres et baies`)),
+      h('h4', null, `Estimation des travaux (${fmt(e.rate.low)} à ${fmt(e.rate.high)}/m²)`),
+      note(e.rate.label),
+      table(['Poste', 'Bas', 'Haut'], e.lots.map(lot => amountRow(lot.label, lot.low, lot.high)),
+        [amountRow('Enveloppe travaux', e.total.low, e.total.high), eurRow(e.total.low, e.total.high)]),
+      ...(e.overall ? [h('h4', null, 'Budget global'), table(null, e.annexes.map(a => amountRow(a.label, a.low, a.high)),
+        [amountRow('Budget global du projet', e.overall.low, e.overall.high), eurRow(e.overall.low, e.overall.high)])] : []),
+      note(e.excluded)
+    ]);
 
-    const phasesHost = $('est-phases-result');
     if (phasesHost) {
-      phasesHost.innerHTML = `
-        ${phaseRows ? `<h4>Phasage chantier par tranches (hors imprévus et permis)</h4>
-        <table class="ed-est-table">
-          <thead><tr><th scope="col">Étape et jalon</th><th scope="col">Bas</th><th scope="col">Haut</th></tr></thead>
-          <tbody>${phaseRows}</tbody>
-        </table>` : ''}
-        <h4>Bordereau d’achats (chutes comprises)</h4>
-        <ul class="ed-est-materials">${e.materials.map(item => `<li><span>${escape(item.label)} : <strong class="tabular">${num.format(item.quantity)} ${item.unit === 'u' ? 'u' : escape(item.unit)}</strong> × <span class="tabular">${num.format(item.unitPrice)} FCFA</span> <small>(${escape(item.source)})</small></span><strong class="tabular">${fmt(item.cost)}</strong></li>`).join('')}</ul>
-        <p class="ed-note">Le bordereau est un repère d’achat déjà compris dans le gros œuvre : il ne s’ajoute pas au total.</p>
-        <p class="ed-note">Sources : ${C.SOURCES.map(s => s.url ? `<a href="${escape(s.url)}" target="_blank" rel="noopener noreferrer">${escape(s.label)}</a>` : escape(s.label)).join(' · ')}</p>`;
+      phasesHost.replaceChildren(
+        h('h4', null, 'Phasage chantier par tranches (hors imprévus et permis)'),
+        table(['Étape et jalon', 'Bas', 'Haut'], (e.phases || []).map(p =>
+          amountRow(h('span', null, `${p.step}. ${p.label} `, h('small', null, `(${num.format(p.sharePct)} % — ${p.milestone})`)), p.low, p.high))),
+        ...renderCashflow(e),
+        h('h4', null, 'Bordereau d’achats (chutes comprises)'),
+        h('ul', { class: 'ed-est-materials' }, e.materials.map(item => h('li', null,
+          h('span', null, `${item.label} : `, h('strong', { class: 'tabular' }, `${num.format(item.quantity)} ${item.unit}`), ' × ',
+            h('span', { class: 'tabular' }, `${num.format(item.unitPrice)} FCFA`), ' ', h('small', null, `(${item.source})`)),
+          h('strong', { class: 'tabular' }, fmt(item.cost))))),
+        ...renderConfidence(e),
+        note('Le bordereau est un repère d’achat déjà compris dans le gros œuvre : il ne s’ajoute pas au total.'),
+        note('Sources : ', C.SOURCES.flatMap((s, i) => [i ? ' · ' : null,
+          s.url ? h('a', { href: s.url, target: '_blank', rel: 'noopener noreferrer' }, s.label) : s.label])));
     }
 
     renderPromoter(e);
-    window.Motion?.pop($('est-result').querySelectorAll('tfoot td')); // l'enveloppe recalculée apparaît
+    window.Motion?.pop(worksHost.querySelectorAll('tfoot td')); // l'enveloppe recalculée apparaît
+  }
+
+  /** Origine des prix : ce qui est tracé et ce qui reste à confirmer. */
+  function renderConfidence(e) {
+    const support = window.EstimateDecisionSupport;
+    if (!support?.confidence) return [];
+    const parts = support.confidence(e).filter(part => part.count);
+    return [h('h4', null, 'Indice de confiance des prix'),
+      h('dl', { class: 'ed-est-quantities' }, parts.map(part => pair(part.label, `${num.format(part.sharePct)} %`,
+        h('small', { class: 'ed-est-sub' }, `${part.count} poste${part.count > 1 ? 's' : ''} · ${fmt(part.cost)}`)))),
+      note('Part du montant du bordereau selon l’origine du prix. L’indice mesure la traçabilité, pas l’exactitude : une hypothèse reste à confirmer auprès d’un fournisseur.')];
+  }
+
+  const SVG = 'http://www.w3.org/2000/svg';
+  const svg = (tag, attributes, text) => {
+    const element = document.createElementNS(SVG, tag);
+    for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+    if (text !== undefined) element.textContent = text;
+    return element;
+  };
+  const millions = value => num.format(value / 1e6);
+  let chartObserver = null;
+
+  /** Courbe en S de trésorerie : dépense cumulée médiane, fourchette bas-haut en fond, tableau équivalent. */
+  function renderCashflow(e) {
+    const support = window.EstimateDecisionSupport;
+    if (!support?.cashflow) return [];
+    const flow = support.cashflow(e, { months: parseFloat($('est-duration')?.value) });
+    const readout = h('p', { class: 'ed-est-readout tabular' });
+    const chart = svg('svg', { class: 'ed-est-chart', role: 'img', tabindex: '0',
+      'aria-label': `Courbe de trésorerie sur ${flow.months} mois, de ${fmt(flow.points[0].mid)} à ${fmt(e.total.mid)}. Flèches gauche et droite pour lire chaque mois ; tableau ci-dessous.` });
+    const show = index => {
+      const p = flow.points[index];
+      readout.replaceChildren(h('strong', null, `${fmt(p.mid)} engagés`), ` à la fin du mois ${p.month} · ${num.format(e.total.mid > 0 ? p.mid / e.total.mid * 100 : 0)} % · fourchette ${fmt(p.low)} à ${fmt(p.high)}`);
+    };
+    let active = flow.peak.month, place = () => {};
+    const select = index => { active = Math.max(0, Math.min(flow.months, index)); show(active); place(active); };
+
+    function draw() {
+      const width = Math.max(260, Math.round(chart.getBoundingClientRect().width)), height = 220;
+      const box = { left: 44, right: 14, top: 14, bottom: 30 };
+      const top = Math.max(1, e.total.high);
+      const unit = 10 ** Math.floor(Math.log10(top / 4));
+      const tick = [1, 2, 5, 10].map(k => k * unit).find(k => top / k <= 5);
+      const x = m => box.left + m / flow.months * (width - box.left - box.right);
+      const y = v => height - box.bottom - v / top * (height - box.top - box.bottom);
+      const path = (key, points) => points.map(p => `${x(p.month).toFixed(1)},${y(p[key]).toFixed(1)}`).join('L');
+      chart.setAttribute('viewBox', `0 0 ${width} ${height}`);
+      const nodes = [];
+      for (let v = 0; v <= top; v += tick) nodes.push(svg('line', { class: 'grid', x1: box.left, x2: width - box.right, y1: y(v), y2: y(v) }),
+        svg('text', { x: box.left - 6, y: y(v) + 4, 'text-anchor': 'end' }, millions(v)));
+      const every = Math.ceil(flow.months / Math.max(2, Math.floor((width - box.left) / 46)));
+      for (let m = 0; m <= flow.months; m += every) nodes.push(svg('text', { x: x(m), y: height - 10, 'text-anchor': 'middle' }, m ? `M${m}` : 'Début'));
+      nodes.push(svg('path', { class: 'band', d: `M${path('low', flow.points)}L${path('high', [...flow.points].reverse())}Z` }),
+        svg('path', { class: 'curve', d: `M${path('mid', flow.points)}` }));
+      const hair = svg('line', { class: 'hair', y1: box.top, y2: height - box.bottom }), dot = svg('circle', { class: 'dot', r: 5 });
+      chart.replaceChildren(...nodes, hair, dot);
+      place = index => {
+        const p = flow.points[index];
+        hair.setAttribute('x1', x(index)); hair.setAttribute('x2', x(index));
+        dot.setAttribute('cx', x(index)); dot.setAttribute('cy', y(p.mid));
+      };
+      chart.onpointermove = chart.onpointerdown = event => {
+        const rect = chart.getBoundingClientRect();
+        select(Math.round(((event.clientX - rect.left) * width / rect.width - box.left) / (width - box.left - box.right) * flow.months));
+      };
+      place(active);
+    }
+    chart.onkeydown = event => {
+      const move = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+      if (!move) return;
+      event.preventDefault();
+      select(active + move);
+      announce(readout.textContent);
+    };
+    // Le panneau est masqué au calcul : on trace à la largeur réelle dès qu'il s'affiche, puis à chaque redimensionnement.
+    chartObserver?.disconnect();
+    chartObserver = new ResizeObserver(entries => { if (entries[0].contentRect.width > 0) draw(); });
+    chartObserver.observe(chart);
+    show(active);
+
+    return [h('h4', null, 'Trésorerie de chantier (dépense cumulée, millions de FCFA)'), readout, chart,
+      note(`Trait : médiane ; fond : fourchette basse à haute. Mois le plus lourd : M${flow.peak.month}, environ ${fmt(flow.peak.spend)}. ${flow.automatic
+        ? `Durée indicative tirée de la surface (${flow.range[0]} à ${flow.range[1]} mois)` : 'Durée saisie'} ; enchaînement des tranches supposé, à caler sur le planning de l’entreprise. Permis au démarrage, imprévus répartis.`),
+      h('details', { class: 'ed-est-details' }, h('summary', null, 'Voir le tableau mois par mois'),
+        table(['Mois', 'Dépense du mois', 'Cumul médian'], flow.points.map(p => h('tr', null, h('th', { scope: 'row' }, p.month ? `Mois ${p.month}` : 'Démarrage'), h('td', null, fmt(p.spend)), h('td', null, fmt(p.mid))))))];
   }
 
   const tabButtons = Array.from(dialog.querySelectorAll('[data-est-tab]'));
@@ -262,6 +388,17 @@
     phases: $('est-panel-phases'),
     promoter: $('est-panel-promoter')
   };
+
+  // Filet unique qui glisse sous l'onglet actif (position et largeur lues dans le DOM, animées en CSS).
+  const tabList = dialog.querySelector('.ed-est-tabs');
+  function moveTabIndicator() {
+    const tab = tabButtons.find(btn => btn.getAttribute('aria-selected') === 'true');
+    if (!tab?.offsetWidth) return;
+    tabList.style.setProperty('--tab-x', `${tab.offsetLeft}px`);
+    tabList.style.setProperty('--tab-w', tab.offsetWidth / 100);
+    tabList.classList.add('has-indicator');
+  }
+  new ResizeObserver(moveTabIndicator).observe(tabList);
 
   function setEstTab(name) {
     const target = tabPanels[name] ? name : 'works';
@@ -273,6 +410,7 @@
     Object.entries(tabPanels).forEach(([key, panel]) => {
       if (panel) panel.hidden = key !== target;
     });
+    moveTabIndicator();
   }
 
   tabButtons.forEach((btn, idx) => {
@@ -308,21 +446,55 @@
     if (!out || typeof PromoterAnalysis === 'undefined') return;
     const e = estimate || C.estimate(project(), E.S.p.estimate);
     if (!e.reference || e.reference <= 0) {
-      out.innerHTML = '<p class="ed-note">Tracez des pièces pour simuler la rentabilité du programme.</p>';
+      out.replaceChildren(note('Tracez des pièces pour simuler la rentabilité du programme.'));
       return;
     }
-    const a = PromoterAnalysis.analyze({ ...project(), estimate: E.S.p.estimate }, { estimate: e, promoter: readPromoterSettings() });
-    const eur = v => (typeof C.formatEUR === 'function' ? C.formatEUR(v) : `${PromoterAnalysis.toEUR(v)} EUR`);
-    out.innerHTML = `
-      <dl class="ed-est-quantities">
-        <div><dt>Surface vendable totale (${a.program.units} u.)</dt><dd>${num.format(a.program.totalSellableArea)} m²</dd></div>
-        <div><dt>Prix de revient médian</dt><dd>${fmt(a.costs.totalMid)} <small>(${eur(a.costs.totalMid)})</small></dd></div>
-        <div><dt>Chiffre d’affaires VEFA</dt><dd>${fmt(a.sale.revenue)} <small>(${eur(a.sale.revenue)})</small></dd></div>
-        <div><dt>Marge nette médiane</dt><dd>${fmt(a.sale.marginMid)} (${num.format(a.sale.marginRateMid)} %)</dd></div>
-        <div><dt>Point mort pré-vente</dt><dd>${a.sale.breakEvenPct != null ? `${num.format(a.sale.breakEvenPct)} % (${a.sale.breakEvenUnits}/${a.program.units} u.)` : '—'}</dd></div>
-        <div><dt>Rendement locatif brut / net</dt><dd>${num.format(a.rental.grossYieldPct)} % / ${num.format(a.rental.netYieldPct)} %${a.rental.paybackYears != null ? ` · retour ${num.format(a.rental.paybackYears)} ans` : ''}</dd></div>
-      </dl>
-      <p class="ed-note">${escape(a.disclaimer)}</p>`;
+    const snap = { ...project(), estimate: E.S.p.estimate }, input = { estimate: e, promoter: readPromoterSettings() };
+    const a = PromoterAnalysis.analyze(snap, input);
+    const withEur = value => [`${fmt(value)} `, h('small', null, `(${C.formatEUR(value)})`)];
+    out.replaceChildren(
+      h('dl', { class: 'ed-est-quantities' },
+        pair(`Surface vendable totale (${a.program.units} u.)`, `${num.format(a.program.totalSellableArea)} m²`),
+        pair('Prix de revient médian', ...withEur(a.costs.totalMid)),
+        pair('Chiffre d’affaires VEFA', ...withEur(a.sale.revenue)),
+        pair('Marge nette médiane', `${fmt(a.sale.marginMid)} (${num.format(a.sale.marginRateMid)} %)`),
+        pair('Point mort pré-vente', a.sale.breakEvenPct != null ? `${num.format(a.sale.breakEvenPct)} % (${a.sale.breakEvenUnits}/${a.program.units} u.)` : '—'),
+        pair('Rendement locatif brut / net', `${num.format(a.rental.grossYieldPct)} % / ${num.format(a.rental.netYieldPct)} %${a.rental.paybackYears != null ? ` · retour ${num.format(a.rental.paybackYears)} ans` : ''}`)),
+      ...renderSensitivity(PromoterAnalysis.sensitivity(snap, input)),
+      note(a.disclaimer));
+  }
+
+  /** Effet de ±10 % sur la marge et le rendement, du plus fort au plus faible. */
+  function renderSensitivity(s) {
+    const points = value => `${value > 0 ? '+' : value < 0 ? '−' : ''}${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 }).format(Math.abs(value))} pt`;
+    const cell = r => h('td', null, signed(r.deltaMargin), h('small', { class: 'ed-est-sub' }, `rendement ${points(r.deltaYield)}`));
+    const pct = Math.round(s.step * 100);
+    return [h('h4', null, `Sensibilité à ±${pct} % : marge et rendement net`),
+      table(['Hypothèse', `−${pct} %`, `+${pct} %`], s.factors.map(f => h('tr', null,
+        h('th', { scope: 'row' }, f.label, f.note && h('small', { class: 'ed-est-sub' }, f.note)), cell(f.down), cell(f.up)))),
+      note(`Une seule hypothèse varie à la fois. Marge médiane de départ : ${fmt(s.base.margin)}.${s.skipped.length ? ` Non testé : ${s.skipped.map(x => `${x.label.toLowerCase()} (${x.reason})`).join(', ')}.` : ''}`)];
+  }
+
+  // --- Pont avec le calculateur public ---------------------------------------------------------
+  function importPublicLink() {
+    const status = $('est-link-status'), input = $('est-link');
+    let parsed;
+    try { parsed = CalculatorBridge.parseLink(input.value); }
+    catch (error) { input.setAttribute('aria-invalid', 'true'); Motion.error(status, error.message, input); input.focus(); return; }
+    input.removeAttribute('aria-invalid');
+    E.commit();
+    E.S.p.estimate = C.settings({ ...current(), ...parsed.settings });
+    E.refreshPanel();
+    fill(current());
+    render();
+    const q = C.quantities(project());
+    Motion.success(status, `Réglages repris. Prospect : ${num.format(parsed.surfaces.habitable)} m² habitables et ${num.format(parsed.surfaces.annexes)} m² d’annexes ; plan : ${num.format(q.habitable)} et ${num.format(q.annexes)} m². ${parsed.warnings.join(' ')}`.trim());
+  }
+  async function copyPublicLink() {
+    const q = C.quantities(project());
+    const link = CalculatorBridge.buildLink(current(), { habitable: q.habitable, annexes: q.annexes, levels: q.levels });
+    try { await navigator.clipboard.writeText(link); Motion.success($('est-link-status'), 'Lien du calculateur public copié. Il contient les surfaces et les options de cette estimation.'); }
+    catch { $('est-link').value = link; $('est-link').select(); Motion.swap($('est-link-status'), 'Copie automatique indisponible : le lien est sélectionné, copiez-le.'); }
   }
 
   function apply() {
@@ -397,6 +569,8 @@
   if ($('est-xlsx')) $('est-xlsx').onclick = () => { void downloadXLSX(); };
   if ($('est-devis-pdf')) $('est-devis-pdf').onclick = () => { void downloadDevisPdf(); };
   if ($('est-promoter-pdf')) $('est-promoter-pdf').onclick = () => { void downloadPromoterPdf(); };
+  if ($('est-link-import')) $('est-link-import').onclick = importPublicLink;
+  if ($('est-link-copy')) $('est-link-copy').onclick = () => { void copyPublicLink(); };
   $('est-close').onclick = () => dialog.close();
   if ($('merc-save')) $('merc-save').onclick = () => { void saveCabinetMercuriale(false); };
   if ($('merc-reset')) $('merc-reset').onclick = () => { void saveCabinetMercuriale(true); };

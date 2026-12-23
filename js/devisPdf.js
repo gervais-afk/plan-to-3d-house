@@ -447,17 +447,19 @@
     return { pages };
   }
 
+  let jsPdfPromise = null; // une seule balise même en cas de double-clic ; un échec n'est pas mémorisé
   function loadJsPDF(options = {}) {
     if (options.JsPDF) return Promise.resolve(options.JsPDF);
     if (root.jspdf?.jsPDF) return Promise.resolve(root.jspdf.jsPDF);
     if (typeof document === 'undefined') return Promise.reject(new Error('jsPDF indisponible hors navigateur.'));
-    return new Promise((resolve, reject) => {
+    jsPdfPromise ||= new Promise((resolve, reject) => {
       const script = document.createElement('script');
       script.src = 'assets/vendor/jspdf-4.2.1.umd.min.js';
       script.onload = () => (root.jspdf?.jsPDF ? resolve(root.jspdf.jsPDF) : reject(new Error('jsPDF introuvable après chargement.')));
       script.onerror = () => reject(new Error('Chargement de jsPDF impossible.'));
       document.head.append(script);
-    });
+    }).catch(error => { jsPdfPromise = null; throw error; });
+    return jsPdfPromise;
   }
 
   async function exportPDF(project, estimate = null, options = {}) {
