@@ -9,6 +9,12 @@
  */
 const EditorExport = (() => {
   const LH = typeof LevelHeights !== 'undefined' ? LevelHeights : typeof require === 'function' ? require('./levelHeights.js') : null;
+  /** Cotes relevées et contrôle de l'échelle : sans eux, un plan vérifié sur 2 cotes ne le serait plus après rechargement. */
+  const scaleProof = pi => ({
+    ...(Array.isArray(pi.references) && pi.references.length ? { references: pi.references } : {}),
+    ...(pi.controlCheck ? { controlCheck: pi.controlCheck } : {})
+  });
+
   /**
    * @param {object} deps
    * @param deps.S              état de l'éditeur (S.p, S.extras, S.keepExtras)
@@ -87,7 +93,7 @@ const EditorExport = (() => {
       }
       if (p.estimate && typeof CostEstimate !== 'undefined') out.estimate = CostEstimate.projectSettings(out, p.estimate);
       const pi = p.config.planImage;
-      if (pi && pi.url) out.config.planImage = { url: pi.url.startsWith('data:') ? '' : pi.url, pxPerMeter: pi.pxPerMeter, originPx: pi.originPx, calibrated: !!pi.calibrated };
+      if (pi && pi.url) out.config.planImage = { url: pi.url.startsWith('data:') ? '' : pi.url, pxPerMeter: pi.pxPerMeter, originPx: pi.originPx, calibrated: !!pi.calibrated, ...scaleProof(pi) };
       if (p.config.planImages && typeof p.config.planImages === 'object') {
         const cleaned = {};
         for (const [lvl, entry] of Object.entries(p.config.planImages)) {
@@ -97,6 +103,7 @@ const EditorExport = (() => {
             pxPerMeter: entry.pxPerMeter,
             originPx: entry.originPx,
             calibrated: !!entry.calibrated,
+            ...scaleProof(entry),
             ...(entry.sourcePage ? { sourcePage: entry.sourcePage } : {}),
             ...(entry.sourceName ? { sourceName: entry.sourceName } : {})
           };

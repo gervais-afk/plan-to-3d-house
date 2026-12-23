@@ -1088,6 +1088,8 @@ const PdfVectorExtract = (() => {
           kind: 'area',
           blocking: true,
           reason: `« ${z.label.name} » : surface du contour ${geomArea} m² ≠ surface inscrite ${declared} m².`,
+          declaredArea: declared,
+          roomName: z.label.name,
           coords: { at }
         });
       }

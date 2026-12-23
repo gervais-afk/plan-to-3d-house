@@ -450,3 +450,49 @@ test('Barre d’état, menus déroulants, clic personnalisé et calibrage / mesu
   ed.click(3, 3);
   assert.equal(S.p.columns.length, colsBefore + 1, 'sans blocage, l’outil colonne s’exécute');
 });
+
+test('double cote : deux cotes concordantes affinent l’échelle, deux cotes contradictoires la laissent et alertent', () => {
+  const ed = openEditor({ meta: { name: 'Cotes' }, config: {}, walls: [], rooms: [] }, { inputDom: true });
+  ed.sandbox.PlanHomography = PlanHomography;
+  const S = ed.api.S, images = [];
+  ed.sandbox.Image = class { constructor() { images.push(this); this.width = 1000; this.height = 800; } set src(_) {} };
+  S.p.config.planImage = { url: 'projects/x/plan.png', pxPerMeter: 50, originPx: [500, 400], calibrated: false };
+  ed.api.loadProject(plain(S.p));
+  images.at(-1).onload();
+  const pi = () => S.p.config.planImage;
+  const dimension = (tool, from, to, meters) => {
+    ed.api.setTool(tool);
+    ed.sandbox.prompt = () => String(meters);
+    ed.click(...from);
+    ed.click(...to);
+  };
+  dimension('calibrate', [0, 0], [4, 0], 4);
+  assert.equal(pi().pxPerMeter, 50);
+  assert.equal(pi().references.length, 1);
+  const bar = ed.byId.get('ed-scale-cal');
+  assert.match(bar.textContent, /1 cote, à contrôler/);
+
+  bar.click();
+  assert.equal(S.tool, 'verify-scale', 'la barre d’état propose la 2ᵉ cote');
+  dimension('verify-scale', [0, 0], [0, 4], 3.98);
+  assert.equal(pi().references.length, 2);
+  assert.ok(pi().pxPerMeter > 50 && pi().pxPerMeter < 50.26, `échelle entre les deux cotes : ${pi().pxPerMeter}`);
+  assert.match(bar.textContent, /2 cotes/);
+  const saved = ed.api.toProjectJson ? ed.api.toProjectJson().config.planImage : null;
+  if (saved) assert.equal(saved.references.length, 2);
+
+  const before = pi().pxPerMeter;
+  dimension('verify-scale', [0, 0], [0, 4], 3);
+  assert.equal(pi().controlCheck.alert, true);
+  assert.match(pi().controlCheck.message, /étiré/);
+  assert.equal(pi().pxPerMeter, before);
+  assert.match(bar.textContent, /contradictoires/);
+});
+
+test('revue : « Voir sur le plan » centre réellement la vue sur le point', () => {
+  const ed = openEditor({ meta: { name: 'Vue' }, config: {}, walls: [], rooms: [] });
+  ed.api.focusWorldPoint(12, -7, 95);
+  const v = ed.api.S.view, rect = ed.byId.get('ed-canvas').getBoundingClientRect();
+  assert.ok(Math.abs(v.ox + 12 * v.scale - rect.width / 2) < 1e-6);
+  assert.ok(Math.abs(v.oy - 7 * v.scale - rect.height / 2) < 1e-6);
+});

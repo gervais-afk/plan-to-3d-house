@@ -171,10 +171,11 @@ const AITopology = (() => {
    * - auto-intersection d'arêtes non adjacentes,
    * - surface nulle ou dégénérée (< 0,01 m²).
    */
-  function checkRoomPolygons(rooms, errors, warnings, rejectedRooms) {
+  function checkRoomPolygons(rooms, errors, warnings, rejectedRooms, issues = []) {
     const cleaned = [];
     const reject = (r, label, reason) => {
       errors.push(`Pièce « ${label} » : ${reason}`);
+      issues.push({ code: 'room-polygon', message: errors[errors.length - 1], label, sourceIndex: r.sourceIndex });
       if (rejectedRooms) rejectedRooms.push({ sourceIndex: r.sourceIndex, label, reason });
     };
 
@@ -359,7 +360,7 @@ const AITopology = (() => {
     return inside * cell * cell;
   }
 
-  function checkGlobalCoverage(walls, rooms, errors, warnings) {
+  function checkGlobalCoverage(walls, rooms, errors, warnings, issues = []) {
     if (!walls.length || !rooms.length) return;
 
     const xs = [], zs = [];
@@ -380,8 +381,10 @@ const AITopology = (() => {
 
     if (ratio < 0.60) {
       errors.push(`Couverture insuffisante : Σ pièces / emprise = ${(ratio * 100).toFixed(0)} % (minimum 60 %). Pièces manquantes ou mal délimitées.`);
+      issues.push({ code: 'coverage-low', message: errors[errors.length - 1] });
     } else if (ratio > 1.05) {
       errors.push(`Chevauchement de pièces : Σ pièces / emprise = ${(ratio * 100).toFixed(0)} % (maximum 105 %). Surfaces comptées en double.`);
+      issues.push({ code: 'coverage-high', message: errors[errors.length - 1] });
     } else if (ratio < 0.75) {
       warnings.push(`Couverture modérée : ${(ratio * 100).toFixed(0)} % de l'emprise. Espaces non affectés probables (circulations, murs épais).`);
     }
@@ -400,7 +403,7 @@ const AITopology = (() => {
    * Tolérance : 15 cm — le milieu du mur doit être à moins de 15 cm
    * d'une arête de pièce ou à l'intérieur d'une pièce.
    */
-  function checkWallRoomAdjacency(walls, rooms, errors, warnings) {
+  function checkWallRoomAdjacency(walls, rooms, errors, warnings, issues = [], isolated = []) {
     const extWalls = walls.filter(w => w.kind === 'ext');
     const tolerance = 0.15;
     let isolatedCount = 0;
@@ -424,13 +427,14 @@ const AITopology = (() => {
         if (pointInPolygon(pts, mid[0], mid[1])) { adjacent = true; break; }
       }
 
-      if (!adjacent) isolatedCount++;
+      if (!adjacent) { isolatedCount++; isolated.push(w.sourceIndex); }
     }
 
     if (isolatedCount > 0) {
       const msg = `${isolatedCount} mur(s) extérieur(s) non adjacent(s) à une pièce close — possibles hallucinations (lignes de cote, bruit de scan).`;
       if (isolatedCount > extWalls.length * 0.3) {
         errors.push(msg);
+        issues.push({ code: 'walls-isolated', message: msg });
       } else {
         warnings.push(msg);
       }
@@ -462,7 +466,7 @@ const AITopology = (() => {
    *   { walls, rooms, openings, columns, scale: { px_per_meter, reference } }
    * @param {number} [ppm] — pixels par mètre (prioritaire sur aiOutput.scale)
    * @returns {{ valid: boolean, score: number, errors: string[], warnings: string[],
-   *             cleanedGeometry: object|null, rejectedRooms: Array, removedWalls: Array,
+   *             issues: Array<{ code, message }>, isolatedWalls: number[], cleanedGeometry: object|null, rejectedRooms: Array, removedWalls: Array,
    *             adjustedWalls: Array<{ sourceIndex, a, b }> }} adjustedWalls : murs prolongés ou raccourcis (mètres)
    */
   function validate(aiOutput, ppm) {
@@ -471,6 +475,8 @@ const AITopology = (() => {
     const rejectedRooms = [];
     const removedWalls = [];
     const adjustedWalls = [];
+    const issues = [];
+    const isolatedWalls = [];
 
     // Résolution de l'échelle : paramètre explicite > champ IA
     const pxPerMeter = ppm || (aiOutput && aiOutput.scale && aiOutput.scale.px_per_meter) || 0;
@@ -479,6 +485,8 @@ const AITopology = (() => {
         valid: false, score: 0,
         errors: ['Échelle introuvable : calibrez d\'abord le plan sur une cote réelle (touche K) avant de lancer la lecture IA.'],
         warnings: [],
+        issues,
+        isolatedWalls,
         cleanedGeometry: null,
         rejectedRooms,
         removedWalls,
@@ -490,16 +498,16 @@ const AITopology = (() => {
     const m = toMeters(aiOutput, pxPerMeter);
 
     // 1. Validité géométrique des polygones (auto-intersections, surfaces nulles)
-    const cleanedRooms = checkRoomPolygons(m.rooms, errors, warnings, rejectedRooms);
+    const cleanedRooms = checkRoomPolygons(m.rooms, errors, warnings, rejectedRooms, issues);
 
     // 2. Doublons de murs
     const cleanedWalls = checkWallOverlaps(m.walls, errors, warnings, removedWalls, adjustedWalls);
 
     // 3. Emprise globale
-    checkGlobalCoverage(cleanedWalls, cleanedRooms, errors, warnings);
+    checkGlobalCoverage(cleanedWalls, cleanedRooms, errors, warnings, issues);
 
     // 4. Adjacence murs / pièces
-    checkWallRoomAdjacency(cleanedWalls, cleanedRooms, errors, warnings);
+    checkWallRoomAdjacency(cleanedWalls, cleanedRooms, errors, warnings, issues, isolatedWalls);
 
     // 5. Score de confiance
     const score = computeScore(errors, warnings, cleanedRooms, cleanedWalls);
@@ -509,6 +517,8 @@ const AITopology = (() => {
       score,
       errors,
       warnings,
+      issues,
+      isolatedWalls,
       cleanedGeometry: {
         walls: cleanedWalls,
         rooms: cleanedRooms,

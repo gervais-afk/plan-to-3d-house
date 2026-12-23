@@ -343,10 +343,10 @@ const EditorInput = (() => {
       if (edScaleCal) {
         const ok = !!(pi && pi.calibrated === true && Number.isFinite(pi.pxPerMeter) && pi.pxPerMeter > 0);
         edScaleCal.textContent = ok
-          ? `Échelle calibrée · ${pi.pxPerMeter.toFixed(1)} px/m ✓`
+          ? `Échelle calibrée · ${pi.pxPerMeter.toFixed(1)} px/m ${pi.controlCheck?.alert ? '· cotes contradictoires' : pi.controlCheck?.ok ? '· 2 cotes ✓' : '· 1 cote, à contrôler'}`
           : (S.planImg ? 'Échelle : à calibrer (K)' : 'Aucun plan importé');
-        edScaleCal.classList.toggle('is-calibrated', ok);
-        edScaleCal.classList.toggle('is-warn', !ok && !!S.planImg);
+        edScaleCal.classList.toggle('is-calibrated', ok && !pi.controlCheck?.alert);
+        edScaleCal.classList.toggle('is-warn', !!S.planImg && (!ok || !!pi.controlCheck?.alert));
       }
       if (edOpacityWrap && edQuickOpacity) {
         edOpacityWrap.hidden = !S.planImg;
@@ -355,6 +355,13 @@ const EditorInput = (() => {
     }
     edScaleCal?.addEventListener('click', () => {
       if (!S.planImg) { $('file-plan')?.click(); return; }
+      // Une cote posée : la suivante est la cote de contrôle. Deux cotes posées : on recommence le calage.
+      const pi = S.p?.config?.planImage;
+      if (pi?.calibrated && !pi.controlCheck) {
+        setTool('verify-scale');
+        toast('Cliquez les deux extrémités d’une 2ᵉ cote connue, de préférence perpendiculaire à la première.');
+        return;
+      }
       setTool('calibrate');
       toast('Cliquez deux extrémités d’une cote connue sur le plan (K)');
     });

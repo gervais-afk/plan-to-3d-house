@@ -33,7 +33,7 @@ const ScriptManifest = (() => {
       'assets/vendor/three/three.min.js',
       ...js(['furniture2d', 'doorGeometry', 'architectCopilot', 'autoFurnish', 'editorLive3d', 'confirmDialog', 'editorGeometry', 'editorTour', 'editorDiagnostic', 'editorLoad', 'editorExport', 'editorSave', 'editorHistory', 'editorSpatial', 'editorDraw', 'editorPanelProject', 'editorPanelInspect', 'editorPanelLibrary', 'editorInput']),
       // Éditeur puis ses extensions (elles s'appuient sur window.EditorAPI)
-      ...js(['editor', 'planCleanup', 'aiTopology', 'planProposalReview', 'editorAI', 'editorEstimate', 'editorStudioTools',
+      ...js(['editor', 'planCleanup', 'aiTopology', 'planCorrection', 'planProposalReview', 'editorAI', 'editorEstimate', 'editorStudioTools',
         'editorAdvanced', 'editorPremium'])
     ],
     // Chargés en `defer` après l'analyse de la page.
