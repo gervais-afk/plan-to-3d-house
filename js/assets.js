@@ -48,8 +48,7 @@ class AssetLibrary {
       if (!o.isMesh) return;
       o.castShadow = true;
       o.receiveShadow = true;
-      // Pipeline linéaire du projet : textures lues telles quelles
-      ['map', 'emissiveMap'].forEach(k => { if (o.material[k]) o.material[k].encoding = THREE.LinearEncoding; });
+      // Couleurs codées en sRGB (norme glTF, posée par GLTFLoader) : lues en linéaire, elles sortaient délavées
       o.material = o.material.clone();
       o.material.aoMap = null; // pas d'uv2 après fusion
       // Vitres de cadre déclarées opaques dans certains fichiers : on les rend translucides

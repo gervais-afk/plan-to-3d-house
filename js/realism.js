@@ -264,6 +264,127 @@
     this._atmoDirty = true;
     this.applyAtmosphere();
     this.setQuality(this.ecoMode ? 'eco' : 'high');
+    this.renderer.shadowMap.autoUpdate = false; // décidé image par image, voir refreshShadows
+    this.scene.onBeforeRender = (renderer, scene, camera) => {
+      this.selectLights(camera);
+      this.refreshShadows();
+    };
+    this.watchContext();
+  };
+
+  // ---------------------------------------------------------------------------
+  // COÛT DU RENDU : lampes utiles seulement, ombres recalculées sur changement
+  // ---------------------------------------------------------------------------
+  /** Lampes actives au plus quand on est dans une pièce. */
+  const INDOOR_LIGHTS = 8;
+
+  /**
+   * Une lampe éteinte coûte autant qu'une lampe allumée dans le shader : on masque les éteintes et, à l'intérieur,
+   * on ne garde que les plus proches de l'œil. Leur nombre reste constant d'une pièce à l'autre (le changer
+   * recompile les matériaux) et la dernière retenue s'efface en fondu avant de céder sa place.
+   */
+  P.selectLights = function (camera) {
+    const lamps = [...(this.roomLights || []), ...(this.windowBounceLights || [])];
+    const lit = lamps.filter(l => l.userData.lit > 0);
+    lamps.forEach(l => { l.visible = false; });
+    const eye = camera.position;
+    // Un étage d'écart compte double : ses lampes sont derrière une dalle
+    const distance = l => Math.hypot(l.position.x - eye.x, 2 * (l.position.y - eye.y), l.position.z - eye.z);
+    const sorted = lit.map(light => ({ light, d: distance(light) })).sort((a, b) => a.d - b.d);
+    const crowded = this.ceilingsVisible && sorted.length > INDOOR_LIGHTS;
+    const edge = crowded ? sorted[INDOOR_LIGHTS].d : Infinity;
+    (crowded ? sorted.slice(0, INDOOR_LIGHTS) : sorted).forEach(({ light, d }) => {
+      light.visible = true;
+      light.intensity = light.userData.lit * Math.min(1, edge - d);
+    });
+  };
+
+  /**
+   * Compile d'avance les matériaux pour chaque nombre de lampes possible (aucune, intérieur, toutes) : sinon la
+   * première entrée dans une pièce figerait l'image. Un matériau à la fois, pendant les temps morts : la première
+   * ouverture (aucun shader en cache) ne se bloque pas non plus.
+   */
+  P.warmLights = function () {
+    const lamps = [...(this.roomLights || []), ...(this.windowBounceLights || [])];
+    if (!lamps.length || !this.renderer.compile) return;
+    const others = [], meshes = new Map();
+    this.scene.traverse(o => {
+      if (o.isLight && !lamps.includes(o)) others.push(o);
+      if (o.isMesh && o.material && o.material.lights !== false) [].concat(o.material).forEach(m => { if (!meshes.has(m)) meshes.set(m, o); });
+    });
+    const counts = [...new Set([Math.min(INDOOR_LIGHTS, lamps.length), Math.min(INDOOR_LIGHTS, this.roomLights.length), this.roomLights.length, 0])];
+    const jobs = counts.flatMap(count => [...meshes.values()].map(mesh => ({ count, mesh })));
+    const idle = window.requestIdleCallback ? fn => window.requestIdleCallback(fn, { timeout: 1000 }) : fn => setTimeout(fn, 16);
+    const next = () => {
+      const job = jobs.shift();
+      if (!job || this.contextLost) return;
+      // Scène réduite à un objet, avec les vraies lumières : rien n'est déplacé ni masqué dans la vraie
+      this.renderer.compile({
+        isScene: true, fog: this.scene.fog, environment: this.scene.environment, overrideMaterial: null,
+        traverseVisible: fn => [...others, ...lamps.slice(0, job.count)].forEach(fn),
+        traverse: fn => fn(job.mesh)
+      }, this.camera);
+      if (jobs.length) idle(next);
+    };
+    idle(next);
+  };
+
+  const mix = (h, v) => Math.imul(h ^ (v * 1e4 | 0), 16777619);
+
+  /** Empreintes de ce qui projette une ombre : `still` (maison, soleil, réglages) et `living` (arbres, personnages). */
+  P.shadowState = function () {
+    const sun = this.sunLight, moving = new Set([...(this.windGroups || []), ...(this.animatedPeople || []), ...(this.cloudGroups || []), ...(this.birdGroups || [])]);
+    const state = { still: 2166136261, living: 2166136261 };
+    [sun.position.x, sun.position.y, sun.position.z, sun.target.position.x, sun.target.position.y, sun.target.position.z, sun.shadow.mapSize.width, sun.castShadow ? 1 : 0]
+      .forEach(v => { state.still = mix(state.still, v); });
+    const visit = (object, key) => {
+      if (!object.visible) return;
+      if (moving.has(object)) key = 'living';
+      if (object.castShadow && object.geometry) {
+        let h = mix(state[key], object.id);
+        const e = object.matrixWorld.elements;
+        for (let i = 0; i < 16; i++) h = mix(h, e[i]);
+        h = mix(mix(h, object.geometry.id), object.geometry.attributes.position?.version || 0);
+        (Array.isArray(object.material) ? object.material : [object.material]).forEach(m => {
+          if (!m) return;
+          h = mix(mix(h, m.visible ? 1 : 0), m.version || 0);
+          if (m.clipShadows) (m.clippingPlanes || []).forEach(p => { h = mix(mix(mix(mix(h, p.normal.x), p.normal.y), p.normal.z), p.constant); });
+        });
+        state[key] = h;
+      }
+      object.children.forEach(child => visit(child, key));
+    };
+    visit(this.scene, 'still');
+    return state;
+  };
+
+  /** Ombres : aussitôt si la maison ou le soleil change ; au plus 30 fois par seconde pour les feuillages et personnages. */
+  P.refreshShadows = function () {
+    if (!this.renderer.shadowMap.enabled) { this._shadowState = null; return; }
+    const now = this.shadowState(), last = this._shadowState, t = this._windTime || 0;
+    if (last && now.still === last.still && (now.living === last.living || Math.abs(t - last.t) < 0.03)) return;
+    this._shadowState = { ...now, t };
+    this.renderer.shadowMap.needsUpdate = true;
+  };
+
+  /**
+   * Contexte graphique perdu (pilote redémarré, mémoire saturée) : three.js recrée ses textures au retour, mais
+   * pas ce qu'il a calculé sur la carte, c'est-à-dire l'environnement et les ombres.
+   */
+  P.watchContext = function () {
+    const canvas = this.renderer.domElement;
+    canvas.addEventListener('webglcontextlost', event => {
+      event.preventDefault();
+      this.contextLost = true;
+      this.onContextChange?.(true);
+    });
+    canvas.addEventListener('webglcontextrestored', () => {
+      this.contextLost = false;
+      this._shadowState = null;
+      if (this._envReady) this.setupEnvironment();
+      this._atmoDirty = true;
+      this.onContextChange?.(false);
+    });
   };
 
   // Plinthes + chambranles de portes
@@ -868,9 +989,10 @@
     // (intérieur de jour : diffuse modérée pour garder volumes et contrastes, lampes chaudes d'appoint)
     this.ambientLight.intensity = lerp(lerp(lerp(0.6, 0.32, k), 0.14, dayIn), 0.05, nk);
     this.fillLight.intensity = lerp(lerp(lerp(0.45, 0.3, k), 0.42, dayIn), 0.06, nk);
-    this.roomLights.forEach(l => { l.intensity = l.userData.base * Math.max(nk, 0.55 * dayIn); });
+    // Intensités voulues ; selectLights n'allume que les lampes utiles à la vue
+    this.roomLights.forEach(l => { l.intensity = l.userData.lit = l.userData.base * Math.max(nk, 0.55 * dayIn); });
     const bounceFactor = dayIn * k * (solar ? Math.max(0.25, solar.light) : 1);
-    (this.windowBounceLights || []).forEach(l => { l.intensity = l.userData.base * bounceFactor; });
+    (this.windowBounceLights || []).forEach(l => { l.intensity = l.userData.lit = l.userData.base * bounceFactor; });
     this.fixtureMaterial.emissiveIntensity = 0.15 + 1.9 * nk;
     (this.lampShadeMaterials || []).forEach(m => { m.emissiveIntensity = 0.05 + 1.2 * nk; });
     const envK = lerp(1, 0.12, nk) * k;

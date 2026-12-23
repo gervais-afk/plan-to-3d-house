@@ -72,11 +72,24 @@ window.startProjectViewer = () => {
   // Modèles glTF CC0 (si présents dans HOUSE_DATA.assets) : remplacent les volumes de repli
   // puis fusion du mobilier pour limiter les appels de dessin
   const assetsReady = houseScene.ecoMode
-    ? Promise.resolve(0).then(() => houseScene.mergeFurniture())
+    ? Promise.resolve(0).then(() => { houseScene.mergeFurniture(); houseScene.warmLights(); })
     : new AssetLibrary(houseScene).load().then(n => {
       if (n) console.info(`${n} modèles glTF chargés`);
       houseScene.mergeFurniture();
+      houseScene.warmLights();
     });
+
+  // Carte graphique interrompue : la visite reprend seule ; au-delà de 8 s, on propose de recharger
+  const viewerPaused = document.getElementById('viewer-paused');
+  let pausedTimer = 0;
+  houseScene.onContextChange = lost => {
+    clearTimeout(pausedTimer);
+    viewerPaused.hidden = !lost;
+    viewerPaused.lastElementChild.hidden = true;
+    if (!lost) return;
+    if (tourRecording) tourRecording.lost = tourRecording.stopRequested = true;
+    pausedTimer = setTimeout(() => { viewerPaused.lastElementChild.hidden = false; }, 8000);
+  };
 
   // Style du plan initial : rendu de présentation (Photoshop) ou plan encre
   const btnPlanStyle = document.getElementById('btn-plan-style');
@@ -2301,6 +2314,7 @@ window.startProjectViewer = () => {
         recorder.addEventListener('stop', async () => {
           try {
             const blob = new Blob(chunks, { type: recorder.mimeType || mimeType || 'video/webm' });
+            if (state.lost) throw new Error('la carte graphique s’est interrompue pendant la capture. Relancez l’export.');
             if (!blob.size) throw new Error('Aucune image vidéo n’a été capturée.');
             const actualMime = (blob.type || 'video/webm').split(';')[0];
             const id = `visite-cinematique-${new Date().toISOString().replace(/[-:.]/g, '')}`;
@@ -2353,7 +2367,7 @@ window.startProjectViewer = () => {
           scrollProgress = progress;
           houseScene.updateRealism(frameDt);
           scrollTour.update(progress, { dt: frameDt, smooth: true, dwell: true });
-          houseScene.setCeilingsVisible(houseScene.camera.position.y < 2.7 && houseScene.elevationProgress >= 0.99);
+          houseScene.setCeilingsVisible(eyeIndoors() && houseScene.elevationProgress >= 0.99);
           houseScene.render(frameDt);
           const elevation = Math.min(100, Math.round(Math.min(1, progress / HOUSE_DATA.config.elevationEnd) * 100));
           elevationPercentEl.textContent = `${elevation}%`;
@@ -2907,6 +2921,12 @@ window.startProjectViewer = () => {
     walkController.yaw+=diff*(1-Math.exp(-dt*9)); walkController.pitch=-.13; walkController.updateCameraRotation();
     if(t===end){walkController.start(pts[end],houseScene.stairLevel);walkController.yaw=-Math.PI/2;walkController.updateCameraRotation();climb=null;guidedAnnouncement.textContent='Arrivée au palier de l’étage.';}
   }
+  /** Œil à hauteur d'homme dans la maison, quel que soit l'étage. */
+  function eyeIndoors() {
+    const eye = houseScene.camera.position, level = LevelHeights.levelAt(HOUSE_DATA.config, eye.y);
+    return eye.y - LevelHeights.floorElevation(HOUSE_DATA.config, level) < 2.7
+      && (level === 0 || HOUSE_DATA.rooms.some(r => (Number(r.level) || 0) === level && roomContains(r, eye.x, eye.z)));
+  }
   let slowTime = 0;
   function animate() {
     requestAnimationFrame(animate);
@@ -2962,10 +2982,7 @@ window.startProjectViewer = () => {
     }
 
     // Plafonds seulement à hauteur d'homme : intérieur réaliste, maquette ouverte vue d'en haut
-    const eye = houseScene.camera.position, eyeLevel = LevelHeights.levelAt(HOUSE_DATA.config, eye.y);
-    const indoors = eye.y - LevelHeights.floorElevation(HOUSE_DATA.config, eyeLevel) < 2.7
-      && (eyeLevel === 0 || HOUSE_DATA.rooms.some(r => (Number(r.level) || 0) === eyeLevel && roomContains(r, eye.x, eye.z)));
-    houseScene.setCeilingsVisible(pinnedView?.ceilings ?? (indoors && houseScene.elevationProgress >= 0.99));
+    houseScene.setCeilingsVisible(pinnedView?.ceilings ?? (eyeIndoors() && houseScene.elevationProgress >= 0.99));
     // Entrer dans une pièce referme la vue éclatée : les étages reprennent leur place sous les pieds du visiteur
     if (houseScene.explodedTarget && !pinnedView && (currentMode === 'walk' || (activeRoom && activeRoom !== explodedFrom))) toggleExploded();
 

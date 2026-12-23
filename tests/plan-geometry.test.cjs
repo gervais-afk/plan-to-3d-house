@@ -72,7 +72,7 @@ function engine(project) {
   const context = { console, Math, JSON, Map, Set, setTimeout, performance: { now: () => clock.now }, addEventListener() {}, document: { addEventListener() {} } };
   context.window = context; context.self = context;
   vm.createContext(context);
-  for (const file of ['assets/vendor/three/three.min.js', 'js/levelHeights.js', 'js/houseDataCore.js', 'js/projectLoader.js', 'js/planGeometry.js', 'js/scene.js', 'js/walkController.js']) {
+  for (const file of ['assets/vendor/three/three.min.js', 'js/levelHeights.js', 'js/houseDataCore.js', 'js/projectLoader.js', 'js/planGeometry.js', 'js/scene.js', 'js/realism.js', 'js/walkController.js']) {
     vm.runInContext(fs.readFileSync(path.join(ROOT, file), 'utf8'), context, { filename: file });
   }
   const { THREE } = context;
@@ -259,4 +259,76 @@ test('Coupe : 1,20 m au-dessus du niveau choisi, murs et poteaux pochés, baies 
   assert.equal(scene.sectionCap, null);
   scene.toggleSectionCut();
   assert.equal(scene.sectionLevel, 1, 'réactivée au même niveau');
+});
+
+// ------------------------------------------------------------------------------------------------ coût du rendu
+test('Lampes : aucune de jour dehors, les 8 plus proches en intérieur, toutes de nuit vues de dehors', () => {
+  const { THREE, scene } = engine(tower);
+  const lamp = (x, y = 2.5) => { const l = new THREE.PointLight(); l.position.set(x, y, 0); l.userData = { base: 1, lit: 0 }; return l; };
+  scene.roomLights = Array.from({ length: 12 }, (_, i) => lamp(i * 2));
+  scene.windowBounceLights = [lamp(1), lamp(3)];
+  const camera = new THREE.PerspectiveCamera(), all = [...scene.roomLights, ...scene.windowBounceLights], on = () => all.filter(l => l.visible);
+  const pick = (x, y, inside) => { camera.position.set(x, y, 0); scene.ceilingsVisible = inside; scene.selectLights(camera); return on(); };
+  assert.equal(pick(0, 9, false).length, 0);
+  all.forEach(l => { l.userData.lit = 0.8; });
+  // Traversée : nombre constant (pas de recompilation) et aucune saute d'intensité
+  let before = null;
+  for (let x = 0; x <= 22; x += 0.02) {
+    assert.equal(pick(x, 1.6, true).length, 8);
+    const now = all.map(l => (l.visible ? l.intensity : 0));
+    if (before) now.forEach((v, i) => assert.ok(Math.abs(v - before[i]) < 0.05, 'fondu continu'));
+    before = now;
+  }
+  scene.windowBounceLights.forEach(l => { l.userData.lit = 0; });
+  const outside = pick(0, 9, false);
+  assert.equal(outside.length, 12);
+  assert.ok(outside.every(l => l.intensity === 0.8));
+});
+
+test('Ombres : recalculées si la maison, le soleil ou la coupe change, et à cadence réduite pour les feuillages', () => {
+  const { THREE, scene } = engine(tower);
+  const box = () => { const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial()); m.castShadow = true; scene.scene.add(m); return m; };
+  const wall = box(), tree = box(), lost = box();
+  scene.sunLight = new THREE.DirectionalLight(); scene.sunLight.castShadow = true;
+  scene.windGroups = [tree]; scene.animatedPeople = []; scene._windTime = 0;
+  scene.renderer = { shadowMap: { enabled: true, needsUpdate: false } };
+  const updated = () => { scene.scene.updateMatrixWorld(); scene.renderer.shadowMap.needsUpdate = false; scene.refreshShadows(); return scene.renderer.shadowMap.needsUpdate; };
+  assert.equal(updated(), true, 'première image');
+  assert.equal(updated(), false, 'rien ne bouge');
+  wall.position.y = 0.01; assert.equal(updated(), true, 'mur déplacé');
+  scene.sunLight.position.x += 0.01; assert.equal(updated(), true, 'soleil');
+  lost.visible = false; assert.equal(updated(), true, 'objet masqué');
+  wall.material.clipShadows = true; wall.material.clippingPlanes = [new THREE.Plane(new THREE.Vector3(0, -1, 0), 1.2)]; assert.equal(updated(), true, 'coupe');
+  wall.material.clippingPlanes[0].constant = 4.2; assert.equal(updated(), true, 'coupe déplacée');
+  tree.rotation.z = 0.01; scene._windTime = 0.017; assert.equal(updated(), false, 'feuillage : attend la prochaine échéance');
+  scene._windTime = 0.034; assert.equal(updated(), true, 'feuillage');
+  scene._shadowState = null; assert.equal(updated(), true, 'contexte rétabli');
+});
+
+test('Contexte graphique perdu : état signalé, environnement et ombres refaits au retour', () => {
+  const { scene } = engine(tower);
+  const on = {}, seen = [];
+  let environments = 0, prevented = false;
+  Object.assign(scene, { renderer: { domElement: { addEventListener: (name, fn) => { on[name] = fn; } } }, _envReady: true, _shadowState: {},
+    setupEnvironment() { environments++; }, onContextChange: lost => seen.push(lost) });
+  scene.watchContext();
+  on.webglcontextlost({ preventDefault() { prevented = true; } });
+  assert.equal(prevented, true, 'sans preventDefault, le navigateur ne rend jamais le contexte');
+  assert.equal(scene.contextLost, true);
+  on.webglcontextrestored();
+  assert.equal(scene.contextLost, false);
+  assert.equal(environments, 1); assert.equal(scene._shadowState, null); assert.equal(scene._atmoDirty, true);
+  assert.deepEqual(seen, [true, false]);
+});
+
+test('Modèles glTF : textures de couleur gardées en sRGB', () => {
+  const { THREE, scene, context } = engine(tower);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/assets.js'), 'utf8') + '\nthis.AssetLibrary = AssetLibrary;', context);
+  const map = new THREE.Texture(); map.encoding = THREE.sRGBEncoding;
+  const src = new THREE.Group().add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ map })));
+  const old = new THREE.Group(); old.userData.item = { x: 0, z: 0, w: 1, d: 1, h: 1 };
+  scene.furnitureMeshes = [old];
+  assert.equal(new context.AssetLibrary(scene).replace(old, src, {}), true);
+  let seen; scene.furnitureMeshes[0].traverse(o => { if (o.isMesh) seen = o.material.map; });
+  assert.equal(seen.encoding, THREE.sRGBEncoding);
 });
