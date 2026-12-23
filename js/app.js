@@ -2059,6 +2059,10 @@ window.startProjectViewer = () => {
     btnEcoMode.addEventListener('click', () => setEcoMode(!houseScene.ecoMode));
   }
 
+  // Changement de mode : la caméra glisse de la vue affichée à la nouvelle (js/scrollTour.js).
+  const cameraBlend = new CameraBlend();
+  const blendCamera = () => { if (motion.matches) cameraBlend.cancel(); else cameraBlend.begin(houseScene.camera); };
+
   // 2. Initialisation du contrôleur de visite au scroll
   const scrollTour = new ScrollTour(houseScene, (room) => {
     updateHUD(room);
@@ -2073,6 +2077,7 @@ window.startProjectViewer = () => {
   const minimap = new MiniMap(minimapCanvas, houseScene, (clickedRoom) => {
     // Si l'utilisateur clique sur une pièce de la minimap
     if (currentMode === 'walk') {
+      blendCamera();
       walkController.start(clickedRoom.center, clickedRoom.level);
     } else {
       // Trouver l'étape de scroll la plus proche de cette pièce
@@ -2104,6 +2109,7 @@ window.startProjectViewer = () => {
     climb = null;
     cinemaGlide = null;
     if (cinemaAutoPlay) setCinemaAutoPlay(false);
+    if (pinnedView || newMode !== currentMode) blendCamera();
     releaseView(false);
     currentMode = newMode;
     guidedActions.hidden = guidedAction.hidden = guideSelectLabel.hidden = currentMode === 'walk';
@@ -2111,8 +2117,10 @@ window.startProjectViewer = () => {
     hidePhotoOverlay();
 
     if (currentMode === 'walk') {
-      scrollTour.update(1.0); // S'assurer que les murs sont à 100%
+      // On continue dans la pièce visitée, en regardant du même côté ; depuis la vue d'ensemble, départ au porche.
+      const { x, z } = houseScene.camera.getWorldDirection(new THREE.Vector3());
       walkController.start(activeRoom?.center, activeRoom?.level);
+      if (activeRoom?.center && Math.hypot(x, z) > 0.2) { walkController.yaw = Math.atan2(-x, -z); walkController.updateCameraRotation(); }
       modeBadgeEl.textContent = 'Visite libre';
       modeBadgeEl.classList.add('is-fps');
       btnToggleMode.textContent = 'Revenir à la visite guidée';
@@ -2125,6 +2133,7 @@ window.startProjectViewer = () => {
       btnToggleMode.textContent = 'Visite libre (clavier)';
       fpsHelpEl.classList.add('hidden');
       document.body.style.overflow = 'auto';
+      syncedScrollTop = null; // la caméra a quitté le parcours : il faut l'y ramener même si la page n'a pas défilé
       updateFromScroll();
     }
   }
@@ -2135,6 +2144,7 @@ window.startProjectViewer = () => {
     if (cinemaAutoPlay) setCinemaAutoPlay(false);
     if (currentMode === 'walk') setMode('scroll');
     const hs = houseScene;
+    cameraBlend.cancel();
     pinnedView = pose;
     guidedActions.hidden = guidedAction.hidden = guideSelectLabel.hidden = true;
     guidedControls.classList.add('dock-free');
@@ -2161,7 +2171,7 @@ window.startProjectViewer = () => {
     guidedControls.classList.toggle('dock-free', currentMode === 'walk');
     resume.hidden = true;
     modeBadgeEl.textContent = 'Visite guidée';
-    if (update) updateFromScroll();
+    if (update) { blendCamera(); syncedScrollTop = null; updateFromScroll(); }
   }
 
   const variants = new ClientVariants(clientTools, PROJECT_SLUG, pinView, exportClientPDF);
@@ -2778,19 +2788,37 @@ window.startProjectViewer = () => {
     return progress > elevation && (point.room || (!hasRoomSteps && point.label) || i === lastWaypoint) ? [{ progress, label: point.label || 'Vue d’ensemble' }] : [];
   })];
   guideSelect.replaceChildren(...stages.map((stage, index) => new Option(`${index + 1}. ${stage.label}`, index)));
-  const segments = stages.map(() => document.createElement('span'));
+  // Frise du parcours : une étape par pièce, un seul arrêt de tabulation, flèches pour passer de l'une à l'autre.
+  const segments = stages.map((stage, index) => {
+    const step = document.createElement('button');
+    step.type = 'button';
+    step.title = stage.label;
+    step.setAttribute('aria-label', `Étape ${index + 1} : ${stage.label}`);
+    step.addEventListener('click', () => navigateStage(index, true));
+    return step;
+  });
+  timeline.addEventListener('keydown', event => {
+    const from = segments.indexOf(document.activeElement);
+    const to = { ArrowRight: from + 1, ArrowLeft: from - 1, Home: 0, End: segments.length - 1 }[event.key];
+    if (from < 0 || to === undefined) return;
+    event.preventDefault();
+    event.stopPropagation();
+    segments[Math.max(0, Math.min(segments.length - 1, to))].focus();
+  });
   timeline.replaceChildren(...segments);
   let guidedIndex = -1;
   function syncGuidedControls() {
     let index = stages.length - 1;
     while (index && stages[index].progress > scrollProgress + 0.002) index--;
     displayRoom(index < 2 ? null : activeRoom, stages[index].label);
+    const next = stages[index + 1];
+    segments[index].style.setProperty('--fill', next ? Math.max(0, Math.min(1, (scrollProgress - stages[index].progress) / (next.progress - stages[index].progress))).toFixed(3) : 1);
     if (index === guidedIndex) return;
     guidedIndex = index;
     guideSelect.value = String(index);
-    guidedLabel.textContent = 'Parcours guidé';
+    guidedLabel.textContent = next ? `Ensuite : ${next.label}` : 'Fin du parcours';
     guidedCount.textContent = `${index + 1} / ${stages.length}`;
-    segments.forEach((segment, i) => { segment.classList.toggle('is-past', i < index); segment.classList.toggle('is-current', i === index); });
+    segments.forEach((segment, i) => { segment.classList.toggle('is-past', i < index); segment.classList.toggle('is-current', i === index); segment.tabIndex = i === index ? 0 : -1; if (i === index) segment.setAttribute('aria-current', 'step'); else segment.removeAttribute('aria-current'); });
     if (index === 0 && document.activeElement === guidedPrev) guidedNext.focus();
     guidedPrev.disabled = index === 0;
     if (index === stages.length - 1 && document.activeElement === guidedNext) guidedAction.focus();
@@ -2899,7 +2927,9 @@ window.startProjectViewer = () => {
     }
 
     if (currentMode === 'walk') {
+      cameraBlend.restore(houseScene.camera);
       if(climb) advanceStair(dt); else walkController.update();
+      cameraBlend.apply(houseScene.camera, dt);
     } else if (!tourRecording && !pinnedView) {
       if (cinemaAutoPlay) {
         const paceDur = currentTourDuration();
@@ -2922,6 +2952,7 @@ window.startProjectViewer = () => {
       } else if (!motion.matches) {
         scrollTour.update(targetScrollProgress, { dt, smooth: true });
       }
+      cameraBlend.apply(houseScene.camera, dt);
     }
 
     // Plafonds seulement à hauteur d'homme : intérieur réaliste, maquette ouverte vue d'en haut

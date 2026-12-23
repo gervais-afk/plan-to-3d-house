@@ -818,7 +818,7 @@ dialog::backdrop {
   }
 
   .tour-dock .guided-timeline {
-    margin-top: 8px;
+    margin-top: 0;
   }
 
   .tour-dock .guided-actions .dock-arrow {
@@ -866,6 +866,26 @@ dialog::backdrop {
 
   .tool-cluster--end {
     margin-left: 0;
+  }
+}
+
+/* Téléphones (≤ 600 px) : flèches et action occupent toute la ligne ; « Coupe » et « Éclaté » passaient par-dessus. */
+@media (max-width: 600px) {
+  .tour-dock.guided-controls:not(.dock-free) {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas:
+      'reading reading'
+      'arrows action'
+      'keys keys';
+  }
+
+  .tour-dock .dock-shortcuts .btn-toggle {
+    flex: 1;
+    justify-content: center;
+  }
+
+  .tour-dock .dock-shortcuts kbd {
+    display: none;
   }
 }
 
@@ -1337,6 +1357,24 @@ dialog.editorial-confirm::backdrop {
 .ed-est-tabs [role="tab"][aria-selected="true"] {
   color: var(--ink);
   border-bottom-color: var(--accent);
+}
+
+/* Un seul filet, qui glisse d'un onglet à l'autre (js/editorEstimate.js). Sans mesure, chaque onglet garde le sien. */
+.ed-est-tabs { position: relative; --tab-x: 0px; --tab-w: 1; }
+
+.ed-est-tabs.has-indicator [role="tab"][aria-selected="true"] { border-bottom-color: transparent; }
+
+.ed-est-tabs.has-indicator::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100px; /* base large : un filet de 1 px serait arrondi par l'écran avant d'être étiré */
+  height: 2px;
+  background: var(--accent);
+  transform: translateX(var(--tab-x)) scaleX(var(--tab-w));
+  transform-origin: 0 50%;
+  transition: transform var(--dur-3) var(--ease-out);
 }
 
 .ed-est-panel[hidden] {

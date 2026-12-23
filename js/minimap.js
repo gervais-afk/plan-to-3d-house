@@ -41,7 +41,7 @@ class MiniMap {
       wall: tok('--ink', '#161C19'),
       window: tok('--accent-ink', '#7B6334'),
       column: tok('--muted', '#5B625C'),
-      accent: tok('--accent', '#B89B62'),
+      accent: tok('--accent', '#B38646'),
       accentInk: tok('--accent-ink', '#7B6334'),
       ring: tok('--paper', '#F7F5F0')
     };

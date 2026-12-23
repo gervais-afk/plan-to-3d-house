@@ -2499,10 +2499,14 @@ body[data-workspace-view="visit"] { --glass-paper:color-mix(in srgb,var(--surfac
 .tour-dock .room-meta-row { align-items: baseline; gap: .45rem; margin: 0; }
 .tour-dock .room-name { font: 600 clamp(1.05rem, 2.1vw, 1.45rem)/1.25 var(--serif); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tour-dock .room-surface { font-size: .73rem; white-space: nowrap; }
-.guided-timeline { display: flex; gap: 3px; margin-top: 6px; }
-.guided-timeline span { flex: 1; min-width: 0; border-radius: 10px; height: 3px; background: var(--rule); transition: background-color .22s var(--workspace-ease); }
-.guided-timeline span.is-past { background: var(--accent); }
-.guided-timeline span.is-current { background: var(--ink); }
+.guided-timeline { display: flex; gap: 3px; margin: -4px 0 -10px; }
+/* Zone cliquable de 24 px autour d'un filet de 3 px ; la liste « Aller à une étape » et les flèches restent l'accès tactile large. */
+.guided-timeline button { flex: 1; min-width: 0; min-height: 0; height: 24px; padding: 0; border: 0; background: none; cursor: pointer; display: flex; align-items: center; }
+.guided-timeline button::before { content: ""; flex: 1; border-radius: 10px; height: 3px; background: var(--rule); transition: background-color .22s var(--workspace-ease), height .11s var(--workspace-ease); }
+.guided-timeline button:hover::before { height: 7px; }
+.guided-timeline button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 6px; }
+.guided-timeline button.is-past::before { background: var(--accent); }
+.guided-timeline button.is-current::before { height: 5px; background: linear-gradient(var(--ink), var(--ink)) 0 0 / max(4px, calc(var(--fill, 0) * 100%)) 100% no-repeat, var(--muted); }
 .tour-dock .guided-actions { grid-area: arrows; gap: 4px; }
 .tour-dock #guided-action { grid-area: action; }
 .tour-dock .dock-shortcut-icon { display: none; }
@@ -2531,7 +2535,7 @@ body.is-presenting .masthead, body.is-presenting .tour-dock .dock-shortcuts { di
 body.is-presenting[data-workspace-view="visit"] { --workspace-bar: 0px; }
 body.is-presenting .tour-dock.guided-controls { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: 'arrows reading action'; }
 body.is-presenting .tour-dock .room-name { font-size: 1.2rem; }
-body.is-presenting .tour-dock .guided-timeline span.is-current { background: var(--accent-soft); }
+body.is-presenting .tour-dock .guided-timeline button.is-current::before { background: linear-gradient(var(--accent-soft), var(--accent-soft)) 0 0 / max(4px, calc(var(--fill, 0) * 100%)) 100% no-repeat, var(--muted); }
 body.is-presenting .tour-dock :is(.room-surface, #guided-count) { color: var(--on-night-muted); }
 body[data-workspace-view="visit"]:not(:has(.masthead)) { --workspace-bar: 0px; }
 body[data-workspace-view="visit"]:has(.masthead) :is(#portal-account, #viewer-home) { display: none; }
@@ -2580,7 +2584,7 @@ body[data-workspace-view="visit"]:has(.masthead) :is(#portal-account, #viewer-ho
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; }
   .workspace-sheet, #project-details, #visit-workspace #webgl-container { animation: none !important; }
-  .workspace-nav a, .guided-timeline span { transition: none; }
+  .workspace-nav a, .guided-timeline button::before { transition: none; }
 }
 @media print {
   body[data-workspace-view] #contenu { padding: 0; }
