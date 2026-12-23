@@ -301,3 +301,17 @@ test('Catalogue mobilier (ed-library) : recherche, filtres, sélection, aimant m
   ed.key('KeyZ', { ctrlKey: true });
   assert.equal(S.p.furniture.length, beforeFurn, 'le meublage auto est annulable par Ctrl+Z');
 });
+
+test('Meublage relancé : remplace ses propres propositions, garde les meubles posés ou déplacés à la main', async () => {
+  const { autoSignature } = require('../js/furniture2d.js');
+  const ed = openEditor(demoProject('villa-serena'), { realHouseAuto: true, furniture2d: true, panelDom: true });
+  const S = ed.api.S, room = S.p.rooms[0].id;
+  const make = (name, x) => { const f = { name, model: 'chair', room, level: 0, x, z: 1, w: 0.5, d: 0.5, h: 0.8, rotY: 0, dims: 'local' }; f.auto = autoSignature(f); return f; };
+  S.p.furniture.splice(0, S.p.furniture.length, make('Proposé', 1), { ...make('Déplacé', 2), x: 2.5 }, { ...make('Manuel', 3), auto: undefined });
+  ed.sandbox.fetch = async () => ({ ok: true, json: async () => ({ ok: true, furniture: [make('Nouveau', 1.2)] }) });
+  for (const target of [room, null]) {
+    await ed.api.autoFurnishRooms(target);
+    assert.deepEqual([...S.p.furniture].map(f => f.name), ['Déplacé', 'Manuel', 'Nouveau']);
+    assert.deepEqual([...ed.api.toProjectJson().furniture].map(f => f.name), ['Déplacé', 'Manuel', 'Nouveau'], 'enregistrés avec le projet');
+  }
+});

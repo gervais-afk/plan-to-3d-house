@@ -250,57 +250,59 @@ const AITopology = (() => {
    * Ne pas confondre avec deux faces opposées d'un mur : les centres extraits
    * par l'IA doivent coïncider (même axe), pas être parallèles décalés.
    */
-  function checkWallOverlaps(walls, errors, warnings, removedWalls) {
-    const cleaned = [];
-    const removed = new Set();
+  function checkWallOverlaps(walls, errors, warnings, removedWalls, adjustedWalls) {
+    const MIN = 0.05;
+    // Copies : les murs reçus ne sont jamais modifiés.
+    const list = walls.map(w => ({ ...w, a: [...w.a], b: [...w.b] })).filter(w => dist(w.a, w.b) >= 1e-6);
+    const drop = (index, overlapLen, reason) => {
+      const [dropped] = list.splice(index, 1);
+      warnings.push(`${reason} Risque de double facturation évité.`);
+      if (removedWalls) removedWalls.push({ sourceIndex: dropped.sourceIndex, overlapLen, reason });
+    };
+    const adjusted = new Set();
 
-    for (let i = 0; i < walls.length; i++) {
-      if (removed.has(i)) continue;
-      const wi = walls[i];
-      const lenI = dist(wi.a, wi.b);
-      if (lenI < 1e-6) { removed.add(i); continue; }
-
-      for (let j = i + 1; j < walls.length; j++) {
-        if (removed.has(j)) continue;
-        const wj = walls[j];
-        const lenJ = dist(wj.a, wj.b);
-        if (lenJ < 1e-6) { removed.add(j); continue; }
-
+    for (let changed = true; changed;) {
+      changed = false;
+      search: for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+        const wi = list[i], wj = list[j];
         // Colinéarité : distance des 4 extrémités à la ligne de l'autre mur
-        const d1 = pointToLineDist(wj.a, wi.a, wi.b);
-        const d2 = pointToLineDist(wj.b, wi.a, wi.b);
-        const d3 = pointToLineDist(wi.a, wj.a, wj.b);
-        const d4 = pointToLineDist(wi.b, wj.a, wj.b);
-        if (Math.max(d1, d2, d3, d4) > 0.05) continue;
+        if (Math.max(pointToLineDist(wj.a, wi.a, wi.b), pointToLineDist(wj.b, wi.a, wi.b),
+          pointToLineDist(wi.a, wj.a, wj.b), pointToLineDist(wi.b, wj.a, wj.b)) > MIN) continue;
 
-        // Projection sur l'axe dominant du mur le plus long
-        const ref = lenI >= lenJ ? wi : wj;
-        const axis = Math.abs(ref.b[0] - ref.a[0]) >= Math.abs(ref.b[1] - ref.a[1]) ? 0 : 1;
+        // Abscisses le long du mur le plus long
+        const refIsI = dist(wi.a, wi.b) >= dist(wj.a, wj.b);
+        const ref = refIsI ? wi : wj, other = refIsI ? wj : wi, otherIndex = refIsI ? j : i;
+        const L = dist(ref.a, ref.b), ux = (ref.b[0] - ref.a[0]) / L, uz = (ref.b[1] - ref.a[1]) / L;
+        const at = p => (p[0] - ref.a[0]) * ux + (p[1] - ref.a[1]) * uz;
+        const point = t => [ref.a[0] + ux * t, ref.a[1] + uz * t];
+        const ta = at(other.a), tb = at(other.b), lo = Math.min(ta, tb), hi = Math.max(ta, tb);
+        const overlapLen = Math.min(L, hi) - Math.max(0, lo);
+        if (overlapLen <= MIN) continue;
 
-        const projI = [wi.a[axis], wi.b[axis]].sort((a, b) => a - b);
-        const projJ = [wj.a[axis], wj.b[axis]].sort((a, b) => a - b);
-        const overlapLen = Math.min(projI[1], projJ[1]) - Math.max(projI[0], projJ[0]);
-
-        if (overlapLen > 0.05) {
-          // Retirer le plus court, garder le plus long
-          const dropIdx = lenI >= lenJ ? j : i;
-          const dropped = walls[dropIdx];
-          removed.add(dropIdx);
-          const reason = `Mur doublon retiré : chevauchement de ${overlapLen.toFixed(2)} m sur le même axe.`;
-          warnings.push(`${reason} Risque de double facturation évité.`);
-          if (removedWalls) {
-            removedWalls.push({
-              sourceIndex: dropped.sourceIndex,
-              overlapLen,
-              reason
-            });
-          }
-          if (removed.has(i)) break;
+        const before = Math.max(0, -lo), after = Math.max(0, hi - L);
+        if (before <= MIN && after <= MIN) {
+          // Doublon entièrement contenu dans l'autre mur
+          drop(otherIndex, overlapLen, `Mur doublon retiré : chevauchement de ${overlapLen.toFixed(2)} m sur le même axe.`);
+        } else if (ref.kind === other.kind) {
+          // Même nature : le mur gardé couvre toute la longueur, rien n'est perdu
+          const start = point(Math.min(0, lo)), end = point(Math.max(L, hi));
+          ref.a = start; ref.b = end;
+          adjusted.add(ref);
+          drop(otherIndex, overlapLen, `Murs alignés réunis : chevauchement de ${overlapLen.toFixed(2)} m, longueur totale conservée.`);
+        } else {
+          // Mur extérieur et cloison : chacun garde son épaisseur, la partie commune n'est comptée qu'une fois
+          const [t0, t1] = before > after ? [lo, 0] : [L, hi];
+          const forward = ta <= tb;
+          other.a = point(forward ? t0 : t1); other.b = point(forward ? t1 : t0);
+          adjusted.add(other);
+          warnings.push(`Mur raccourci : ${overlapLen.toFixed(2)} m faisaient double emploi avec un mur aligné d’une autre nature.`);
         }
+        changed = true;
+        break search;
       }
-      if (!removed.has(i)) cleaned.push(wi);
     }
-    return cleaned;
+    if (adjustedWalls) list.filter(w => adjusted.has(w)).forEach(w => adjustedWalls.push({ sourceIndex: w.sourceIndex, a: [...w.a], b: [...w.b] }));
+    return list;
   }
 
   // =====================================================================
@@ -308,12 +310,55 @@ const AITopology = (() => {
   // =====================================================================
 
   /**
-   * Le ratio Σ(aires des pièces) / aire(Bounding Box des murs) doit être
-   * dans [0.60, 1.05]. En-dessous : espaces non affectés ou pièces oubliées.
+   * Le ratio Σ(aires des pièces) / emprise bâtie doit être dans [0.60, 1.05].
+   * L'emprise suit le contour réel des murs (plans en L, en U, patio) ; si ce contour
+   * n'est pas fermé, on retombe sur le rectangle englobant. En-dessous : espaces non affectés ou pièces oubliées.
    * Au-dessus : surfaces comptées en double (chevauchement de pièces).
    *
    * Ce ratio est adimensionnel : il fonctionne aussi bien en pixels qu'en mètres.
    */
+  function builtFootprint(walls, box) {
+    const [x0, z0, x1, z1] = box, width = x1 - x0, depth = z1 - z0;
+    const cell = Math.max(0.1, Math.max(width, depth) / 400);
+    const reach = Math.max(1, Math.round(0.1 / cell));   // ferme les petits jours entre murs
+    const pad = reach + 2;
+    const nx = Math.ceil(width / cell) + 2 * pad, nz = Math.ceil(depth / cell) + 2 * pad;
+    const wall = new Uint8Array(nx * nz), outside = new Uint8Array(nx * nz);
+    for (const w of walls) {
+      const L = dist(w.a, w.b), steps = Math.max(1, Math.ceil(L / (cell / 2)));
+      for (let k = 0; k <= steps; k++) {
+        const i = Math.floor((w.a[0] + (w.b[0] - w.a[0]) * k / steps - x0) / cell) + pad;
+        const j = Math.floor((w.a[1] + (w.b[1] - w.a[1]) * k / steps - z0) / cell) + pad;
+        for (let dj = -reach; dj <= reach; dj++) for (let di = -reach; di <= reach; di++) {
+          const ii = i + di, jj = j + dj;
+          if (ii >= 0 && jj >= 0 && ii < nx && jj < nz) wall[jj * nx + ii] = 1;
+        }
+      }
+    }
+    const stack = [0];
+    outside[0] = 1;
+    while (stack.length) {
+      const c = stack.pop(), i = c % nx, j = (c - i) / nx;
+      const visit = n => { if (!wall[n] && !outside[n]) { outside[n] = 1; stack.push(n); } };
+      if (i > 0) visit(c - 1);
+      if (i < nx - 1) visit(c + 1);
+      if (j > 0) visit(c - nx);
+      if (j < nz - 1) visit(c + nx);
+    }
+    // Le remplissage s'arrête à « reach » cellules de l'axe des murs : on revient jusqu'à l'axe.
+    let inside = 0;
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+      if (outside[j * nx + i]) continue;
+      let border = false;
+      for (let dj = -reach; dj <= reach && !border; dj++) for (let di = -reach; di <= reach; di++) {
+        const ii = i + di, jj = j + dj;
+        if (ii < 0 || jj < 0 || ii >= nx || jj >= nz || outside[jj * nx + ii]) { border = true; break; }
+      }
+      if (!border) inside++;
+    }
+    return inside * cell * cell;
+  }
+
   function checkGlobalCoverage(walls, rooms, errors, warnings) {
     if (!walls.length || !rooms.length) return;
 
@@ -328,7 +373,10 @@ const AITopology = (() => {
     if (bboxArea < 1) return; // emprise trop petite pour être significative
 
     const roomAreaSum = rooms.reduce((s, r) => s + polygonArea(r.pts), 0);
-    const ratio = roomAreaSum / bboxArea;
+    const built = builtFootprint(walls, [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)]);
+    // Contour ouvert : l'emprise lue serait fausse, on garde le rectangle englobant.
+    const footprint = built >= bboxArea * 0.25 ? Math.min(built, bboxArea) : bboxArea;
+    const ratio = roomAreaSum / bboxArea > 1.05 ? roomAreaSum / bboxArea : Math.min(1.05, roomAreaSum / footprint);
 
     if (ratio < 0.60) {
       errors.push(`Couverture insuffisante : Σ pièces / emprise = ${(ratio * 100).toFixed(0)} % (minimum 60 %). Pièces manquantes ou mal délimitées.`);
@@ -414,13 +462,15 @@ const AITopology = (() => {
    *   { walls, rooms, openings, columns, scale: { px_per_meter, reference } }
    * @param {number} [ppm] — pixels par mètre (prioritaire sur aiOutput.scale)
    * @returns {{ valid: boolean, score: number, errors: string[], warnings: string[],
-   *             cleanedGeometry: object|null, rejectedRooms: Array, removedWalls: Array }}
+   *             cleanedGeometry: object|null, rejectedRooms: Array, removedWalls: Array,
+   *             adjustedWalls: Array<{ sourceIndex, a, b }> }} adjustedWalls : murs prolongés ou raccourcis (mètres)
    */
   function validate(aiOutput, ppm) {
     const errors = [];
     const warnings = [];
     const rejectedRooms = [];
     const removedWalls = [];
+    const adjustedWalls = [];
 
     // Résolution de l'échelle : paramètre explicite > champ IA
     const pxPerMeter = ppm || (aiOutput && aiOutput.scale && aiOutput.scale.px_per_meter) || 0;
@@ -431,7 +481,8 @@ const AITopology = (() => {
         warnings: [],
         cleanedGeometry: null,
         rejectedRooms,
-        removedWalls
+        removedWalls,
+        adjustedWalls
       };
     }
 
@@ -442,7 +493,7 @@ const AITopology = (() => {
     const cleanedRooms = checkRoomPolygons(m.rooms, errors, warnings, rejectedRooms);
 
     // 2. Doublons de murs
-    const cleanedWalls = checkWallOverlaps(m.walls, errors, warnings, removedWalls);
+    const cleanedWalls = checkWallOverlaps(m.walls, errors, warnings, removedWalls, adjustedWalls);
 
     // 3. Emprise globale
     checkGlobalCoverage(cleanedWalls, cleanedRooms, errors, warnings);
@@ -465,7 +516,8 @@ const AITopology = (() => {
         columns: m.columns
       },
       rejectedRooms,
-      removedWalls
+      removedWalls,
+      adjustedWalls
     };
   }
 

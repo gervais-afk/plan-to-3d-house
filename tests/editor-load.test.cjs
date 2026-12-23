@@ -161,3 +161,17 @@ test('Image du plan arrivée en retard : ignorée si un autre projet a été ouv
   assert.equal(ed.api.S.planImg, images.at(-1));
   assert.deepEqual(JSON.parse(JSON.stringify(ed.api.S.p.config.planImage.originPx)), [500, 400]);
 });
+
+test('Réglages non gérés par l’éditeur : conservés à l’enregistrement', () => {
+  const project = legacy();
+  project.config = { wallHeight: 2.8, openingHour: 17, northDegrees: 35, extWallThickness: 0.2, aiStyling: 'sober',
+    walkStart: { x: 1, z: 1, yaw: 0 }, walkBounds: { xMin: -4, xMax: 8, zMin: -4, zMax: 7 } };
+  const { ed, S, out } = load(project);
+  for (const key of ['openingHour', 'northDegrees', 'extWallThickness', 'aiStyling', 'walkStart', 'walkBounds']) assert.deepEqual(out.config[key], project.config[key], key);
+  // Maison agrandie au-delà des limites de marche : limites périmées écartées, recalculées par HouseAuto
+  S.p.walls[0].to = [12, 0];
+  const grown = plain(ed.api.toProjectJson(STAMP));
+  assert.equal(grown.config.walkBounds, undefined);
+  assert.equal(grown.config.walkStart, undefined);
+  assert.equal(grown.config.openingHour, 17);
+});

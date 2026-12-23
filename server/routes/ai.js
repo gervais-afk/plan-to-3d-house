@@ -3,6 +3,8 @@ const fs = require('fs');
 const path = require('path');
 const geminiClient = require('../geminiClient');
 const FurnitureGeometry = require('../furnitureGeometry');
+const FurniturePlanner = require('../furniturePlanner');
+const { isUntouchedAuto } = require('../../js/furniture2d');
 const AiPrompt = require('../../js/aiPrompt');
 const BioclimaticAudit = require('../../js/bioclimaticAudit');
 const { projectSlug, ensureProjectMedia, resolveProjectAsset, openRouterKey, ROOT, PROJECTS, portal } = require('../context');
@@ -11,119 +13,9 @@ const { IMAGE_MODELS, sanitizeSemanticCheck } = require('./gallery');
 const { requireArchitectDesignEngine } = require('./design');
 
 // --- MEUBLAGE AUTOMATIQUE INTELLIGENT (RÈGLES ARCHITECTURALES + CONSEIL GEMINI OPTIONNEL) ---
-function computeSmartRoomFurniture(room, allWalls, existingFurniture = []) {
-  const b = FurnitureGeometry.roomBounds(room);
-  if (!b) return [];
-  const w = b.xMax - b.xMin, d = b.zMax - b.zMin;
-  if (![w, d].every(Number.isFinite) || w < 1.3 || d < 1.3 || FurnitureGeometry.roomArea(room) <= 0) return [];
-  const cx = (b.xMin + b.xMax) / 2;
-  const cz = (b.zMin + b.zMax) / 2;
-  const lvl = Math.max(0, Number(room.level) || 0);
-  const name = String(room.name || '').toLowerCase();
-  const r2 = v => Math.round(v * 100) / 100;
-  const mk = (spec, x, z, rotY = 0) => ({
-    ...spec,
-    level: lvl,
-    room: room.id,
-    x: r2(x),
-    z: r2(z),
-    elev: Number.isFinite(Number(spec.elev)) ? Number(spec.elev) : 0,
-    rotY: Math.round(rotY * 10000) / 10000,
-    dims: 'local'
-  });
-
-  // Repère les ouvertures réelles (y compris at: 0) pour l'orientation initiale du mobilier.
-  const doors = [];
-  for (const wall of Array.isArray(allWalls) ? allWalls : []) {
-    if (!Array.isArray(wall?.from) || !Array.isArray(wall?.to) || Math.max(0, Number(wall.level) || 0) !== lvl) continue;
-    const ax = Number(wall.from[0]), az = Number(wall.from[1]), bx = Number(wall.to[0]), bz = Number(wall.to[1]);
-    if (![ax, az, bx, bz].every(Number.isFinite)) continue;
-    const dx = bx - ax, dz = bz - az, length = Math.hypot(dx, dz);
-    if (length < 0.3) continue;
-    for (const opening of Array.isArray(wall.openings) ? wall.openings : (wall.opening ? [wall.opening] : [])) {
-      if (!['door', 'open'].includes(opening?.type)) continue;
-      if (opening.level !== undefined && Math.max(0, Number(opening.level) || 0) !== lvl) continue;
-      const at = opening.at !== undefined && opening.at !== null && Number.isFinite(Number(opening.at))
-        ? Number(opening.at)
-        : Number.isFinite(Number(opening.pos)) ? Number(opening.pos) * (Number(opening.pos) <= 1 ? length : 1) : length / 2;
-      const t = Math.max(0, Math.min(length, at)) / length;
-      const x = ax + dx * t, z = az + dz * t;
-      if (x >= b.xMin - 1.5 && x <= b.xMax + 1.5 && z >= b.zMin - 1.5 && z <= b.zMax + 1.5) doors.push({ x, z });
-    }
-  }
-  const nearDoor = (x, z, pad = 0.95) => doors.some(door => Math.hypot(door.x - x, door.z - z) < pad);
-
-  const items = [];
-  if (/chambre|suite|bedroom|parent/.test(name)) {
-    const isBig = w >= 3.2 && d >= 3.2;
-    const bedW = isBig ? 1.85 : (w >= 2.5 ? 1.65 : 0.95);
-    const bedSpec = { name: bedW >= 1.8 ? 'Lit king 180' : (bedW >= 1.5 ? 'Lit double 160' : 'Lit simple 90'), symbol: bedW < 1.2 ? 'bedSingle' : 'bed', model: 'bed', w: bedW, d: 2.05, h: 0.52, color: '#dcd6cd' };
-    // Préfère adosser la tête de lit au mur nord (-Z), sinon sud (+Z) si porte au nord
-    const northBlocked = nearDoor(cx, b.zMin + 0.3, 1.1);
-    const rotY = northBlocked ? Math.PI : 0;
-    const bedZ = northBlocked ? b.zMax - 1.22 : b.zMin + 1.22;
-    items.push(mk(bedSpec, cx, bedZ, rotY));
-    if (w >= bedW + 1.1) {
-      const ns = { name: 'Chevet', symbol: 'nightstand', model: 'nightstand', w: 0.45, d: 0.42, h: 0.52, color: '#8d6d4d' };
-      const nsZ = northBlocked ? b.zMax - 0.38 : b.zMin + 0.38;
-      items.push(mk(ns, cx - bedW / 2 - 0.32, nsZ, rotY));
-      items.push(mk(ns, cx + bedW / 2 + 0.32, nsZ, rotY));
-    }
-    if (w >= 3.0 && d >= 3.0) {
-      const wardX = !nearDoor(b.xMin + 0.45, cz, 1.0) ? b.xMin + 0.45 : b.xMax - 0.45;
-      const wardRot = wardX < cx ? Math.PI / 2 : -Math.PI / 2;
-      if (!nearDoor(wardX, cz, 0.95)) {
-        items.push(mk({ name: 'Armoire / Dressing', symbol: 'wardrobe', model: 'wardrobe', w: Math.min(1.8, d - 1.1), d: 0.6, h: 2.2, color: '#ece7df' }, wardX, cz, wardRot));
-      }
-    }
-  } else if (/séjour|sejour|salon|living/.test(name)) {
-    const wide = w >= d;
-    if (w >= 4.2 && d >= 3.6) {
-      items.push(mk({ name: 'Canapé d’angle', symbol: 'sofaCorner', model: 'sofaCorner', w: 2.55, d: 1.75, h: 0.82, color: '#6b6560' }, cx - (wide ? 0.5 : 0), b.zMin + 1.15, 0));
-    } else {
-      items.push(mk({ name: 'Canapé 3 places', symbol: 'sofa', model: 'sofa', w: Math.min(2.1, w - 0.8), d: 0.92, h: 0.82, color: '#78716a' }, cx, b.zMin + 0.75, 0));
-    }
-    items.push(mk({ name: 'Tapis', symbol: 'rug', model: 'rug', w: Math.min(2.4, w * 0.55), d: Math.min(1.6, d * 0.42), h: 0.02, color: '#e4dac9' }, cx, cz, 0));
-    items.push(mk({ name: 'Table basse', symbol: 'coffeeTable', model: 'coffeeTable', w: 1.2, d: 0.65, h: 0.4, color: '#9c7d5a' }, cx, cz, 0));
-    if (!nearDoor(cx, b.zMax - 0.4, 1.0)) {
-      items.push(mk({ name: 'Meuble TV', symbol: 'tvUnit', model: 'tvUnit', w: Math.min(1.85, w - 1.0), d: 0.46, h: 0.52, color: '#35383c' }, cx, b.zMax - 0.42, Math.PI));
-    }
-    items.push(mk({ name: 'Plante haute', symbol: 'plantTall', model: 'plantTall', w: 0.55, d: 0.55, h: 1.35, color: '#4c6b39' }, b.xMax - 0.48, b.zMin + 0.48, 0));
-  } else if (/manger|repas|dining/.test(name)) {
-    items.push(mk({ name: 'Table à manger 6p', symbol: 'diningTable', model: 'diningTable', w: Math.min(1.8, w - 1.2), d: 0.95, h: 0.76, color: '#8c6b4a' }, cx, cz, 0));
-    [-0.55, 0, 0.55].forEach(dx => {
-      items.push(mk({ name: 'Chaise', symbol: 'chair', model: 'chair', w: 0.46, d: 0.48, h: 0.88, color: '#3b3d40' }, cx + dx, cz - 0.72, 0));
-      items.push(mk({ name: 'Chaise', symbol: 'chair', model: 'chair', w: 0.46, d: 0.48, h: 0.88, color: '#3b3d40' }, cx + dx, cz + 0.72, Math.PI));
-    });
-  } else if (/cuisine|kitchen/.test(name)) {
-    const cw = Math.max(1.4, Math.min(2.8, w - 1.1));
-    items.push(mk({ name: 'Plan de travail', symbol: 'kitchenCounter', model: 'kitchenCounter', w: cw, d: 0.62, h: 0.9, color: '#45494e' }, b.xMin + cw / 2 + 0.22, b.zMin + 0.48, 0));
-    items.push(mk({ name: 'Évier inox', symbol: 'sink', model: 'sink', w: 0.85, d: 0.5, h: 0.04, elev: 0.9, color: '#b4b9be' }, b.xMin + cw * 0.35 + 0.22, b.zMin + 0.48, 0));
-    items.push(mk({ name: 'Plaque cuisson', symbol: 'cooktop', model: 'cooktop', w: 0.65, d: 0.52, h: 0.05, elev: 0.9, color: '#1f2226' }, b.xMin + cw * 0.78 + 0.22, b.zMin + 0.48, 0));
-    items.push(mk({ name: 'Réfrigérateur', symbol: 'fridge', model: 'fridge', w: 0.7, d: 0.68, h: 1.9, color: '#d6d9dc' }, b.xMax - 0.52, b.zMin + 0.52, 0));
-    if (w >= 3.4 && d >= 3.2) {
-      items.push(mk({ name: 'Îlot central', symbol: 'kitchenIsland', model: 'kitchenIsland', w: Math.min(2.0, w - 1.8), d: 0.9, h: 0.9, color: '#51565c' }, cx, cz + 0.25, 0));
-    }
-  } else if (/sdb|bain|douche|eau|bath/.test(name)) {
-    items.push(mk({ name: 'Douche italienne', symbol: 'shower', model: 'shower', w: Math.min(1.15, w * 0.48), d: 0.9, h: 2.1, color: '#e6ecef' }, b.xMin + 0.68, b.zMin + 0.6, 0));
-    items.push(mk({ name: 'Meuble vasque', symbol: 'vanity', model: 'vanity', w: Math.min(0.95, w * 0.45), d: 0.48, h: 0.85, color: '#f3f1ec' }, b.xMax - 0.62, b.zMin + 0.42, 0));
-    if (!nearDoor(b.xMax - 0.45, cz + 0.4, 0.8)) {
-      items.push(mk({ name: 'Cuvette WC', symbol: 'toilet', model: 'toilet', w: 0.4, d: 0.66, h: 0.78, color: '#f6f6f4' }, b.xMax - 0.45, cz + 0.45, -Math.PI / 2));
-    }
-  } else if (/\bwc\b|toilet/.test(name)) {
-    items.push(mk({ name: 'Cuvette WC', symbol: 'toilet', model: 'toilet', w: 0.4, d: 0.66, h: 0.78, color: '#f6f6f4' }, cx, b.zMin + 0.48, 0));
-  } else if (/bureau|office|travail/.test(name)) {
-    items.push(mk({ name: 'Bureau', symbol: 'desk', model: 'desk', w: Math.min(1.4, w - 0.7), d: 0.68, h: 0.75, color: '#8f6f4f' }, cx, b.zMin + 0.56, 0));
-    items.push(mk({ name: 'Chaise', symbol: 'chair', model: 'chair', w: 0.46, d: 0.48, h: 0.88, color: '#3b3d40' }, cx, b.zMin + 1.25, Math.PI));
-    items.push(mk({ name: 'Bibliothèque', symbol: 'shelf', model: 'shelf', w: Math.min(1.2, d - 0.8), d: 0.38, h: 1.95, color: '#7c654d' }, b.xMin + 0.35, cz, Math.PI / 2));
-  } else if (/terrasse|veranda|véranda|patio/.test(name)) {
-    items.push(mk({ name: 'Salon terrasse', symbol: 'terraceSet', model: 'diningTable', w: Math.min(1.5, w - 0.8), d: 0.9, h: 0.74, color: '#9c7c58' }, cx, cz, 0));
-    items.push(mk({ name: 'Plante haute', symbol: 'plantTall', model: 'plantTall', w: 0.55, d: 0.55, h: 1.35, color: '#4c6b39' }, b.xMin + 0.45, b.zMin + 0.45, 0));
-  } else if (/garage|parking/.test(name) && w >= 2.6 && d >= 4.8) {
-    items.push(mk({ name: 'Voiture (garage)', symbol: 'car', model: 'car', w: 1.85, d: 4.4, h: 1.48, color: '#5f6b74' }, cx, cz, 0));
-  }
-
-  return FurnitureGeometry.placeItems(room, items, allWalls, existingFurniture);
+/** Meubles proposés pour une pièce ; règles et placement : server/furniturePlanner.js. */
+function computeSmartRoomFurniture(room, allWalls, existingFurniture = [], context = {}) {
+  return FurniturePlanner.furnishRoom(room, allWalls, existingFurniture, context);
 }
 
 function existingFurnitureForRoom(project, room, targetRoomId = null) {
@@ -131,9 +23,10 @@ function existingFurnitureForRoom(project, room, targetRoomId = null) {
   const furniture = Array.isArray(project?.furniture) ? project.furniture : [];
   return furniture.filter(item => {
     if (Math.max(0, Number(item?.level) || 0) !== level) return false;
-    // Le client remplacera explicitement les éléments étiquetés pour cette pièce ; les objets
-    // non étiquetés, eux, restent en place et doivent encore bloquer les empreintes.
-    if (targetRoomId) return item?.room !== targetRoomId;
+    // Le client remplace seulement les propositions automatiques de cette pièce restées en place ;
+    // tout meuble posé ou déplacé à la main reste et bloque son empreinte.
+    if (item?.room === room?.id && isUntouchedAuto(item)) return false;
+    if (targetRoomId) return true;
     if (item?.room) return item.room === room?.id;
     return Number.isFinite(Number(item?.x)) && Number.isFinite(Number(item?.z))
       && FurnitureGeometry.roomContainsPoint(room, Number(item.x), Number(item.z));
@@ -163,13 +56,18 @@ function aiAutoFurnish(req, res) {
         if (targetLevel !== null) return (Number(r.level) || 0) === targetLevel;
         return true;
       });
-      const furniture = [];
+      const furniture = [], leftOut = [];
       for (const room of rooms) {
         const existing = existingFurnitureForRoom(project, room, targetRoomId);
-        furniture.push(...computeSmartRoomFurniture(room, project.walls || [], existing));
+        const proposed = computeSmartRoomFurniture(room, project.walls || [], existing, project);
+        furniture.push(...proposed);
+        // Type reconnu mais rien ne tient : à dire, plutôt que de laisser croire la pièce traitée
+        if (!proposed.length && FurniturePlanner.roomTypes(room.name).length
+          && !existing.some(item => FurnitureGeometry.roomContainsPoint(room, Number(item.x), Number(item.z)))) leftOut.push(room.name);
       }
 
-      let note = `${furniture.length} élément${furniture.length > 1 ? 's' : ''} placé${furniture.length > 1 ? 's' : ''} après contrôle des empreintes, des débattements et des passages de portes.`;
+      let note = `${furniture.length} élément${furniture.length > 1 ? 's' : ''} placé${furniture.length > 1 ? 's' : ''} après contrôle des murs, portes, fenêtres, poteaux, escaliers et meubles présents.`
+        + (leftOut.length ? ` À meubler à la main, faute de place : ${leftOut.join(', ')}.` : '');
       let source = 'local';
       if (body?.useAi && furniture.length && geminiClient && geminiClient.isConfigured(ROOT)) {
         try {

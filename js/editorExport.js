@@ -58,6 +58,18 @@ const EditorExport = (() => {
           return c;
         })
       };
+      // Réglages non gérés par l'éditeur (MANAGED_CONFIG de js/editorLoad.js) : rendus tels qu'ils ont été lus.
+      const EL = typeof EditorLoad !== 'undefined' ? EditorLoad : typeof require === 'function' ? require('./editorLoad.js') : null;
+      Object.entries(p.config).forEach(([key, value]) => {
+        if (EL && !EL.MANAGED_CONFIG.includes(key) && value !== undefined) out.config[key] = value;
+      });
+      // Limites de marche enregistrées : écartées si le plan a grandi au-delà, sinon le visiteur y resterait bloqué.
+      // HouseAuto recalcule alors des limites et un départ adaptés.
+      const wb = out.config.walkBounds;
+      if (wb && walls.some(w => [w.from, w.to].some(([x, z]) => x < wb.xMin || x > wb.xMax || z < wb.zMin || z > wb.zMax))) {
+        delete out.config.walkBounds;
+        delete out.config.walkStart;
+      }
       const levelHeights = LH.normalize(p.config.levelHeights);
       if (levelHeights) out.config.levelHeights = levelHeights;
       if (p.config.elevationEnd) out.config.elevationEnd = p.config.elevationEnd;

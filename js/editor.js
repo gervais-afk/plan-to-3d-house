@@ -1166,7 +1166,14 @@
     });
     allLevelItems('columns').forEach(c => { c.x = r2(c.x + dx); c.z = r2(c.z + dz); });
     ['canopies', 'stairwells'].forEach(key => allLevelItems(key).forEach(c => { c.xMin = r2(c.xMin + dx); c.xMax = r2(c.xMax + dx); c.zMin = r2(c.zMin + dz); c.zMax = r2(c.zMax + dz); }));
-    allLevelItems('furniture').forEach(f => { f.x = r2(f.x + dx); f.z = r2(f.z + dz); });
+    allLevelItems('furniture').forEach(f => {
+      const untouched = typeof Furniture2D !== 'undefined' && Furniture2D.isUntouchedAuto?.(f);
+      f.x = r2(f.x + dx); f.z = r2(f.z + dz);
+      if (untouched) f.auto = Furniture2D.autoSignature(f); // déplacé avec la maison, pas à la main
+    });
+    const { walkStart, walkBounds } = p.config;
+    if (walkStart) { walkStart.x = r2(walkStart.x + dx); walkStart.z = r2(walkStart.z + dz); }
+    if (walkBounds) { walkBounds.xMin = r2(walkBounds.xMin + dx); walkBounds.xMax = r2(walkBounds.xMax + dx); walkBounds.zMin = r2(walkBounds.zMin + dz); walkBounds.zMax = r2(walkBounds.zMax + dz); }
     if (p.site && typeof SiteVrd !== 'undefined' && typeof SiteVrd.shiftSite === 'function') {
       p.site = SiteVrd.shiftSite(p.site, dx, dz);
     }

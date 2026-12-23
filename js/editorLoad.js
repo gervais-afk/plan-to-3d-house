@@ -17,6 +17,9 @@ const EditorLoad = (() => {
   /** Clés gérées par l'éditeur ; les autres sont des « extras » conservés tels quels. */
   const EDITABLE = ['meta', 'config', 'walls', 'rooms', 'columns', 'canopies', 'furniture', 'stairwells', 'facade', 'site', 'levels', 'tourWaypoints', 'tourPlanVersion', 'estimate'];
 
+  /** Réglages lus et réécrits par l'éditeur ; les autres clés de config traversent l'éditeur sans changement. */
+  const MANAGED_CONFIG = ['wallHeight', 'floorHeight', 'levelHeights', 'elevationEnd', 'aiStyling', 'roofStyle', 'planImage', 'planImages'];
+
   /**
    * @param {object} data            project.json brut
    * @param {object} deps
@@ -37,6 +40,10 @@ const EditorLoad = (() => {
     if (!p.meta.architect && cabinetArchitect) p.meta.architect = cabinetArchitect;
     if (typeof p.meta.clientVisible !== 'boolean') p.meta.clientVisible = false;
     if (typeof p.meta.budgetShared !== 'boolean') p.meta.budgetShared = false;
+    // Réglages que l'éditeur ne gère pas (heure d'ouverture, orientation, départ de visite…) : gardés tels quels.
+    Object.entries(src.config && typeof src.config === 'object' ? src.config : {}).forEach(([key, value]) => {
+      if (!MANAGED_CONFIG.includes(key)) p.config[key] = value;
+    });
     p.config = Object.assign(p.config, {
       wallHeight: (src.config && src.config.wallHeight) || 2.8,
       floorHeight: (src.config && src.config.floorHeight) || 3,
@@ -46,6 +53,7 @@ const EditorLoad = (() => {
     const levelHeights = LH.normalize(src.config?.levelHeights);
     if (levelHeights) p.config.levelHeights = levelHeights;
     if (['hip', 'flat', 'none'].includes(src.config?.roofStyle)) p.config.roofStyle = src.config.roofStyle;
+    if (src.config?.aiStyling === 'sober') p.config.aiStyling = 'sober';
     if (src.config && src.config.elevationEnd) p.config.elevationEnd = src.config.elevationEnd;
     p.walls = (src.walls || []).map(w => {
       const L = wallLen(w);
@@ -105,7 +113,7 @@ const EditorLoad = (() => {
     return { project: p, levelData, extras: Object.keys(extras).length ? extras : null };
   }
 
-  return { EDITABLE, normalizeProject };
+  return { EDITABLE, MANAGED_CONFIG, normalizeProject };
 })();
 
 if (typeof window !== 'undefined') window.EditorLoad = EditorLoad;

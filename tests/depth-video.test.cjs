@@ -122,3 +122,28 @@ test('refus clairs : clé absente, segment trop court, séquence inachevée', as
     assert.equal(bad.status, 400);
   } finally { delete process.env.FAL_KEY; }
 });
+
+test('double clic : un seul envoi payant, et le verrou se libère après un échec', async () => {
+  writeSequence(24);
+  const saved = { ...relay.deps };
+  process.env.FAL_KEY = 'cle-de-test';
+  let sent = 0, status = 500;
+  try {
+    relay.deps.assemble = async (framesDir, fps, output) => { await new Promise(r => setTimeout(r, 20)); fs.writeFileSync(output, 'mp4'); return output; };
+    relay.deps.fetch = async () => { sent++; return json(status, status < 400 ? { request_id: 'r', status_url: 's', response_url: 'u' } : { error: 'panne' }); };
+    const submit = async () => { const res = fakeRes(); await relay.submitDepthVideo({}, res, url(), { sequence: SEQUENCE, segment: 1 }); return res.status; };
+    assert.deepEqual((await Promise.all([submit(), submit()])).sort(), [409, 500]);
+    assert.equal(sent, 1);
+    status = 200;
+    assert.deepEqual((await Promise.all([submit(), submit(), submit()])).sort(), [202, 409, 409]);
+    assert.equal(sent, 2);
+  } finally { Object.assign(relay.deps, saved); delete process.env.FAL_KEY; }
+});
+
+test('film : la mention non contractuelle est toujours inscrite', () => {
+  const { captionFonts, captionFilter } = require('../server/routes/projectVideo');
+  assert.match(captionFilter(0), /textfile=title-0\.txt.*textfile=sub-0\.txt/);
+  assert.equal(captionFonts(() => false), null, 'sans police, le rendu est refusé au lieu d’omettre la mention');
+  const windows = captionFonts(file => /arial\.ttf$/i.test(file) && !file.startsWith('/'));
+  assert.ok(windows && windows.serif === windows.sans);
+});

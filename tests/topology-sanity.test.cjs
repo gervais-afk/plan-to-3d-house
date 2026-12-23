@@ -383,3 +383,41 @@ test('Compatibilité navigateur : aiTopology.js et sanityChecks sans module.expo
   assert.ok(costCtx.CostEstimate, 'CostEstimate exposé globalement');
   assert.equal(typeof costCtx.CostEstimate.sanityChecks, 'function');
 });
+
+test('Topologie : murs alignés qui se recouvrent un peu → réunis sans perdre de longueur', () => {
+  const wall = (x1, x2, kind = 'exterior', y = 0) => ({ x1, y1: y, x2, y2: y, kind });
+  const plan = walls => ({ scale: { px_per_meter: 100 }, walls, rooms: [], openings: [], columns: [] });
+  for (const walls of [[wall(0, 500), wall(490, 890)], [wall(490, 890), wall(0, 500)], [wall(500, 0), wall(890, 490)]]) {
+    const r = AITopology.validate(plan(walls));
+    assert.equal(r.cleanedGeometry.walls.length, 1);
+    const [w] = r.cleanedGeometry.walls;
+    assert.ok(Math.abs(AITopology.dist(w.a, w.b) - 8.9) < 1e-6, 'longueur totale conservée');
+    assert.equal(r.adjustedWalls.length, 1);
+    assert.equal(r.removedWalls.length, 1);
+  }
+  // Mur extérieur et cloison : chacun reste, la partie commune n'est comptée qu'une fois
+  const mixed = AITopology.validate(plan([wall(0, 500), wall(490, 890, 'interior')])).cleanedGeometry.walls;
+  assert.deepEqual(mixed.map(w => [w.kind, Math.round(AITopology.dist(w.a, w.b) * 100)]), [['ext', 500], ['int', 390]]);
+});
+
+test('Import IA : le mur réuni arrive entier dans le projet', () => {
+  const EditorAI = require('../js/editorAI.js');
+  const convert = EditorAI.convert || EditorAI.convertAiToProject;
+  assert.equal(typeof convert, 'function');
+  const wall = (x1, y1, x2, y2) => ({ x1, y1, x2, y2, kind: 'exterior' });
+  const env = { S: { p: { config: { planImage: { url: 'x', pxPerMeter: 200, originPx: [0, 0], calibrated: true } }, rooms: [] }, planImg: { width: 2000, height: 2000 } } };
+  // Image réduite de moitié avant envoi à l'IA : factor = 2, soit 100 px lus par mètre
+  const out = convert({ walls: [wall(0, 0, 500, 0), wall(490, 0, 890, 0), wall(890, 0, 890, 400), wall(890, 400, 0, 400), wall(0, 400, 0, 0)], rooms: [], openings: [] },
+    { factor: 2, W: 1000, H: 1000 }, {}, env);
+  const north = out.walls.filter(w => w.from[1] === 0 && w.to[1] === 0);
+  assert.equal(north.length, 1);
+  assert.ok(Math.abs(Math.abs(north[0].to[0] - north[0].from[0]) - 8.9) < 0.051, JSON.stringify(north));
+});
+
+test('Topologie : plan en L entièrement couvert accepté, pièce manquante toujours signalée', () => {
+  const L = [[0, 0], [1200, 0], [1200, 400], [400, 400], [400, 1200], [0, 1200]];
+  const walls = L.map((p, i) => ({ x1: p[0], y1: p[1], x2: L[(i + 1) % 6][0], y2: L[(i + 1) % 6][1], kind: 'exterior' }));
+  const run = polygon => AITopology.validate({ scale: { px_per_meter: 100 }, walls, rooms: [{ name: 'A', polygon }], openings: [], columns: [] }).errors.filter(e => /Couverture/.test(e));
+  assert.deepEqual(run(L), []);
+  assert.equal(run([[0, 0], [400, 0], [400, 400], [0, 400]]).length, 1, 'une seule pièce de 16 m² sur 80');
+});

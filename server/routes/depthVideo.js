@@ -106,6 +106,9 @@ function depthVideoQuote(res, url) {
   } catch (error) { sendJson(res, 400, { error: error.message }); }
 }
 
+// Segments en cours d'envoi, réservés avant l'assemblage et l'appel réseau : un double clic ne facture qu'une fois.
+const pendingSubmissions = new Set();
+
 /** POST { sequence, segment } : assemble la profondeur du segment et la soumet au modèle. */
 async function submitDepthVideo(req, res, url, body) {
   const key = falKey();
@@ -123,29 +126,34 @@ async function submitDepthVideo(req, res, url, body) {
   if (frames.length < MIN_FRAMES || frames.length > MAX_FRAMES) {
     return sendJson(res, 400, { error: `la passe profondeur du segment doit compter de ${MIN_FRAMES} à ${MAX_FRAMES} images (ici ${frames.length})` });
   }
+  const lock = jobFile(dir, segment);
   const previous = readJob(dir, segment);
+  if (pendingSubmissions.has(lock)) return sendJson(res, 409, { error: 'Une génération est déjà en cours pour ce segment.', status: 'pending' });
   if (previous && !FINAL_STATES.has(previous.status)) return sendJson(res, 409, { error: 'Une génération est déjà en cours pour ce segment.', status: previous.status });
 
-  const segDir = path.join(dir, segName(segment));
-  const depthVideo = await deps.assemble(path.join(segDir, 'depth'), sequence.fps || 24, path.join(segDir, 'depth.mp4'));
-  if (fs.statSync(depthVideo).size > MAX_UPLOAD_BYTES) return sendJson(res, 413, { error: 'vidéo de profondeur trop lourde pour l’envoi direct' });
-  const color = passFrames(dir, segment, 'color')[0];
-  const payload = buildPayload({
-    prompt: meta.prompt,
-    depthVideoUrl: dataUri(depthVideo, 'video/mp4'),
-    referenceUrl: color ? dataUri(path.join(segDir, 'color', color), 'image/jpeg') : null
-  });
-  const model = depthModel();
-  const upstream = await deps.fetch(`https://queue.fal.run/${model}`, {
-    method: 'POST', headers: { Authorization: `Key ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
-  });
-  const result = await upstream.json().catch(() => ({}));
-  if (!upstream.ok) return sendJson(res, upstream.status, { error: result.detail ? JSON.stringify(result.detail) : (result.error || `fal.ai HTTP ${upstream.status}`) });
-  if (!result.request_id || !result.status_url || !result.response_url) return sendJson(res, 502, { error: 'Réponse fal.ai sans identifiant de suivi.' });
-  const job = { model, requestId: result.request_id, statusUrl: result.status_url, responseUrl: result.response_url,
-    status: 'pending', frames: frames.length, estimatedCost: estimateCost(frames.length), submittedAt: new Date().toISOString(), video: null };
-  writeJsonAtomic(jobFile(dir, segment), job);
-  sendJson(res, 202, { segment, status: job.status, estimatedCost: job.estimatedCost, model, folder: `${prefix}${segName(segment)}/` });
+  pendingSubmissions.add(lock);
+  try {
+    const segDir = path.join(dir, segName(segment));
+    const depthVideo = await deps.assemble(path.join(segDir, 'depth'), sequence.fps || 24, path.join(segDir, 'depth.mp4'));
+    if (fs.statSync(depthVideo).size > MAX_UPLOAD_BYTES) return sendJson(res, 413, { error: 'vidéo de profondeur trop lourde pour l’envoi direct' });
+    const color = passFrames(dir, segment, 'color')[0];
+    const payload = buildPayload({
+      prompt: meta.prompt,
+      depthVideoUrl: dataUri(depthVideo, 'video/mp4'),
+      referenceUrl: color ? dataUri(path.join(segDir, 'color', color), 'image/jpeg') : null
+    });
+    const model = depthModel();
+    const upstream = await deps.fetch(`https://queue.fal.run/${model}`, {
+      method: 'POST', headers: { Authorization: `Key ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+    });
+    const result = await upstream.json().catch(() => ({}));
+    if (!upstream.ok) return sendJson(res, upstream.status, { error: result.detail ? JSON.stringify(result.detail) : (result.error || `fal.ai HTTP ${upstream.status}`) });
+    if (!result.request_id || !result.status_url || !result.response_url) return sendJson(res, 502, { error: 'Réponse fal.ai sans identifiant de suivi.' });
+    const job = { model, requestId: result.request_id, statusUrl: result.status_url, responseUrl: result.response_url,
+      status: 'pending', frames: frames.length, estimatedCost: estimateCost(frames.length), submittedAt: new Date().toISOString(), video: null };
+    writeJsonAtomic(jobFile(dir, segment), job);
+    sendJson(res, 202, { segment, status: job.status, estimatedCost: job.estimatedCost, model, folder: `${prefix}${segName(segment)}/` });
+  } finally { pendingSubmissions.delete(lock); }
 }
 
 /** GET ?sequence&segment : suit la tâche ; une fois terminée, télécharge seg-XX/ia-profondeur.mp4. */

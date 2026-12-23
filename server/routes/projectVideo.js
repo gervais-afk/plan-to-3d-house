@@ -7,6 +7,28 @@ const AiPrompt = require('../../js/aiPrompt');
 const { projectSlug, ensureProjectMedia, resolveProjectAsset, ROOT, PROJECTS } = require('../context');
 const { readOptionalJsonBody, readBody, sendJson, atomicFile, writeJsonAtomic, updateManifest } = require('../http');
 
+// Polices des bandeaux du film. FFmpeg ne lit pas les .woff2 du site (il plante) : polices du système,
+// recherchées sur Linux, Windows et macOS.
+const CAPTION_FONTS = {
+  serif: ['/usr/share/fonts/truetype/noto/NotoSerif-Regular.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf',
+    path.join(process.env.WINDIR || 'C:\\Windows', 'Fonts', 'georgia.ttf'), '/System/Library/Fonts/Supplemental/Georgia.ttf'],
+  sans: ['/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
+    path.join(process.env.WINDIR || 'C:\\Windows', 'Fonts', 'arial.ttf'), '/System/Library/Fonts/Supplemental/Arial.ttf']
+};
+/** { serif, sans } ou null. Une seule famille présente suffit aux deux usages. */
+function captionFonts(exists = fs.existsSync) {
+  const serif = CAPTION_FONTS.serif.find(file => exists(file)), sans = CAPTION_FONTS.sans.find(file => exists(file));
+  return serif || sans ? { serif: serif || sans, sans: sans || serif } : null;
+}
+
+/** Bandeau d'une scène : titre et mention non contractuelle. Chemins relatifs au dossier de travail de FFmpeg. */
+function captionFilter(index) {
+  return ',drawbox=x=0:y=ih-78:w=iw:h=78:color=#141d17@0.72:t=fill'
+    + ',drawbox=x=42:y=ih-62:w=3:h=44:color=#c5a065@0.95:t=fill'
+    + `,drawtext=fontfile=serif.ttf:textfile=title-${index}.txt:expansion=none:fontsize=24:fontcolor=#f6f2ea:x=58:y=h-63`
+    + `,drawtext=fontfile=sans.ttf:textfile=sub-${index}.txt:expansion=none:fontsize=12:fontcolor=#d6cbb8:x=58:y=h-31`;
+}
+
 // Transcode un flux WebM capturé par MediaRecorder en MP4 H.264 universel (iPhone/WhatsApp/Safari) si ffmpeg est présent.
 function transcodeWebmToMp4(inputPath, outputPath) {
   return new Promise((resolve) => {
@@ -138,6 +160,10 @@ function renderProjectVideo(req, res, url) {
 
     if (!scenes.length) return sendJson(res, 400, { error: 'Aucune image disponible dans ce projet pour générer une vidéo.' });
 
+    // Sans police, le film sortirait sans sa mention « non contractuel » : on refuse plutôt que de l'omettre.
+    const fonts = captionFonts();
+    if (!fonts) return sendJson(res, 503, { error: 'Aucune police système trouvée pour inscrire la mention « non contractuel » sur le film (Georgia, Arial, Noto ou DejaVu).' });
+
     const voiceAsset = opts && opts.voiceoverFile
       ? resolveProjectAsset(slug, opts.voiceoverFile, path.join('generated', 'audio'))
       : null;
@@ -148,18 +174,14 @@ function renderProjectVideo(req, res, url) {
     fs.mkdirSync(dir, { recursive: true });
     const target = path.join(dir, `${id}.mp4`);
     const tmpCaptionsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'archicam-film-'));
+    // Copiées à côté des textes : FFmpeg travaille en chemins relatifs, sans échappement propre à Windows.
+    fs.copyFileSync(fonts.serif, path.join(tmpCaptionsDir, 'serif.ttf'));
+    fs.copyFileSync(fonts.sans, path.join(tmpCaptionsDir, 'sans.ttf'));
 
     const fps = 25;
     const clipSec = isTransitionMode ? 4.4 : 6.2;
     const xfadeSec = isTransitionMode ? 1.5 : 1.1;
     const clipFrames = Math.round(clipSec * fps);
-    const fontSerif = fs.existsSync('/usr/share/fonts/truetype/noto/NotoSerif-Regular.ttf')
-      ? '/usr/share/fonts/truetype/noto/NotoSerif-Regular.ttf'
-      : '/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf';
-    const fontSans = fs.existsSync('/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf')
-      ? '/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf'
-      : '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf';
-    const hasFonts = fs.existsSync(fontSerif) && fs.existsSync(fontSans);
 
     const motions = [
       `z='1.00+0.075*(on/${clipFrames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'`,
@@ -185,15 +207,8 @@ function renderProjectVideo(req, res, url) {
 
       let chain = `[${i}:v]crop=iw:ih*0.955:0:0,scale=2560:1440:force_original_aspect_ratio=increase,crop=2560:1440,setsar=1,`
         + `zoompan=${motion}:d=${clipFrames}:s=1280x720:fps=${fps},`
-        + `eq=contrast=1.03:saturation=1.05:brightness=0.005,format=yuv420p`;
-
-      if (hasFonts) {
-        const escPath = p => p.replace(/\\/g, '/').replace(/:/g, '\\:');
-        chain += `,drawbox=x=0:y=ih-78:w=iw:h=78:color=#141d17@0.72:t=fill`
-          + `,drawbox=x=42:y=ih-62:w=3:h=44:color=#c5a065@0.95:t=fill`
-          + `,drawtext=fontfile='${escPath(fontSerif)}':textfile='${escPath(titleFile)}':fontsize=24:fontcolor=#f6f2ea:x=58:y=h-63`
-          + `,drawtext=fontfile='${escPath(fontSans)}':textfile='${escPath(subFile)}':fontsize=12:fontcolor=#d6cbb8:x=58:y=h-31`;
-      }
+        + `eq=contrast=1.03:saturation=1.05:brightness=0.005,format=yuv420p`
+        + captionFilter(i);
       chain += `[v${i}]`;
       filterParts.push(chain);
     });
@@ -238,7 +253,7 @@ function renderProjectVideo(req, res, url) {
       target
     );
 
-    execFile('ffmpeg', args, { timeout: 180000 }, (err) => {
+    execFile('ffmpeg', args, { timeout: 180000, cwd: tmpCaptionsDir }, (err) => {
       fs.rm(tmpCaptionsDir, { recursive: true, force: true }, () => {});
       if (err || !fs.existsSync(target) || !fs.statSync(target).size) {
         fs.rm(target, { force: true }, () => {});
@@ -445,4 +460,4 @@ function saveSequenceManifest(req, res, url) {
   });
 }
 
-module.exports = { transcodeWebmToMp4, renderProjectVideo, saveVideo, SEQUENCE_PASSES, sequenceDir, saveSequenceFrame, saveSequenceManifest };
+module.exports = { captionFonts, captionFilter, transcodeWebmToMp4, renderProjectVideo, saveVideo, SEQUENCE_PASSES, sequenceDir, saveSequenceFrame, saveSequenceManifest };

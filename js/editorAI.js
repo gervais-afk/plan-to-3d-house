@@ -207,10 +207,14 @@ Rules:
     // Validation topologique préalable (avant toute injection dans le projet)
     const topology = Topology ? Topology.validate(ai || {}, ppm / factor) : null;
     const removedWallMap = new Map();
+    const adjustedWallMap = new Map();
     const rejectedRoomMap = new Map();
     if (topology) {
       (topology.removedWalls || []).forEach(rw => {
         if (Number.isInteger(rw.sourceIndex)) removedWallMap.set(rw.sourceIndex, rw);
+      });
+      (topology.adjustedWalls || []).forEach(aw => {
+        if (Number.isInteger(aw.sourceIndex)) adjustedWallMap.set(aw.sourceIndex, aw);
       });
       (topology.rejectedRooms || []).forEach(rr => {
         if (Number.isInteger(rr.sourceIndex)) rejectedRoomMap.set(rr.sourceIndex, rr);
@@ -225,7 +229,10 @@ Rules:
         flag('mur', wLabel, 'Coordonnées invalides ou manquantes.', null);
         return;
       }
-      const a = [X(w.x1), Z(w.y1)], b = [X(w.x2), Z(w.y2)];
+      // Mur prolongé ou raccourci par AITopology : ses extrémités corrigées remplacent la lecture brute.
+      const fixed = adjustedWallMap.get(idx), px = m => m * ppm / factor;
+      const [ends0, ends1] = fixed ? [fixed.a.map(px), fixed.b.map(px)] : [[w.x1, w.y1], [w.x2, w.y2]];
+      const a = [X(ends0[0]), Z(ends0[1])], b = [X(ends1[0]), Z(ends1[1])];
       const mid = posOf((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
       if (removedWallMap.has(idx)) {
         flag('mur', wLabel, removedWallMap.get(idx).reason, mid);
