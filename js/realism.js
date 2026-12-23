@@ -973,14 +973,29 @@
     return group;
   };
 
+  /** Fusionne étage par étage : la vue éclatée déplace chaque niveau d'un bloc. */
+  P.mergeByLevel = function (objects, altitude) {
+    const group = new THREE.Group(), levels = new Map();
+    objects.forEach(o => {
+      const level = o.userData.level ?? LevelHeights.levelAt(HOUSE_DATA.config, altitude(o) + 0.001);
+      if (!levels.has(level)) levels.set(level, []);
+      levels.get(level).push(o);
+    });
+    levels.forEach((list, level) => {
+      const from = group.children.length;
+      this.mergeInto(list, group);
+      group.children.slice(from).forEach(child => { child.userData.level = level; });
+    });
+    return group;
+  };
+
   P.mergeStatic = function () {
     this.wallMeshes.forEach(m => {
       m.scale.y = 1;
       m.position.y = m.userData.baseY + m.userData.nominalHeight / 2;
     });
     this.scene.updateMatrixWorld(true);
-    this.colliderBoxes = this.wallMeshes.filter(m => m.userData.collide).map(m => new THREE.Box3().setFromObject(m));
-    this.elevatedGroup = this.mergeInto(this.wallMeshes, new THREE.Group());
+    this.elevatedGroup = this.mergeByLevel(this.wallMeshes, m => m.userData.baseY);
     this.scene.add(this.elevatedGroup);
     this.wallMeshes = [];
     this.setElevation(this.elevationProgress);
@@ -993,7 +1008,7 @@
       o.scale.set(1, 1, 1);
       o.position.y = o.userData.nominalY || 0;
     });
-    this.furnGroup = this.mergeInto(mergeable, new THREE.Group());
+    this.furnGroup = this.mergeByLevel(mergeable, o => o.userData.nominalY || 0);
     this.scene.add(this.furnGroup);
     this.furnitureMeshes = (this.windGroups || []).slice();
     this.collectMaterials();

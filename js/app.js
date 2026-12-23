@@ -1204,12 +1204,16 @@ window.startProjectViewer = () => {
   const btnTimelapse = document.getElementById('btn-timelapse');
   if (btnTimelapse) btnTimelapse.addEventListener('click', () => houseScene.playConstruction());
   function toggleSectionCut() {
-    const active = houseScene.toggleSectionCut();
+    // Coupe le niveau que l'on regarde
+    const active = houseScene.toggleSectionCut(activeRoom ? Number(activeRoom.level) || 0 : undefined);
     if (btnSection) { btnSection.classList.toggle('is-active', active); btnSection.setAttribute('aria-pressed', String(active)); }
   }
+  let explodedFrom = null; // pièce regardée à l'ouverture de la vue éclatée
   function toggleExploded() {
     const requested = !houseScene.explodedTarget;
     const active = houseScene.setExploded(requested);
+    explodedFrom = active ? activeRoom : null;
+    if (active && levelPicker.value !== 'all') { levelPicker.value = 'all'; sliceTarget = null; houseScene.renderer.clippingPlanes = []; }
     if (btnExplode) { btnExplode.classList.toggle('is-active', active); btnExplode.setAttribute('aria-pressed', String(active)); }
   }
   if (btnSection) btnSection.addEventListener('click', toggleSectionCut);
@@ -1455,6 +1459,7 @@ window.startProjectViewer = () => {
     else zone.style.removeProperty('top');
   }
   addEventListener('resize', placeZone);
+  LevelHeights.usedLevels(HOUSE_DATA).filter(level => level > 1).forEach(level => levelPicker.add(new Option(`Étage ${level}`, String(level))));
   levelPicker.hidden = !HOUSE_DATA.edition || Boolean(portalContext?.decision);
   const ceiling = new THREE.Plane(new THREE.Vector3(0, -1, 0), 12);
   const base = new THREE.Plane(new THREE.Vector3(0, 1, 0), 2);
@@ -1462,9 +1467,10 @@ window.startProjectViewer = () => {
   levelPicker.addEventListener('change', () => {
     hidePhotoOverlay();
     if (houseScene.sectionEnabled) toggleSectionCut();
+    if (houseScene.explodedTarget) toggleExploded();
     houseScene.setElevation(1);
     const floorY = level => LevelHeights.floorElevation(HOUSE_DATA.config, level);
-    sliceTarget = levelPicker.value === 'all' ? [12, 2] : levelPicker.value === '0' ? [floorY(1) - .7, 2] : [floorY(2) - .7, -floorY(1) + .2];
+    sliceTarget = levelPicker.value === 'all' ? [12, 2] : [floorY(Number(levelPicker.value) + 1) - .7, Number(levelPicker.value) ? -floorY(levelPicker.value) + .2 : 2];
     houseScene.renderer.clippingPlanes = [ceiling, base];
   });
   const pdfButton = document.getElementById('client-pdf');
@@ -2899,7 +2905,7 @@ window.startProjectViewer = () => {
     const heading=Math.atan2(a.x-b.x,a.z-b.z);
     const diff=Math.atan2(Math.sin(heading-walkController.yaw),Math.cos(heading-walkController.yaw));
     walkController.yaw+=diff*(1-Math.exp(-dt*9)); walkController.pitch=-.13; walkController.updateCameraRotation();
-    if(t===end){walkController.start(pts[end],1);walkController.yaw=-Math.PI/2;walkController.updateCameraRotation();climb=null;guidedAnnouncement.textContent='Arrivée au palier de l’étage.';}
+    if(t===end){walkController.start(pts[end],houseScene.stairLevel);walkController.yaw=-Math.PI/2;walkController.updateCameraRotation();climb=null;guidedAnnouncement.textContent='Arrivée au palier de l’étage.';}
   }
   let slowTime = 0;
   function animate() {
@@ -2956,7 +2962,12 @@ window.startProjectViewer = () => {
     }
 
     // Plafonds seulement à hauteur d'homme : intérieur réaliste, maquette ouverte vue d'en haut
-    houseScene.setCeilingsVisible(pinnedView?.ceilings ?? (houseScene.camera.position.y < 2.7 && houseScene.elevationProgress >= 0.99));
+    const eye = houseScene.camera.position, eyeLevel = LevelHeights.levelAt(HOUSE_DATA.config, eye.y);
+    const indoors = eye.y - LevelHeights.floorElevation(HOUSE_DATA.config, eyeLevel) < 2.7
+      && (eyeLevel === 0 || HOUSE_DATA.rooms.some(r => (Number(r.level) || 0) === eyeLevel && roomContains(r, eye.x, eye.z)));
+    houseScene.setCeilingsVisible(pinnedView?.ceilings ?? (indoors && houseScene.elevationProgress >= 0.99));
+    // Entrer dans une pièce referme la vue éclatée : les étages reprennent leur place sous les pieds du visiteur
+    if (houseScene.explodedTarget && !pinnedView && (currentMode === 'walk' || (activeRoom && activeRoom !== explodedFrom))) toggleExploded();
 
     if (!radarPanel.hidden) minimap.update(activeRoom ? activeRoom.id : null);
     houseScene.render(dt);

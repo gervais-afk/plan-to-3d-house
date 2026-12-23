@@ -275,7 +275,40 @@ const PlanGeometry = (() => {
     return [...span.start.points, ...span.end.points.slice().reverse()].map(([a, s]) => [wall.from[0] + ux * a - uz * s, wall.from[1] + uz * a + ux * s]);
   }
 
-  return { region, area, signedArea, contains, roomPolygon, wellsAt, wallPieces, wallSpans, spanFootprint };
+  /**
+   * Volumes pleins d'un mur de hauteur `H` : trumeaux, linteaux et allèges.
+   * @returns {{ span: object, y: number, height: number }[]} `y` depuis le sol du niveau
+   */
+  function wallSolids(wall, pieces, H) {
+    const solids = [];
+    const add = (from, to, y, height) => { if (height > 0.02) wallSpans(pieces, from, to).forEach(span => solids.push({ span, y, height })); };
+    let cursor = -Infinity;
+    (wall.openings || []).forEach(op => {
+      const s = op.at - op.w / 2, e = op.at + op.w / 2, top = op.sill + op.h;
+      if (s - cursor > 0.02) add(cursor, s, 0, H);
+      add(s, e, top, H - top);
+      add(s, e, 0, op.sill);
+      cursor = Math.max(cursor, e);
+    });
+    add(cursor, Infinity, 0, H);
+    return solids;
+  }
+
+  // Espaces ouverts : leur dessus n'est pas une dalle d'étage
+  const OPEN = /terrasse|balcon|v[ée]randa|porche|perron|cour|jardin|all[ée]e|pergola|auvent/i;
+  /**
+   * Dalle d'un étage : pièces du niveau, dessus des pièces fermées du niveau inférieur, et cloisons (elles
+   * comblent l'intervalle entre deux pièces dessinées à leurs nus), moins les trémies.
+   */
+  function slabParts(project, level, pieces = wallPieces(project.walls)) {
+    const outlines = (project.rooms || []).filter(room => levelOf(room) === level || (levelOf(room) === level - 1 && !OPEN.test(room.name || ''))).map(roomPolygon);
+    const partitions = (project.walls || []).flatMap((w, i) => w.type !== 'ext' && (levelOf(w) === level || levelOf(w) === level - 1)
+      ? wallSpans(pieces[i]).map(span => spanFootprint(w, span)) : []);
+    return outlines.length ? region([...outlines, ...partitions], wellsAt(project.stairwells, level)) : [];
+  }
+  const covers = (parts, x, z) => parts.some(p => contains(p.outer, x, z) && !p.holes.some(h => contains(h, x, z)));
+
+  return { region, area, signedArea, contains, covers, roomPolygon, wellsAt, slabParts, wallPieces, wallSpans, wallSolids, spanFootprint };
 })();
 
 if (typeof window !== 'undefined') window.PlanGeometry = PlanGeometry;
