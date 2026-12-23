@@ -1,6 +1,7 @@
 // Table des routes de l'API. L'ordre compte : la première route qui correspond traite la requête.
 // Chaque route : `method` (facultatif), puis `path` (égalité), `prefix` (début) ou `pattern` (expression régulière).
 const { readBody, sendJson } = require('./http');
+const { log } = require('./log');
 const { presentationApi, clientFeedback, clientDecisions } = require('./routes/client');
 const { listProjects, cabinetApi, cabinetLogoApi, cabinetMercurialeApi, saveProject, projectDraftApi, compareProjectsApi,
   planchesApi, revisionsApi, variantsApi } = require('./routes/projects');
@@ -89,7 +90,13 @@ function matches(route, method, urlPath) {
 function dispatch(context) {
   const route = routes.find(r => matches(r, context.req.method, context.urlPath));
   if (!route) return false;
-  route.handle(context);
+  // Une erreur imprévue, immédiate ou différée, répond 500 au lieu d'arrêter tout l'atelier.
+  const failed = error => {
+    log('error', 'route', { path: context.urlPath, message: error?.message, stack: error?.stack });
+    if (context.res.headersSent) context.res.destroy();
+    else sendJson(context.res, 500, { error: 'Le serveur n’a pas pu terminer la demande.' });
+  };
+  try { Promise.resolve(route.handle(context)).catch(failed); } catch (error) { failed(error); }
   return true;
 }
 

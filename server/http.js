@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const { randomUUID } = require('node:crypto');
+const { log } = require('./log');
 
 const TYPES = {
   '.pdf': 'application/pdf',
@@ -54,7 +55,7 @@ function readBody(req, res, limit, cb) {
     catch { return sendJson(res, 400, { error: 'Le corps de la requête doit être un JSON valide.' }); }
     try { await cb(value); }
     catch (error) {
-      console.error('Erreur de traitement de la requête', error);
+      log('error', 'body-handler', { path: String(req.url || '').split('?')[0], message: error?.message, stack: error?.stack });
       sendJson(res, 500, { error: 'Le serveur n’a pas pu terminer la demande.' });
     }
   });

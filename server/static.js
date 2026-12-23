@@ -1,12 +1,73 @@
-// Fichiers statiques : project.json filtré pour les invités (client, budget), plages d'octets pour les médias.
+// Fichiers statiques : project.json filtré pour les invités (client, budget), plages d'octets pour les médias,
+// ETag/304, compression brotli ou gzip gardée en mémoire tant que le fichier ne change pas.
 const fs = require('fs');
 const path = require('path');
 const { createHash } = require('node:crypto');
+const zlib = require('node:zlib');
+const { promisify } = require('node:util');
 const { TYPES } = require('./http');
+const { log } = require('./log');
 let SharePack = null;
 try { SharePack = require('../js/sharePack'); } catch { SharePack = null; }
 let DeliverableGate = null;
 try { DeliverableGate = require('../js/deliverableGate'); } catch { DeliverableGate = null; }
+
+const brotli = promisify(zlib.brotliCompress), gzip = promisify(zlib.gzip);
+const COMPRESSIBLE = /^(?:text\/|application\/json|image\/svg|model\/gltf\+json)/;
+const MAX_CACHED_FILE = 4 * 1024 * 1024, MAX_CACHE = 64 * 1024 * 1024;
+
+/** Contenu des fichiers (brut ou compressé) gardé en mémoire ; date ou taille différente : le fichier est relu. */
+const cache = new Map(); // clé → { stamp, body: Promise<Buffer>, size } ; l'ordre d'insertion sert d'ancienneté
+let cacheSize = 0;
+const stampOf = stat => `${stat.size.toString(16)}-${Math.round(stat.mtimeMs * 1000).toString(16)}`;
+function drop(key) { cacheSize -= cache.get(key)?.size || 0; cache.delete(key); }
+function cached(key, stamp, produce) {
+  const hit = cache.get(key);
+  if (hit?.stamp === stamp) { cache.delete(key); cache.set(key, hit); return hit.body; }
+  drop(key);
+  const entry = { stamp, size: 0, body: produce() };
+  cache.set(key, entry);
+  entry.body.then(body => {
+    if (cache.get(key) !== entry) return;
+    entry.size = body.length; cacheSize += body.length;
+    for (const oldest of cache.keys()) { if (cacheSize <= MAX_CACHE || oldest === key) break; drop(oldest); }
+  }, () => { if (cache.get(key) === entry) drop(key); });
+  return entry.body;
+}
+const readRaw = (file, stat) => (stat.size > MAX_CACHED_FILE ? fs.promises.readFile(file) : cached(file, stampOf(stat), () => fs.promises.readFile(file)));
+const readText = async file => (await readRaw(file, await fs.promises.stat(file))).toString('utf8');
+const readEncoded = (file, stat, encoding) => cached(`${encoding}:${file}`, stampOf(stat), async () => compress(await readRaw(file, stat), encoding));
+const compress = (body, encoding) => (encoding === 'br'
+  ? brotli(body, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } }) : gzip(body));
+
+function acceptedEncoding(req) {
+  const accepted = new Set(String(req.headers['accept-encoding'] || '').toLowerCase().split(',')
+    .map(part => part.trim().split(/\s*;\s*/)).filter(([, q]) => !/^q=0(?:\.0*)?$/.test(q || '')).map(([name]) => name));
+  return ['br', 'gzip'].find(name => accepted.has(name)) || null;
+}
+
+/**
+ * Durée de conservation côté navigateur. Une bibliothèque dont le nom porte la version ne change jamais ;
+ * le code et les projets sont revalidés à chaque fois (réponse 304 vide si rien n'a changé).
+ * Avec le portail, seuls polices et bibliothèques, communes à tous, échappent à l'interdiction de conserver.
+ */
+function cacheControl(relative, portalEnabled) {
+  const scope = portalEnabled ? 'private' : 'public';
+  if (/^assets\/vendor\/.*\d+\.\d+\.\d+/.test(relative)) return `${scope}, max-age=31536000, immutable`;
+  if (/^assets\/(?:vendor|fonts)\//.test(relative)) return `${scope}, max-age=86400`;
+  if (portalEnabled) return 'private, no-store';
+  return relative.startsWith('assets/models/') ? 'public, max-age=86400' : 'no-cache';
+}
+
+const sameTag = (header, etag) => String(header || '').split(',').some(tag => ['*', etag].includes(tag.trim().replace(/^W\//, '')));
+
+/** Réponse construite en mémoire (page enrichie, projet filtré) : compressée si le navigateur l'accepte. */
+async function sendBody(req, res, body, headers) {
+  const encoding = body.length > 1024 ? acceptedEncoding(req) : null;
+  const sent = encoding ? await compress(body, encoding) : body;
+  res.writeHead(200, { ...headers, Vary: 'Accept-Encoding', ...(encoding && { 'Content-Encoding': encoding }), 'Content-Length': sent.length });
+  res.end(req.method === 'HEAD' ? undefined : sent);
+}
 
 function safeHostOrigin(req) {
   const host = String(req?.headers?.host || '').trim();
@@ -15,7 +76,7 @@ function safeHostOrigin(req) {
   return `${proto}://${host}`;
 }
 
-function readDynamicOpenGraph(req, file, access, options = {}) {
+async function readDynamicOpenGraph(req, file, access, options = {}) {
   if (!SharePack) return null;
   let reqUrl = options.url;
   if (!reqUrl) {
@@ -32,10 +93,10 @@ function readDynamicOpenGraph(req, file, access, options = {}) {
   const projectFile = path.join(rootDir, 'projects', rawSlug, 'project.json');
   const manifestFile = path.join(rootDir, 'projects', rawSlug, 'generated', 'manifest.json');
   try {
-    const project = JSON.parse(fs.readFileSync(projectFile, 'utf8'));
+    const project = JSON.parse(await readText(projectFile));
     let media = null;
     try {
-      const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+      const manifest = JSON.parse(await readText(manifestFile));
       const items = Array.isArray(manifest?.items) ? manifest.items : [];
       media = {
         images: items.filter(it => it && it.kind !== 'video' && it.kind !== 'render'),
@@ -58,70 +119,76 @@ function readDynamicOpenGraph(req, file, access, options = {}) {
 }
 
 // `file` est le chemin absolu déjà confiné à la racine ; `relative` son chemin en « / ».
-function serveStatic(req, res, file, relative, access, options = {}) {
-  fs.realpath(file, (realErr, realFile) => {
-    if (realErr || realFile !== file) { res.writeHead(404); return res.end('Not found'); }
-    if (['index.html', 'accueil.html'].includes(relative) && (req.method === 'GET' || req.method === 'HEAD')) {
-      const og = readDynamicOpenGraph(req, file, access, options);
+async function serveStatic(req, res, file, relative, access, options = {}) {
+  const notFound = () => { res.writeHead(404); res.end('Not found'); };
+  try {
+    let stat;
+    try {
+      if (await fs.promises.realpath(file) !== file) return notFound(); // lien symbolique ou casse différente
+      stat = await fs.promises.stat(file);
+    } catch { return notFound(); }
+    if (!stat.isFile()) return notFound();
+    if (['index.html', 'accueil.html'].includes(relative)) {
+      const og = await readDynamicOpenGraph(req, file, access, options);
       if (og) {
-        try {
-          const html = fs.readFileSync(file, 'utf8');
-          const body = Buffer.from(SharePack.injectOpenGraphHtml(html, og), 'utf8');
-          res.writeHead(200, {
-            'Content-Type': 'text/html; charset=utf-8',
-            'Content-Length': body.length,
-            'Cache-Control': 'private, no-store'
-          });
-          return req.method === 'HEAD' ? res.end() : res.end(body);
-        } catch { /* repli statique standard */ }
+        const html = (await readRaw(file, stat)).toString('utf8');
+        return await sendBody(req, res, Buffer.from(SharePack.injectOpenGraphHtml(html, og), 'utf8'),
+          { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store' });
       }
     }
-    if (/^projects\/[^/]+\/project\.json$/.test(relative) && access.session?.role !== 'architect') {
-      try {
-        const raw = fs.readFileSync(file, 'utf8');
-        const project = JSON.parse(raw);
-        if (project.meta && project.meta.clientVisible !== true) delete project.meta.client;
-        // Budget : les réglages de prix de l'agence ne quittent le serveur que si le partage est explicitement activé.
-        if (project.meta && project.meta.budgetShared !== true) delete project.estimate;
-        const body = Buffer.from(JSON.stringify(project));
-        const headers = { 'Content-Type': 'application/json', 'Content-Length': body.length, 'Cache-Control': 'private, no-store' };
-        if (access.session?.role) headers['X-Project-Model-Hash'] = createHash('sha256').update(raw).digest('hex');
-        res.writeHead(200, headers);
-        return req.method === 'HEAD' ? res.end() : res.end(body);
-      } catch { res.writeHead(500); return res.end('Project data unavailable'); }
-    }
-    fs.stat(file, (err, stat) => {
-      if (err || !stat.isFile()) { res.writeHead(404); return res.end('Not found'); }
-      const ext = path.extname(file).toLowerCase();
-      const mime = TYPES[ext] || 'application/octet-stream';
-      const range = req.headers.range;
-      if (range && stat.size > 0) {
-        const parts = range.replace(/bytes=/, '').split('-');
-        const start = parseInt(parts[0], 10);
-        const end = parts[1] ? parseInt(parts[1], 10) : stat.size - 1;
-        if (!Number.isInteger(start) || !Number.isInteger(end) || start >= stat.size || end >= stat.size || start > end) {
-          res.writeHead(416, { 'Content-Range': `bytes */${stat.size}` });
-          return res.end();
-        }
-        res.writeHead(206, {
-          'Content-Range': `bytes ${start}-${end}/${stat.size}`,
-          'Accept-Ranges': 'bytes',
-          'Content-Length': end - start + 1,
-          'Content-Type': mime
-        });
-        if (req.method === 'HEAD') return res.end();
-        fs.createReadStream(file, { start, end }).on('error', () => res.destroy()).pipe(res);
-      } else {
-        res.writeHead(200, {
-          'Content-Length': stat.size,
-          'Accept-Ranges': 'bytes',
-          'Content-Type': mime
-        });
-        if (req.method === 'HEAD') return res.end();
-        fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
-      }
-    });
-  });
+    if (/^projects\/[^/]+\/project\.json$/.test(relative) && access.session?.role !== 'architect') return await sendFilteredProject(req, res, file, stat, access);
+    await sendFile(req, res, file, relative, stat, options);
+  } catch (error) {
+    log('error', 'static', { path: relative, message: error.message });
+    if (res.headersSent) return res.destroy();
+    res.writeHead(500); res.end('Lecture impossible');
+  }
 }
 
-module.exports = { serveStatic };
+async function sendFilteredProject(req, res, file, stat, access) {
+  let raw, project;
+  try { raw = (await readRaw(file, stat)).toString('utf8'); project = JSON.parse(raw); }
+  catch { res.writeHead(500); return res.end('Project data unavailable'); }
+  if (project.meta && project.meta.clientVisible !== true) delete project.meta.client;
+  // Budget : les réglages de prix de l'agence ne quittent le serveur que si le partage est explicitement activé.
+  if (project.meta && project.meta.budgetShared !== true) delete project.estimate;
+  const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' };
+  if (access.session?.role) headers['X-Project-Model-Hash'] = createHash('sha256').update(raw).digest('hex');
+  await sendBody(req, res, Buffer.from(JSON.stringify(project)), headers);
+}
+
+async function sendFile(req, res, file, relative, stat, options) {
+  const mime = TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
+  const control = cacheControl(relative, options.portalEnabled);
+  const headers = { 'Content-Type': mime, 'Cache-Control': control, 'Last-Modified': stat.mtime.toUTCString() };
+  const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+  const compressible = COMPRESSIBLE.test(mime) && stat.size > 1024 && stat.size <= MAX_CACHED_FILE;
+  if (compressible) headers.Vary = 'Accept-Encoding';
+  const encoding = compressible && !range ? acceptedEncoding(req) : null;
+  const etag = `"${stampOf(stat)}${encoding ? '-' + encoding : ''}"`;
+  if (!control.includes('no-store')) {
+    headers.ETag = etag;
+    if (sameTag(req.headers['if-none-match'], etag)) { res.writeHead(304, headers); return res.end(); }
+  }
+  if (encoding) {
+    const body = await readEncoded(file, stat, encoding);
+    res.writeHead(200, { ...headers, 'Content-Encoding': encoding, 'Content-Length': body.length });
+    return res.end(req.method === 'HEAD' ? undefined : body);
+  }
+  headers['Accept-Ranges'] = 'bytes';
+  // If-Range : la plage n'est servie que si le fichier n'a pas changé depuis le début du téléchargement.
+  const resumable = !req.headers['if-range'] || [etag, headers['Last-Modified']].includes(req.headers['if-range']);
+  if (range && (range[1] || range[2]) && resumable && stat.size > 0) {
+    const start = range[1] ? Number(range[1]) : Math.max(0, stat.size - Number(range[2])); // « -500 » : les 500 derniers octets
+    const end = range[1] && range[2] ? Math.min(Number(range[2]), stat.size - 1) : stat.size - 1;
+    if (start >= stat.size || start > end) { res.writeHead(416, { 'Content-Range': `bytes */${stat.size}` }); return res.end(); }
+    res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${stat.size}`, 'Content-Length': end - start + 1 });
+    if (req.method === 'HEAD') return res.end();
+    return fs.createReadStream(file, { start, end }).on('error', () => res.destroy()).pipe(res);
+  }
+  res.writeHead(200, { ...headers, 'Content-Length': stat.size });
+  if (req.method === 'HEAD') return res.end();
+  fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
+}
+
+module.exports = { serveStatic, acceptedEncoding, cacheControl };
