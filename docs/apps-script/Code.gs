@@ -5,7 +5,9 @@
  * Pour garder la même adresse /exec : Déployer > Gérer les déploiements > crayon > Nouvelle version.
  * (« Nouveau déploiement » créerait une autre adresse, que le calculateur ne connaît pas.)
  *
- * Le script écrit les colonnes A à O. Il ne touche jamais à P (lien WhatsApp) ni à Q (statut de relance).
+ * Le script écrit les colonnes A à O, sur la première ligne dont la colonne A est vide : P (lien WhatsApp) et
+ * Q (statut de relance) sont préremplies, donc appendRow écrirait en dessous. Il ne modifie jamais un P ou un Q
+ * existant ; sur une ligne qui n'en a pas, il recopie la formule et le menu de la ligne 2.
  * Tests : tests/apps-script-leads.test.cjs
  */
 const NOTIFY_EMAIL = ''; // adresse qui reçoit les alertes ; vide = aucun e-mail
@@ -135,20 +137,44 @@ function lireDemande(data) {
 
 function enregistrer(d) {
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheets()[0];
-  if (sheet.getLastRow() === 0) {
-    sheet.appendRow(HEADERS);
-    sheet.getRange(1, 1, 1, HEADERS.length).setFontWeight('bold');
+  const colonneA = sheet.getRange(1, 1, Math.max(1, sheet.getLastRow()), 1).getValues();
+  if (colonneA[0][0] === '') {
+    sheet.getRange(1, 1, 1, HEADERS.length).setValues([HEADERS]).setFontWeight('bold');
     sheet.setFrozenRows(1);
   }
-  sheet.appendRow([
+  let ligne = 2;
+  while (ligne <= colonneA.length && colonneA[ligne - 1][0] !== '') ligne++;
+  if (ligne > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), 50);
+
+  sheet.getRange(ligne, 1, 1, HEADERS.length).setValues([[
     new Date().toISOString(), // heure du serveur : celle du visiteur peut être fausse
     celluleSure(d.name), celluleSure(d.contact), celluleSure(d.city),
     celluleSure(d.profile), celluleSure(d.standing),
     d.hab, d.ann, d.niveaux, d.tva,
     d.total, d.low, d.high,
     celluleSure(d.duree), d.url
-  ]);
+  ]]);
   SpreadsheetApp.flush();
+
+  // Confort seulement : un échec ici ne doit pas déclarer la demande perdue.
+  try {
+    prolongerRelance(sheet, ligne);
+  } catch (err) {
+    console.error('Colonnes P et Q non prolongées : ' + err);
+  }
+}
+
+/** Au-delà des lignes préremplies, recopie la formule P2 et le menu Q2 ; jamais le statut choisi. */
+function prolongerRelance(sheet, ligne) {
+  if (ligne <= 2 || sheet.getMaxColumns() < 17) return;
+  const lien = sheet.getRange(ligne, 16);
+  if (lien.getFormula() === '' && lien.getValue() === '' && sheet.getRange(2, 16).getFormula() !== '') {
+    sheet.getRange(2, 16).copyTo(lien, SpreadsheetApp.CopyPasteType.PASTE_FORMULA, false);
+  }
+  const statut = sheet.getRange(ligne, 17);
+  if (!statut.getDataValidation() && sheet.getRange(2, 17).getDataValidation()) {
+    sheet.getRange(2, 17).copyTo(statut, SpreadsheetApp.CopyPasteType.PASTE_DATA_VALIDATION, false);
+  }
 }
 
 function prevenir(d) {

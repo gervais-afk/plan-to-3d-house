@@ -9,12 +9,25 @@ const code = fs.readFileSync(path.join(__dirname, '../docs/apps-script/Code.gs')
   .replace("const NOTIFY_EMAIL = '';", "const NOTIFY_EMAIL = 'cabinet@exemple.cm';");
 
 // Faux services Google : aucune demande ne quitte la machine.
-function google({ sheetFails = 0, mailFails = false } = {}) {
+function google({ sheetFails = 0, mailFails = false, prefilled = 0, copyFails = false } = {}) {
   const g = { rows: [], mails: [], cache: new Map(), props: new Map(), locked: false, sheetFails, mailFails };
+  g.lien = new Map(); // colonne P : ligne → formule
+  g.menu = new Map(); // colonne Q : ligne → liste déroulante
+  g.maxRows = Math.max(prefilled, 30);
+  for (let i = 2; i <= prefilled; i++) { g.lien.set(i, `=LIEN(C${i})`); g.menu.set(i, 'liste'); }
   const sheet = {
-    getLastRow: () => g.rows.length,
-    appendRow: r => { if (g.sheetFails-- > 0) throw new Error('feuille'); g.rows.push(Array.from(r)); },
-    getRange: () => ({ setFontWeight() {} }), setFrozenRows() {}
+    getLastRow: () => Math.max(g.rows.length, ...g.lien.keys()),
+    getMaxRows: () => g.maxRows, getMaxColumns: () => 26, insertRowsAfter: (_, n) => { g.maxRows += n; }, setFrozenRows() {},
+    getRange: (row, col, height = 1) => {
+      assert.ok(row + height - 1 <= g.maxRows, 'hors de la feuille');
+      return {
+        getValues: () => Array.from({ length: height }, (_, i) => [g.rows[row - 1 + i]?.[col - 1] ?? '']),
+        setValues([r]) { assert.equal(col, 1); if (g.sheetFails > 0 && row > 1) { g.sheetFails--; throw new Error('feuille'); } g.rows[row - 1] = Array.from(r); return this; },
+        setFontWeight() {}, getValue: () => '', getFormula: () => g.lien.get(row) ?? '', getDataValidation: () => g.menu.get(row) ?? null,
+        copyTo(cible, type) { if (copyFails) throw new Error('copie'); cible.recevoir(type, row); },
+        recevoir(type, source) { if (type === 'formule') g.lien.set(row, g.lien.get(source).replace(source, row)); else g.menu.set(row, g.menu.get(source)); }
+      };
+    }
   };
   const context = vm.createContext({
     console: { error() {} },
@@ -30,7 +43,7 @@ function google({ sheetFails = 0, mailFails = false } = {}) {
       computeDigest: (_, t) => crypto.createHash('sha256').update(t).digest(),
       base64EncodeWebSafe: b => Buffer.from(b).toString('base64url')
     },
-    SpreadsheetApp: { getActiveSpreadsheet: () => ({ getSheets: () => [sheet] }), flush() {} },
+    SpreadsheetApp: { CopyPasteType: { PASTE_FORMULA: 'formule', PASTE_DATA_VALIDATION: 'menu' }, getActiveSpreadsheet: () => ({ getSheets: () => [sheet] }), flush() {} },
     MailApp: { sendEmail: m => { assert.equal(g.locked, false); if (g.mailFails) throw new Error('mail'); g.mails.push(m); } }
   });
   vm.runInContext(code, context);
@@ -83,6 +96,31 @@ test('Un échec de la feuille ne bloque pas le second essai', () => {
   assert.deepEqual(g.post(demande()), { ok: true });
   assert.deepEqual(g.post(demande()), { ok: true, dedup: true });
   assert.equal(g.rows.length, 2);
+});
+
+test('Avec P et Q préremplies jusqu\'à la ligne 100, la demande tombe en face de son lien', () => {
+  const g = google({ prefilled: 100 });
+  const envoi = i => { g.cache.clear(); return g.post(demande({ contact: `client${i}@exemple.cm` })); };
+  g.maxRows = 101;
+  g.rows[100] = ['ancien essai resté en ligne 101'];
+  for (let i = 2; i <= 100; i++) assert.equal(envoi(i).ok, true);
+  assert.equal(g.rows[1][2], 'client2@exemple.cm');
+  assert.equal(g.rows[99][2], 'client100@exemple.cm');
+  assert.equal(g.rows[100][0], 'ancien essai resté en ligne 101');
+  assert.equal(g.lien.get(2), '=LIEN(C2)');
+  // Lignes suivantes : feuille agrandie, formule et menu recopiés.
+  assert.equal(envoi(102).ok, true);
+  assert.equal(g.rows[101][2], 'client102@exemple.cm');
+  assert.equal(g.lien.get(102), '=LIEN(C102)');
+  assert.equal(g.menu.get(102), 'liste');
+});
+
+test('Une ligne libérée est réutilisée, et une recopie impossible ne perd pas la demande', () => {
+  const g = google({ prefilled: 2, copyFails: true });
+  for (const c of ['a@exemple.cm', 'b@exemple.cm', 'c@exemple.cm']) assert.deepEqual(g.post(demande({ contact: c })), { ok: true });
+  delete g.rows[2];
+  g.post(demande({ contact: 'd@exemple.cm' }));
+  assert.deepEqual(g.rows.slice(1).map(r => r[2]), ['a@exemple.cm', 'd@exemple.cm', 'c@exemple.cm']);
 });
 
 test('Un e-mail en échec ne déclare pas la demande perdue', () => {
