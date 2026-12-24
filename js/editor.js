@@ -29,7 +29,7 @@
     select: 'Cliquez un élément pour le modifier · glissez pour déplacer · poignée circulaire pour pivoter un meuble',
     annotate: 'Cliquez sur une pièce ou un mur pour épingler une remarque (synchronisée avec la 3D et le portail client)',
     calibrate: 'Cliquez les deux extrémités d\'une cote connue du plan (loupe active), puis saisissez sa longueur réelle',
-    'verify-scale': 'Contrôle : cliquez les deux extrémités d\'une 2ᵉ cote connue (loupe active) pour vérifier l\'échelle (alerte > 1 %)',
+    'verify-scale': 'Contrôle : cliquez les deux extrémités d\'une 2ᵉ cote connue (loupe active) pour vérifier et affiner l\'échelle (alerte > 1 %)',
     rectify: 'Redressement 4 points : cliquez les 4 coins du cadre/plan dans l\'ordre (haut-gauche, haut-droite, bas-droite, bas-gauche)',
     'wall-ext': 'Cliquez point après point · tapez une longueur (ex. 4.5) + Entrée · Échap ou double-clic pour terminer · Alt : biais',
     'wall-int': 'Cliquez point après point · tapez une longueur (ex. 3.2) + Entrée · Échap ou double-clic pour terminer · Alt : biais',
@@ -814,7 +814,7 @@
   function syncEmptyState() { return editorDraw.syncEmptyState(); }
   function getFurniturePreviewAt(worldPt, opts) { return editorDraw.getFurniturePreviewAt(worldPt, opts); }
   function setReviewOverlay(overlay) { return editorDraw.setReviewOverlay(overlay); }
-  function focusWorldPoint(x, z, targetScale) { return editorDraw.focusWorldPoint(x, z, targetScale); }
+  function focusWorldPoint(x, z, targetScale, coveredRight) { return editorDraw.focusWorldPoint(x, z, targetScale, coveredRight); }
   function drawReviewOverlay() { return editorDraw.drawReviewOverlay(); }
   function drawDraft() { return editorDraw.drawDraft(); }
   function drawCalibrationLoupe(h) { return editorDraw.drawCalibrationLoupe(h); }
@@ -989,9 +989,10 @@
     pi.originPx = [pxA.x - aw.x * newK, pxA.y - aw.z * newK];
     pi.pxPerMeter = Math.round(newK * 100) / 100;
     pi.calibrated = true;
+    pi.references = [{ p1: [pxA.x, pxA.y], p2: [pxB.x, pxB.y], meters: m }];
     delete pi.controlCheck;
     refreshPanel();
-    toast(`Échelle : ${pi.pxPerMeter} px/m — vérifiez sur une 2ᵉ cote de contrôle ou tracez les murs (M)`);
+    toast(`Échelle : ${pi.pxPerMeter} px/m sur une cote. Contrôlez-la sur une 2ᵉ, de préférence perpendiculaire (barre d’état), ou tracez les murs (M).`);
     setTool('wall-ext');
   }
 
@@ -1006,6 +1007,22 @@
     if (!(m > 0)) { toast('Contrôle annulé', true); return null; }
     const check = PlanHomography.evaluateControlDimension({ p1, p2, realMeters: m, pxPerMeter: pi.pxPerMeter, tolerance: 0.01 });
     commit();
+    // 1ʳᵉ et 2ᵉ cotes : si elles concordent, l'échelle est recalculée sur les deux ; sinon elle ne bouge pas.
+    const first = Array.isArray(pi.references) ? pi.references[0] : null;
+    if (first) {
+      const both = PlanHomography.combineDimensions([first, { p1, p2, meters: m }]);
+      if (check.ok) {
+        const k = Math.round(both.pxPerMeter * 100) / 100;
+        pi.originPx = [0, 1].map(i => first.p1[i] - (first.p1[i] - pi.originPx[i]) / pi.pxPerMeter * k); // le 1ᵉʳ point coté ne bouge pas
+        pi.pxPerMeter = k;
+        pi.references = [first, { p1, p2, meters: m }];
+        check.message += ' Échelle affinée sur les deux cotes.';
+      } else {
+        check.message += both.stretched
+          ? ' Les deux cotes sont perpendiculaires : le plan est sans doute étiré ou photographié de biais, redressez-le (4 points).'
+          : ' L’une des deux longueurs est sans doute mal saisie.';
+      }
+    }
     pi.controlCheck = check;
     refreshPanel();
     toast(check.message, check.alert);
@@ -1166,7 +1183,14 @@
     });
     allLevelItems('columns').forEach(c => { c.x = r2(c.x + dx); c.z = r2(c.z + dz); });
     ['canopies', 'stairwells'].forEach(key => allLevelItems(key).forEach(c => { c.xMin = r2(c.xMin + dx); c.xMax = r2(c.xMax + dx); c.zMin = r2(c.zMin + dz); c.zMax = r2(c.zMax + dz); }));
-    allLevelItems('furniture').forEach(f => { f.x = r2(f.x + dx); f.z = r2(f.z + dz); });
+    allLevelItems('furniture').forEach(f => {
+      const untouched = typeof Furniture2D !== 'undefined' && Furniture2D.isUntouchedAuto?.(f);
+      f.x = r2(f.x + dx); f.z = r2(f.z + dz);
+      if (untouched) f.auto = Furniture2D.autoSignature(f); // déplacé avec la maison, pas à la main
+    });
+    const { walkStart, walkBounds } = p.config;
+    if (walkStart) { walkStart.x = r2(walkStart.x + dx); walkStart.z = r2(walkStart.z + dz); }
+    if (walkBounds) { walkBounds.xMin = r2(walkBounds.xMin + dx); walkBounds.xMax = r2(walkBounds.xMax + dx); walkBounds.zMin = r2(walkBounds.zMin + dz); walkBounds.zMax = r2(walkBounds.zMax + dz); }
     if (p.site && typeof SiteVrd !== 'undefined' && typeof SiteVrd.shiftSite === 'function') {
       p.site = SiteVrd.shiftSite(p.site, dx, dz);
     }

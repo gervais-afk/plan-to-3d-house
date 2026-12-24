@@ -2,24 +2,46 @@
 
 Estimation indicative en FCFA (`js/costEstimate.js`) et lot béton armé / HA. Le panneau **Estimation FCFA** de l'éditeur, l'APS automatique et le devis PDF utilisent ce même module.
 
-## Devis estimatif PDF (`js/devisPdf.js`)
+## Devis client et métré entreprises (`js/devisPdf.js`)
+
+Deux PDF distincts, téléchargés par deux boutons :
+
+| | Devis client | Métré entreprises |
+|---|---|---|
+| Fonction | `DevisPdf.exportPDF` | `DevisPdf.exportMetrePDF` |
+| Fichier | `<slug>-devis-estimatif.pdf` | `<slug>-metre-entreprises.pdf` |
+| Contenu | Enveloppe, grands postes, phasage, conditions, accord | Quantités par lot avec leur règle, cases vides pour les prix, ouvrages non quantifiés, réserves, remise de l'offre |
+| Ne contient jamais | Détail du bordereau, prix « à compléter » | Enveloppe, prix repères du cabinet, écart : l'entreprise qui chiffre ne voit pas le budget du client |
+| Client invité | Oui si `meta.budgetShared` | Jamais |
+
+### Devis client
 
 Complément « papier » du panneau Estimation et du classeur Excel :
 
-- **bouton** `Devis estimatif PDF` dans la fenêtre *Estimation FCFA* de l'éditeur ;
-- **cockpit 3D** (`index.html`) : *Outils → Estimation & devis → Télécharger le devis estimatif · PDF*, à côté du BQE Excel ;
-- **livret de réunion** (`js/meetingMode.js`) : chapitre *Estimation* et chapitre *Validation* ;
-- **fiche projet / portail client** (`accueil.html`) : bouton `Devis estimatif (PDF)`, module autorisé aux invités **si le partage du budget est activé** (voir plus bas) ;
-- **chaîne complète** du copilote (livrable *Devis & Métré*, produit en PDF cartouché **et** en `.xlsx`).
+- **boutons** `Devis client PDF` et `Métré entreprises PDF` dans la fenêtre *Estimation FCFA* de l'éditeur ;
+- **cockpit 3D** (`index.html`) : *Outils → Estimation & devis*, un bouton par document, à côté du BQE Excel ;
+- **livret de réunion** (`js/meetingMode.js`) : devis aux chapitres *Estimation* et *Validation*, métré au chapitre *Validation* (cabinet seulement) ;
+- **fiche projet / portail client** (`accueil.html`) : boutons `Devis client (PDF)`, proposé à l'invité **si le partage du budget est activé** (voir plus bas), et `Métré entreprises (PDF)`, cabinet seulement ;
+- **chaîne complète** du copilote (livrable *Devis & Métré*, produit en devis PDF, métré PDF **et** `.xlsx`).
 
 Document A4 relié, produit localement (jsPDF local, aucun envoi du projet) :
 
-1. **Page de garde** — cartouche du dossier (maître d'ouvrage, localisation, agence, phase, indice, date), synthèse des surfaces, standing retenu, enveloppe travaux en fourchette (bas – haut, mi-point, ordre de grandeur au m²), total par lot ;
-2. **Bordereau quantitatif estimatif** — un poste par ligne (désignation, quantité, unité, prix unitaire, montant), prix non sourcés signalés par un astérisque, total des postes ;
-3. **Phasage indicatif par étapes de chantier** — ventilation des travaux (hors imprévus et taxes de permis) en 5 tranches d'avancement (implantation & fondations, élévation & structure BA, mise hors d'eau, mise hors d'air & réseaux, finitions & livraison) avec fourchette basse/haute et cumul médian ; affiché dans l'éditeur, le devis PDF, le livret de réunion et le cockpit 3D (strictement soumis à `meta.budgetShared`) ;
-4. **Annexes et enveloppe globale**, puis **conditions et réserves** (TTC/HT, fourchette indicative, hors foncier et honoraires, quantités géométriques, caractère non contractuel) et bloc **Bon pour accord** (maître d'ouvrage / architecte).
+1. **Couverture** commune aux livrables, puis **synthèse financière** — enveloppe travaux en fourchette, surfaces, lots, sous-totaux, annexes et enveloppe globale, rappel que le second œuvre (étapes 4 et 5 du phasage) y est déjà compris, montants **hors taxes**, puis TVA de 19,25 % et totaux TTC (hors taxe de permis et terrain). Quand le référentiel ne dit pas si ses prix sont HT ou TTC, c'est une convention du cabinet et le devis l'écrit ; si la TVA est déjà incluse, elle n'est pas ajoutée ;
+2. **Phasage indicatif par étapes de chantier** — ventilation des travaux (hors imprévus et taxes de permis) en 5 tranches d'avancement (implantation & fondations, élévation & structure BA, mise hors d'eau, mise hors d'air & réseaux, finitions & livraison) avec fourchette basse/haute et cumul médian ; affiché dans l'éditeur, le devis PDF, le livret de réunion et le cockpit 3D (strictement soumis à `meta.budgetShared`) ;
+3. **Conditions et réserves** (TVA, fourchette indicative, hors foncier et honoraires, quantités géométriques, caractère non contractuel) et bloc **Bon pour accord** (maître d'ouvrage / maître d'œuvre).
 
-Règles identiques à l'APS et au catalogue : **aucune mention légale n'est inventée**. Un champ non renseigné est masqué du cartouche et signalé en bas de page. Les montants restent une **fourchette d'avant-projet**, jamais un engagement de prix.
+Règles identiques à l'APS et au catalogue : **aucune mention légale n'est inventée**. Un champ non renseigné est masqué du document et signalé à l'écran au moment de l'export. Les montants restent une **fourchette d'avant-projet**, jamais un engagement de prix.
+
+## Bordereau par lots (`js/quantityLots.js`)
+
+`estimate().materials` porte tous les postes : achats chiffrés (`costEstimate.js`) et postes métrés sans prix (`quantityLots.js`). Chacun a un `lot`, une `rule` (règle de calcul) et une quantité.
+
+- **Aucun prix inventé.** Sans prix publié ni prix validé par le cabinet : `unitPrice` et `cost` valent `null`, `priceOrigin` vaut `a-completer`. Le poste est affiché « prix à compléter » dans les outils du cabinet (éditeur, Excel, CSV), avec une case vide dans le métré, et n'entre dans aucun total. Tester avec `CostEstimate.isPriced(poste)`, jamais avec `cost > 0`.
+- **Compléter un prix** : onglet *Prix du cabinet* (voir ci-dessous), pour tous les projets ; ou, pour un seul envoi, dans la case « à compléter » de l'export Excel.
+- **Couverture** (`estimate().coverage`) : total chiffré, nombre de postes sans prix, écart bas / central / haut avec l'enveloppe, ouvrages non quantifiables. L'enveloppe au m² est un calcul distinct, jamais ajusté sur le bordereau.
+- **Murs** : le *rôle* (façade ou cloison) vient de `wall.type` ; le *parpaing* vient de l'épaisseur réelle (20 à partir de 20 cm, 15 à partir de 12,5 cm, sinon 10). Une façade de 15 cm reste donc un mur extérieur. L'épaisseur ne décide du rôle que si le type manque.
+- **Équipements** : les sanitaires sont ceux placés dans le plan ; l'électricité se limite à une base (un point lumineux par pièce, surface à équiper) tant qu'il n'y a pas de plan électrique.
+- **Auvents** : une toiture en pente dessinée sous le dernier niveau est ajoutée à la couverture, au même prix sourcé.
 
 ## Équivalent EUR (parité fixe) & Bilan promoteur (`js/promoterAnalysis.js`)
 
@@ -32,13 +54,50 @@ L'enveloppe chiffrée reste une donnée d'agence. Le serveur ne l'envoie au clie
 
 - l'architecte l'active dans *Projet* de l'éditeur (`js/editor.js`) ou dans le mini-formulaire du jalon cartouche (`js/aiAssistant.js`) ; `/api/save-project` refuse toute autre valeur que `true`/`false` (`projectProblem`) ;
 - le routage statique (`server/static.js`) supprime `project.estimate` du `project.json` servi à quiconque n'est pas architecte sans partage ; l'empreinte `X-Project-Model-Hash` continue de porter sur le fichier complet ;
-- sans partage, l'invité ne voit ni le panneau *Estimation* du cockpit 3D (`atlas-bqe`, `atlas-bqe-xlsx`, `atlas-bqe-pdf`), ni l'export devis de la fiche projet, ni les CTA du livret de réunion : le message « L'enveloppe budgétaire n'est pas partagée sur ce dossier. » remplace les montants. `CostEstimate` reste capable de recalculer une fourchette à partir de la géométrie (l'architecte peut donc rebasculer le partage à tout moment, d'une réunion à un envoi).
+- sans partage, l'invité ne voit ni le panneau *Estimation* du cockpit 3D (`atlas-bqe`, `atlas-bqe-xlsx`, `atlas-bqe-pdf`), ni l'export devis de la fiche projet, ni les CTA du livret de réunion (même avec partage, il ne voit ni le métré, ni le BQE en CSV ou Excel, ni le tableau du bordereau de la fiche projet : ce sont des documents de travail du cabinet) : le message « L'enveloppe budgétaire n'est pas partagée sur ce dossier. » remplace les montants. `CostEstimate` reste capable de recalculer une fourchette à partir de la géométrie (l'architecte peut donc rebasculer le partage à tout moment, d'une réunion à un envoi).
 
 ```js
 // Navigateur (jsPDF chargé à la demande) ou tests Node (JsPDF injecté)
 await DevisPdf.exportPDF(project, estimate, { cabinet, save: false });
+await DevisPdf.exportMetrePDF(project, estimate, { cabinet, save: false });
 DevisPdf.buildModel(project, estimate, { cabinet }); // modèle testable sans PDF
 ```
+
+## Prix du cabinet (`js/cabinetPrices.js`)
+
+Onglet *Prix du cabinet* de la fenêtre *Estimation FCFA* de l'éditeur : une ligne par poste du projet ouvert, puis les autres tarifs. Les prix valent pour tous les projets et sont enregistrés dans `.cabinet/mercuriale.json` (ignoré par Git, à sauvegarder à part), sous `items` : `{ price, unit, status, source, date, city, labour, label }`.
+
+- **`valide`** : exige une source et une date (écran et serveur). Lui seul chiffre le bordereau, et seulement si l'unité est celle du poste.
+- **`a-valider`** : gardé, affiché, jamais compté. Un tarif qui a un repère public (parpaing, béton…) garde alors ce repère.
+- **Propositions d'Archi Cam AI** : estimations internes non vérifiées, hors main-d'œuvre ; elles remplissent les seuls postes vides, « à valider ».
+- **Enveloppe** : les prix du bordereau ne la modifient pas. Exception : clôture, portail, pavés, fosse et puisard changent les extérieurs du budget global quand la parcelle est dessinée.
+- **Alerte d'écart** (`CostEstimate.crossCheck`) : compare le total poste par poste à la fourchette des travaux au m², hors imprévus et permis. Alerte si le total la dépasse, s'il l'atteint alors que des postes n'ont pas de prix, ou s'il reste en dessous quand tous en ont un. Elle s'affiche dans l'éditeur et avant le téléchargement du devis client ; elle ne bloque rien et n'est jamais imprimée.
+- **Présenter au client** (`js/buildShow.js`, `js/buildShowModel.js`) : plein écran où la maison du projet se construit pendant que le budget monte. Les cinq étapes suivent `estimate.phases` (travaux seuls, valeur centrale) ; la sixième ajoute imprévus, permis et TVA et retombe sur le total du devis client. Les prix internes du cabinet n'y figurent jamais. Commandes : curseur, Page suivante / précédente, Espace, souris ou doigt pour tourner. Sans toit en pente dessiné, une dalle couvre le dernier niveau ; arbres et socle sont un décor.
+- **Prix du projet** : un prix saisi dans *Phasage & Achats* passe devant celui du cabinet. Un prix égal au tarif courant n'est pas figé dans le projet.
+- **Confidentialité** : ces prix figurent dans l'éditeur, l'Excel et le CSV du cabinet ; jamais dans le devis client, le métré ou le cahier de plans (`internal: true`). La visite 3D et la page d'accueil ne les chargent pas encore.
+
+## Règles communes avec le calculateur public
+
+`js/calculatorBridge.js` est la seule table de correspondance entre le calculateur public et l'atelier (`moy` ↔ `moyen`, `prelaque` ↔ `prelaquee`, `peri` ↔ `peripherie`…). Dans *Estimation FCFA → Estimation d'un prospect*, collez le lien reçu : les réglages sont repris, les surfaces déclarées sont comparées au plan, et ce qui ne peut pas être repris est signalé. *Copier le lien de ce projet* fait l'inverse.
+
+- **Toiture : comprise dans le prix au m²** (règle par défaut, des deux côtés). Son prix au m² n'est affiché qu'en repère et ne s'ajoute pas au total.
+  Pour rétablir l'ancien calcul du calculateur public, où la toiture s'ajoutait au total et à la TVA, mettez `roofMode: "ajoutee"` dans son `config.js` (`"incluse"` par défaut), puis redéployez. L'atelier n'a pas ce réglage : dans ce mode, les deux totaux ne concordent plus dès qu'une toiture est choisie.
+- **TVA 19,25 %** : sur travaux (toiture comprise), imprévus, études et extérieurs ; jamais sur le terrain ni la taxe de permis. Dans l'atelier, seulement pour une référence publiée hors taxes.
+- **Permis à Yaoundé** : 1 % des travaux **hors taxes**.
+- **Écart connu** : les valeurs centrales sont identiques, pas les fourchettes. Le public applique −10 % / +15 % au total ; l'atelier additionne la fourchette publiée de chaque poste.
+
+`tests/public-calculator-parity.test.cjs` compare les deux moteurs. Après toute modification de `moteur.js`, recopiez-le dans `tests/fixtures/public-calculator/`.
+
+## Outils de décision (`js/estimateDecisionSupport.js`)
+
+- **Éco / Standard / Premium** (`compareTiers`) : un standing publié par gamme, écart au Standard en montant et en %. Une gamme absente de la référence est indiquée comme telle.
+- **Trésorerie de chantier** (`cashflow`) : courbe en S des cinq tranches, permis au démarrage, imprévus répartis ; le dernier point est égal à l'enveloppe. **La durée et l'enchaînement des tranches sont des hypothèses**, à caler sur le planning de l'entreprise.
+- **Indice de confiance** (`confidence`) : part du montant du bordereau par origine du prix (mercuriale du cabinet, référence publiée, saisie, hypothèse). Il mesure la traçabilité, pas l'exactitude.
+- **Sensibilité à ±10 %** (`PromoterAnalysis.sensitivity`) : béton, acier, foncier, prix de vente, occupation ; un seul facteur varie à la fois.
+
+## Feuille des demandes (Google Sheets)
+
+`docs/apps-script/celluleSure.js` contient la fonction à coller dans le projet Apps Script pour qu'une saisie de visiteur ne devienne jamais une formule. Colonnes P (lien WhatsApp) et Q (statut de relance) exclues ; protections anti-spam existantes inchangées.
 
 ## Avant-métré Béton armé & HA
 

@@ -648,6 +648,18 @@ const PdfVectorExtract = (() => {
   }
 
   /**
+   * Charnière et côté d'ouverture d'un arc de porte, dans la convention de DoorGeometry :
+   * side = 1 du côté de la normale (−uz, ux) du mur, hinge = extrémité de la baie la plus proche de from.
+   * L'extrémité alignée sur le mur est le vantail fermé, l'autre le vantail ouvert.
+   */
+  function doorSwing(host, center, endA, endB) {
+    const along = p => (p[0] - center[0]) * host.ux + (p[1] - center[1]) * host.uz;
+    const [closed, open] = Math.abs(along(endA)) >= Math.abs(along(endB)) ? [endA, endB] : [endB, endA];
+    const normal = -(open[0] - center[0]) * host.uz + (open[1] - center[1]) * host.ux;
+    return { hinge: along(closed) >= 0 ? 'start' : 'end', side: normal >= 0 ? 1 : -1 };
+  }
+
+  /**
    * Détecte les portes à partir des courbes de Bézier cubiques (arcs de quart de cercle).
    * Un arc de porte typique de rayon R a une corde ~ R*sqrt(2) et des tangentes aux extrémités
    * approximativement perpendiculaires.
@@ -715,9 +727,7 @@ const PdfVectorExtract = (() => {
         continue;
       }
 
-      // Côté d'ouverture par rapport à la normale du mur
-      const cross = (leafEnd[0] - center[0]) * host.uz - (leafEnd[1] - center[1]) * host.ux;
-      const side = cross >= 0 ? 1 : -1;
+      const { hinge, side } = doorSwing(host, center, c.p0, c.p3);
       const opening = {
         type: 'door',
         level: 0,
@@ -725,7 +735,7 @@ const PdfVectorExtract = (() => {
         w: r3(radius),
         h: 2.1,
         sill: 0,
-        hinge: 'start',
+        hinge,
         side,
         provenance: 'vector'
       };
@@ -805,8 +815,7 @@ const PdfVectorExtract = (() => {
       if (!host) continue;
 
       chainSegs.forEach(idx => { polyUsed.add(idx); consumedSegIndices.add(idx); });
-      const cross = (leafEnd[0] - center[0]) * host.uz - (leafEnd[1] - center[1]) * host.ux;
-      const side = cross >= 0 ? 1 : -1;
+      const { hinge, side } = doorSwing(host, center, p0, pEnd);
       const opening = {
         type: 'door',
         level: 0,
@@ -814,7 +823,7 @@ const PdfVectorExtract = (() => {
         w: r3(radius),
         h: 2.1,
         sill: 0,
-        hinge: 'start',
+        hinge,
         side,
         provenance: 'vector-polyline'
       };
@@ -1079,6 +1088,8 @@ const PdfVectorExtract = (() => {
           kind: 'area',
           blocking: true,
           reason: `« ${z.label.name} » : surface du contour ${geomArea} m² ≠ surface inscrite ${declared} m².`,
+          declaredArea: declared,
+          roomName: z.label.name,
           coords: { at }
         });
       }
@@ -2280,6 +2291,7 @@ const PdfVectorExtract = (() => {
     measureScaleFromDimensions,
     confirmScale,
     parseOperatorList,
+    detectDoors,
     extract,
     extractFromPdfPage,
     mergeAiAnnotations

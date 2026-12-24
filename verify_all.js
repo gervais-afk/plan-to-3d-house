@@ -11,7 +11,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { execSync } = require('child_process');
+const { execFileSync } = require('child_process');
 
 // =====================================================================
 // CONFIGURATION
@@ -222,11 +222,14 @@ function verifyTests() {
     log('  Exécution des tests unitaires...', 'blue');
     // Format TAP imposé : le rapporteur par défaut change selon la version de Node et le terminal.
     // La liste des fichiers est construite ici pour ne pas dépendre de l'expansion du shell (Windows).
-    const files = fs.readdirSync('tests').filter(f => f.endsWith('.test.cjs')).map(f => `"tests/${f}"`).join(' ');
+    const files = fs.readdirSync('tests').filter(f => f.endsWith('.test.cjs')).map(f => `tests/${f}`);
     let output;
     try {
-      // 834 tests dépassent ~160 s sous Windows avec le rapporteur TAP : marge à 5 min.
-      output = execSync(`node --test --test-reporter=tap ${files}`, { encoding: 'utf8', timeout: 300000, stdio: ['ignore', 'pipe', 'pipe'] });
+      // Node est lancé directement, sans cmd.exe : sous Windows, le délai tuait le shell et laissait les tests
+      // tourner (ETIMEDOUT). Machine lente : VERIFY_TEST_TIMEOUT_MS=1200000 node verify_all.js
+      output = execFileSync(process.execPath, ['--test', '--test-reporter=tap', ...files], {
+        encoding: 'utf8', timeout: Number(process.env.VERIFY_TEST_TIMEOUT_MS) || 600000, maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe']
+      });
     } catch (error) {
       // Code de sortie non nul quand un test échoue : on lit quand même le résumé.
       output = `${error.stdout || ''}${error.stderr || ''}`;
@@ -425,7 +428,7 @@ async function verifyGeneratedPDFs() {
     const aps = recorder();
     const apsDoc = await APSGenerator.generateAPS(project, null, null, { JsPDF: aps.Recorder, save: false });
     const apsText = aps.written.join('\n');
-    if (apsDoc.getNumberOfPages() >= 6 && apsText.includes('VILLA SERENA') && apsText.includes('FCFA')) {
+    if (apsDoc.getNumberOfPages() >= 6 && /villa serena/i.test(apsText) && apsText.includes('FCFA')) {
       pass(`APS généré : ${apsDoc.getNumberOfPages()} pages, pièces et estimation en FCFA`);
     } else {
       fail('APS incomplet (pages, nom du projet ou estimation FCFA manquants)');

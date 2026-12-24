@@ -19,7 +19,7 @@ Réglages, sur l'échelle 1 à 10 du skill Taste :
 
 ## Couleur
 - **Neutres** : toujours teintés de vert (`--paper`, `--ink`, `--muted`…). Jamais de noir pur, de gris pur, ni de gris de type Tailwind (`#111827`, `#9ca3af`…).
-- **Accent unique** : `--accent` (or `#b78a3c`) pour les filets, les repères et les états actifs.
+- **Accent unique** : `--accent` (or `#B38646`, valeur de `css/tokens.css`) pour les filets, les repères et les états actifs.
   - `--accent-soft` (sable) pour un bouton plein sur fond sombre.
   - `--accent-ink` pour un texte d'accent sur fond clair (contraste AA).
 - **Fonds sombres** (galerie, visionneuse, couverture) : `--night`, `--night-2`, `--night-3`. Le texte posé dessus utilise `--on-night*`.
@@ -44,7 +44,7 @@ Réglages, sur l'échelle 1 à 10 du skill Taste :
 - **Aucun emoji dans l'interface.** L'icône accompagne un libellé et ne le remplace pas, sauf si le bouton porte un `aria-label`.
 
 ## Mouvement
-- **Durées** : `--dur-1` (120 ms, survol) à `--dur-4` (560 ms, entrée de page).
+- **Durées** : `--dur-1` (110 ms, survol) à `--dur-4` (440 ms, entrée de page).
 - **Courbes** : `--ease-out` (entrée) et `--ease-in-out` (déplacement). **Jamais de rebond ni d'élastique.**
 - **On anime** :
   - l'ouverture et la fermeture des fenêtres et des panneaux ;
@@ -60,11 +60,11 @@ Elle ne touche ni la direction ni la structure : elle règle l'exécution pour q
 
 - **Aucune couleur en dur** : uniquement `var(--…)` et `color-mix()` depuis `tokens.css`.
 - **Focus** : anneau double (filet `--focus` + halo `--ring`), variante `--focus-on-night` sur les fonds sombres.
-- **Boutons** : enfoncement de 120 ms, ombre de contact au survol, `:disabled` neutralisé ; variantes `.btn`, `.btn--primary`, `.btn--quiet`, `.btn--danger`, `.btn--sm`, `.btn--block` pour les pages de contenu.
+- **Boutons** : enfoncement de 110 ms (`--dur-1`), ombre de contact au survol, `:disabled` neutralisé ; variantes `.btn`, `.btn--primary`, `.btn--quiet`, `.btn--danger`, `.btn--sm`, `.btn--block` pour les pages de contenu.
 - **Champs** : filet `--rule`, fond `--surface`, survol sable, cases et curseurs à `accent-color: var(--accent)`.
 - **Surfaces** : le verre (flou) reste réservé à ce qui flotte au-dessus de la 3D ; les cartes claires prennent `--shadow-1`, le survol `--shadow-lift`.
 - **Fiche projet** : dans `.sheet-subnav`, la navigation reste éditoriale (filet sous le libellé) mais les **actions** deviennent des puces à filet, poussées à droite.
-- **Cockpit 3D** : les commandes de *Outils* sont groupées en quatre grappes (`.tool-cluster`, `role="group"` nommé) séparées par un filet — état, explorer, produire, présenter/partager — dans un panneau unique (sans carte imbriquée), les quatre onglets (`Finitions`, `Variantes`, `Retours`, `Options`) alignés en dessous derrière un seul filet `--hairline`. Sur écran ≥ 721 px, le volet ouvert s'ancre directement sous les onglets et range ses groupes d'actions en grille régulière à deux colonnes sans retirer aucune commande. Le dock bas s'allège : filet au lieu d'ombre, raccourcis en style discret révélés au survol. Le badge `.mode-badge.is-fps` utilise `--night` sur `--accent` (5,37:1 AA en clair comme en sombre).
+- **Cockpit 3D** : les commandes de *Outils* sont groupées en quatre grappes (`.tool-cluster`, `role="group"` nommé) séparées par un filet — état, explorer, produire, présenter/partager — dans un panneau unique (sans carte imbriquée), les quatre onglets (`Finitions`, `Variantes`, `Retours`, `Options`) alignés en dessous derrière un seul filet `--hairline`. Sur écran ≥ 721 px, le volet ouvert s'ancre directement sous les onglets et range ses groupes d'actions en grille régulière à deux colonnes sans retirer aucune commande. Le dock bas s'allège : filet au lieu d'ombre, raccourcis en style discret révélés au survol. Le badge `.mode-badge.is-fps` utilise `--night` sur `--accent` (5,40:1 AA en clair comme en sombre).
 - **Densité tablette (601–879 px)** : le dock du cockpit passe sur deux lignes (`'reading reading reading' / 'arrows action keys'`), les `<kbd>` disparaissent au profit du tactile, le radar et la carte de validation sont bornés en hauteur, et le dock libre (`dock-free`) n'est pas écrasé (y compris dans `cockpit.css` sous 879 px). Le seuil est chiffré, pas esthétique : flèches + « Cinéma » (182 px) + action (150 px) + raccourcis (132 px plain-pied, 274 px R+1 avec sélecteur de niveau) + gouttières (39 px) = 503 px en plain-pied et 645 px en R+1, pour 788 px utiles à 834 px et 814 px à 860 px — en R+1 il ne restait que 143 px à 834 px et 170 px à 861 px (sous le plancher de 180 px). Sur la deuxième rangée (`auto minmax(150px, 1fr) minmax(0, auto)`), le plancher de 150 px protège `#guided-action` et force `.dock-shortcuts` à se replier proprement quand `#visit-level` et `#take-stairs` sont actifs en R+1.
 - **Petits portables (880–1080 px)** : dès 880 px (834 px utiles), la rangée unique revient explicitement (`auto minmax(180px, 1fr) auto minmax(0, auto)`, 189 px minimum pour la lecture en R+1, 331 px en plain-pied), touches retirées, et le dock s'élargit à 900 px (`cockpit.css` bascule également à 879 px pour éviter tout conflit entre 880 et 920 px).
 - **Accueil et entrée atelier (`accueil.html`, `studio.html`)** : les planches qui défilent sont centrées (`justify-self: center` sur `.studio-print`, `object-position: center center` sur `.print-img` et `.welcome-cover[data-slide-fit="contain"]`), sans déformation à la loupe ni application du point focal photo aux planches techniques. Sur `studio.html`, l'en-tête bascule sur deux lignes sous 1 180 px (marque 200 + liens 451 + recherche et ArchiCam AI 345 px) avec retour à la ligne des liens (zéro débordement de 375 à 1480 px) et le filet actif des onglets de planches reste collé au bouton. Sur `accueil.html`, `.welcome-stats` (682 px sur 4 colonnes nowrap) passe en grille 2×2 (max 407 px) entre 721 et 1024 px, `--workspace-bar` reste à 68 px entre 741 et 850 px (avec le bouton `Aller à…`), la légende et les contrôles de diaporama sont empilés sans chevauchement sous 740 px (cibles à 44 px) et le voile sombre sur planches reste vertical sous 740 px. Sur la fiche, `.welcome-presentation` passe sur une colonne jusqu'à 920 px (au-dessous, les repères ne disposaient que de 270–301 px pour des lignes de 335–345 px), `.sheet-subnav` regroupe ses boutons sous 960 px, `.welcome-gallery-heading` retrouve sa pile et son filet de conduite sous 920 px, et `.sheet-rev-note` reste bornée à `--measure`.
@@ -94,7 +94,7 @@ Outil interne (jamais servi à un invité) pour juger une vue à la largeur voul
 - un **audit de contraste** calcule en direct les ratios des couples texte/fond depuis `tokens.css` en **clair et en sombre** (bascule Clair / Sombre et bilan permanent des deux schémas), avec verdict AA/AAA.
 
 Le calcul vit dans [`js/contrast.js`](js/contrast.js) (parse couleur, luminance relative, ratio, verdict, `extractSchemes`), ce qui permet aux tests de vérifier la palette réelle dans les deux schémas :
-`ink/paper` 15,87:1 (clair) / 15,36:1 (sombre), `muted/paper` 5,17:1 / 7,60:1, `accent-ink/paper` 5,82:1 / 10,21:1, `warning/paper` 4,96:1 / 8,11:1, `night/accent` 5,37:1, `on-night/night` 15,36:1.
+`ink/paper` 15,87:1 (clair) / 15,36:1 (sombre), `muted/paper` 5,17:1 / 7,60:1, `accent-ink/paper` 5,82:1 / 10,21:1, `warning/paper` 4,96:1 / 8,11:1, `night/accent` 5,40:1, `on-night/night` 15,36:1.
 Une couleur de la palette qui passerait sous le seuil fait échouer la suite : la charte ne peut pas dériver en silence.
 
 ## Charte vivante
@@ -108,15 +108,17 @@ Une couleur de la palette qui passerait sous le seuil fait échouer la suite : l
 - **Apparence manuelle** : [`js/themeToggle.js`](js/themeToggle.js) permet de basculer entre *Auto*, *Clair* et *Sombre* sur les pages publiques (`accueil.html`, `portal.html`) via `:root[data-scheme="dark"]` dans `css/tokens.css`, tout en synchronisant les logos d'en-tête.
 - **Éditeur et estimation** : `#dlg-estimate` s'organise autour d'un bandeau récapitulatif fixe (surface, FCFA, EUR parité fixe) et de trois onglets `role="tablist"` (*Métré & Travaux*, *Phasage & Achats*, *Bilan Promoteur & EUR*) ; la barre d'état basse affiche les surfaces, pièces et murs en temps réel (`css/polish.css`, section 21). La minimap 3D (`js/minimap.js`) lit directement la palette de `css/tokens.css`.
 - **Barre de l'éditeur** : quatre commandes de premier niveau (`Dossier ▾`, annuler / rétablir, `Enregistrer`), puis deux menus (`Importer ▾` : plan PDF / image, DXF, PDF vectoriel, lecture IA, nettoyage ; `Exporter & Livrables ▾`) et l'action `Visite 3D`. Sous 1 440 px, le logo seul ramène à l'atelier et la recherche comme ArchiCam AI se réduisent à icône + raccourci (nom gardé dans `aria-label`) ; sous 900 px, les actions passent sous la marque et se replient. Aucune commande n'est rognée de 375 à 1 500 px.
-- **Éditeur, exécution** : commandes à `--text-sm` (13 px), libellés du rail à 11 px (touches à 9,5 px, en `--muted`), surfaces `--surface` et jamais `#fff`, ombres et voile depuis `--shadow-*` / `--overlay`. Sur l'or plein (`.ed-accent`, niveau actif), le texte est `--night` (5,37:1) : le blanc n'y tient que 3,27:1. La bulle d'aide (`--glass-night`) se place sous le sélecteur de niveau, jamais dessus.
+- **Éditeur, exécution** : commandes à `--text-sm` (13 px), libellés du rail à 11 px (touches à 9,5 px, en `--muted`), surfaces `--surface` et jamais `#fff`, ombres et voile depuis `--shadow-*` / `--overlay`. Sur l'or plein (`.ed-accent`, niveau actif), le texte est `--night` (5,40:1) : le blanc n'y tient que 3,27:1. La bulle d'aide (`--glass-night`) se place sous le sélecteur de niveau, jamais dessus.
 - **Cockpit en mode sombre système** : `#visit-workspace` reste clair et doit redéclarer, en plus de la palette, les alias de `visite.css` (`--ink-primary`, `--card-bg`…) et les états / focus du papier clair. Un alias `--x: var(--y)` se résout sur `:root` puis s'hérite figé : sans cette redéclaration, le texte devenait clair sur papier clair.
 - **Mise en page** : aucune page ne défile horizontalement à 375 px. Les vignettes affichent un squelette pendant le chargement, jamais une case grise figée.
 - **Performance de l'accueil** : LCP sous 2,5 s, CLS sous 0,1.
 
 ## Documents PDF
-Les PDF (cahier A3, catalogue, brochure) reprennent cette identité :
-- fond papier, encre, sable et or ;
-- titres en serif ;
-- cartouche sur chaque planche.
+Les quatre livrables (cahier de plans A3, catalogue d'images, APS, devis) partagent une seule charte, définie dans [`js/pdfIdentity.js`](js/pdfIdentity.js) :
+- **couverture** : image du projet sans texte ni voile (à défaut, le plan en filets), aplat vert nuit, sommaire, identification du dossier ;
+- **typographie** : Source Serif pour les titres, Manrope pour le texte et les chiffres, embarquées depuis `assets/fonts/pdf/` (fichiers régénérés par `tools/build-pdf-fonts.cjs`) ;
+- **pages** : en-tête, pied « Page n / N », titres de chapitre numérotés, tableaux aux chiffres alignés à droite ;
+- **planches A3** : cadre et bandeau-cartouche ; plans à l'échelle normalisée exacte, trois épaisseurs de trait, cotes entre axes des murs ;
+- **aucune mention inventée** : un champ inconnu est masqué de la couverture et du bandeau, ou laissé « À compléter » dans les fiches.
 
-Leurs couleurs sont centralisées dans l'objet `C` de [`js/planBook.js`](js/planBook.js).
+Les couleurs sont dans `PdfIdentity.PALETTE`. Les autres PDF (brochure, APD, bilan promoteur) gardent pour l'instant leur mise en page.

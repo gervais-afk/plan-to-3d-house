@@ -43,3 +43,19 @@ test('Contours : une arête nette devient une ligne blanche sur fond noir', () =
   assert.equal(edges[15 * w + 19] + edges[15 * w + 20] > 0, true, 'ligne sur la rupture');
   assert.equal(edges[15 * w + 5], 0, 'fond noir loin de l’arête');
 });
+
+test('Aucun segment hors des bornes du modèle (17 à 241 images), et le parcours reste couvert sans trou', () => {
+  for (const stages of [2, 3, 5, 6, 10, 15, 40]) for (const totalSeconds of [24, 34, 52, 72]) for (const fps of [12, 24]) for (const max of [5, 10]) for (const skipBefore of [0, 0.16, 0.99 / (stages - 1)]) {
+    if ((1 - skipBefore) * totalSeconds * fps < 17) continue; // parcours entier trop court
+    const label = `${stages} étapes, ${totalSeconds} s, ${fps} i/s, ${max} s, dès ${skipBefore}`;
+    const segments = AiSequence.plan(wp(Array.from({ length: stages }, (_, i) => `E${i}`)), { totalSeconds, fps, maxSegmentSeconds: max, skipBefore });
+    segments.forEach((s, i) => {
+      assert.ok(s.frames >= 17 && s.frames <= 241, `${label} : ${s.frames} images`);
+      assert.ok(s.seconds <= max + 0.01, `${label} : ${s.seconds} s`);
+      assert.equal(s.index, i + 1);
+      assert.ok(Math.abs(s.start - (i ? segments[i - 1].end : skipBefore)) < 1e-9, label);
+    });
+    assert.ok(Math.abs(segments.at(-1).end - 1) < 1e-9, label);
+    assert.equal(new Set(segments.map(s => s.label)).size, segments.length, 'libellés distincts');
+  }
+});

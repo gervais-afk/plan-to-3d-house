@@ -35,12 +35,18 @@ const EditorPanelLibrary = (() => {
         if (!res.ok || !data?.ok) throw new Error(data?.error || 'Meublage automatique indisponible.');
         const items = Array.isArray(data.furniture) ? data.furniture : [];
         if (!items.length) {
-          toast('Aucun meuble proposé pour ces noms de pièces (ex. Séjour, Chambre, Cuisine, Salle de bain).', true);
+          toast('Rien à ajouter : pièces déjà meublées, trop petites, ou nom non reconnu (ex. Séjour, Chambre, Cuisine, Salle de bain).', true);
           return;
         }
         commit();
-        if (roomId) {
-          S.p.furniture = S.p.furniture.filter(f => f.room !== roomId);
+        // Les propositions précédentes restées en place sont remplacées ; tout meuble posé ou déplacé
+        // à la main est conservé.
+        const f2d = deps.Furniture2D || (typeof Furniture2D !== 'undefined' ? Furniture2D : null);
+        const refreshed = new Set(items.map(it => it.room).filter(Boolean));
+        if (f2d?.isUntouchedAuto) {
+          // Sur place : la liste est partagée avec les niveaux de l'éditeur, la remplacer la couperait de l'enregistrement.
+          const kept = S.p.furniture.filter(f => !(refreshed.has(f.room) && (!roomId || f.room === roomId) && f2d.isUntouchedAuto(f)));
+          S.p.furniture.splice(0, S.p.furniture.length, ...kept);
         }
         items.forEach(it => {
           if ((Number(it.level) || 0) === S.activeLevel) {

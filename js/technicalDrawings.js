@@ -13,6 +13,15 @@ const TechnicalDrawings = (() => {
   const fr1 = v => Number(v || 0).toFixed(1).replace('.', ',');
   const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+  /** Police de la charte quand le document la porte (js/pdfIdentity.js), police standard sinon. */
+  function face(doc, bold = false) {
+    return doc.archicamFonts ? identity().face(doc, { bold }) : doc.setFont('helvetica', bold ? 'bold' : 'normal');
+  }
+  function identity() {
+    if (typeof PdfIdentity !== 'undefined') return PdfIdentity;
+    return typeof module !== 'undefined' && typeof require === 'function' ? require('./pdfIdentity.js') : null;
+  }
+
   function projectBounds(data, levelFilter = null) {
     const walls = (data?.walls || []).filter(w => levelFilter === null || (Number(w.level) || 0) === levelFilter);
     const rooms = (data?.rooms || []).filter(r => levelFilter === null || (Number(r.level) || 0) === levelFilter);
@@ -68,10 +77,26 @@ const TechnicalDrawings = (() => {
     const floorYAt = level => r2(LH.floorElevation(heights, level));
     const wallH = wallHAt(0);
     const eaveY = r2(floorYAt(topLevel) + wallHAt(topLevel) + slabThick);
-    const overhang = Math.max(0, Math.min(1.5, num(roof.overhang, 0.5)));
-    const type = ['hip', 'gable', 'flat'].includes(roof.type) ? roof.type : 'hip';
+    // Même règle que la maquette 3D (HouseAuto.autoRoof) : une toiture à pentes est un choix explicite ou
+    // une toiture dessinée ; à défaut, le projet est couvert par une terrasse.
+    const drawnHip = (data?.canopies || []).some(c => ['hip', 'gable'].includes(c?.type) && (Number(c.level) || 0) >= topLevel);
+    const type = ['hip', 'gable', 'flat'].includes(roof.type) ? roof.type
+      : ['hip', 'flat'].includes(cfg.roofStyle) ? cfg.roofStyle : (drawnHip ? 'hip' : 'flat');
+    const overhang = Math.max(0, Math.min(1.5, num(roof.overhang, type === 'flat' ? 0.2 : 0.5)));
     const pitchDeg = type === 'flat' ? 2 : Math.max(10, Math.min(45, num(roof.pitch, 26)));
     return { levels, topLevel, wallH, wallHAt, floorYAt, slabThick, floorH, eaveY, overhang, type, pitchDeg };
+  }
+
+  /** Aire de la réunion de rectangles (m²), par découpage sur leurs propres bords : exacte. */
+  function unionArea(rects) {
+    const cuts = (a, b) => [...new Set(rects.flatMap(r => [r[a], r[b]]))].sort((p, q) => p - q);
+    const xs = cuts('xMin', 'xMax'), zs = cuts('zMin', 'zMax');
+    let area = 0;
+    for (let i = 1; i < xs.length; i++) for (let j = 1; j < zs.length; j++) {
+      const x = (xs[i] + xs[i - 1]) / 2, z = (zs[j] + zs[j - 1]) / 2;
+      if (rects.some(r => x > r.xMin && x < r.xMax && z > r.zMin && z < r.zMax)) area += (xs[i] - xs[i - 1]) * (zs[j] - zs[j - 1]);
+    }
+    return r2(area);
   }
 
   /**
@@ -80,11 +105,18 @@ const TechnicalDrawings = (() => {
   function computeRoofPlan(data) {
     const rp = roofParams(data);
     const topB = projectBounds(data, rp.topLevel);
-    const foot = topB.valid ? topB : projectBounds(data, null);
+    let foot = topB.valid ? topB : projectBounds(data, null);
     if (!foot.valid) {
       return { valid: false, reason: 'Aucun mur ni pièce sur le projet.' };
     }
     const ov = rp.overhang;
+    // Toit-terrasse de la maquette : une dalle par volume bâti, débord compris. Emprise et surface sont celles
+    // de leur réunion, pas celles du rectangle des pièces (faux dès qu'il y a un porche ou un plan en L).
+    const slabs = rp.type === 'flat' ? (data?.canopies || []).filter(c => c.auto && c.type === 'slab' && /^Toit-terrasse/.test(c.name || '')) : [];
+    if (slabs.length) {
+      const b = { xMin: Math.min(...slabs.map(s => s.xMin)) + ov, xMax: Math.max(...slabs.map(s => s.xMax)) - ov, zMin: Math.min(...slabs.map(s => s.zMin)) + ov, zMax: Math.max(...slabs.map(s => s.zMax)) - ov };
+      foot = { ...foot, ...b, w: r2(b.xMax - b.xMin), d: r2(b.zMax - b.zMin) };
+    }
     const outer = {
       xMin: r2(foot.xMin - ov),
       xMax: r2(foot.xMax + ov),
@@ -100,7 +132,7 @@ const TechnicalDrawings = (() => {
     const pitchRad = (rp.pitchDeg * Math.PI) / 180;
     const ridgeRise = rp.type === 'flat' ? 0.15 : r2(halfSpan * Math.tan(pitchRad));
     const ridgeY = r2(rp.eaveY + ridgeRise);
-    const slopePercent = r2(Math.tan(pitchRad) * 100);
+    const slopePercent = rp.type === 'flat' ? 2 : r2(Math.tan(pitchRad) * 100);
 
     const corners = [
       [outer.xMin, outer.zMin],
@@ -171,11 +203,11 @@ const TechnicalDrawings = (() => {
       }
     } else {
       const cx = r2((outer.xMin + outer.xMax) / 2), cz = r2((outer.zMin + outer.zMax) / 2);
-      slopeArrows.push({ from: [cx - outer.w * 0.2, cz], to: [cx + outer.w * 0.2, cz], label: 'Pente 2 % (terrasse)' });
+      slopeArrows.push({ from: [cx - outer.w * 0.2, cz], to: [cx + outer.w * 0.2, cz], label: 'Pente 2 %, sens à confirmer' });
     }
 
     // Auvents / avancées inférieures réelles
-    const canopies = (data?.canopies || []).map(c => ({
+    const canopies = (data?.canopies || []).filter(c => !c.auto).map(c => ({
       name: c.name || 'Auvent',
       xMin: num(c.xMin), xMax: num(c.xMax), zMin: num(c.zMin), zMax: num(c.zMax)
     }));
@@ -183,7 +215,7 @@ const TechnicalDrawings = (() => {
     const SV = typeof SiteVrd !== 'undefined' ? SiteVrd : typeof require === 'function' ? require('./siteVrd.js') : null;
     const siteNorm = data?.site && SV ? SV.normalizeSite(data.site) : null;
     const planArea = r2(outer.w * outer.d);
-    const roofArea = r2(planArea / Math.max(0.5, Math.cos(pitchRad)));
+    const roofArea = slabs.length ? unionArea(slabs) : r2(planArea / Math.max(0.5, Math.cos(pitchRad)));
 
     return {
       valid: true,
@@ -197,6 +229,7 @@ const TechnicalDrawings = (() => {
       hips,
       slopeArrows,
       canopies,
+      slabs,
       overhang: ov,
       pitchDeg: rp.pitchDeg,
       slopePercent,
@@ -535,12 +568,12 @@ const TechnicalDrawings = (() => {
         doc.setFillColor(i % 2 ? '#ffffff' : '#1b2320').rect(bx + i * barW / 5, by - 1.3, barW / 5, 1.3, 'F');
       }
       doc.setDrawColor('#1b2320').setLineWidth(0.2).rect(bx, by - 1.3, barW, 1.3, 'S');
-      doc.setFont('helvetica', 'normal').setFontSize(6.2).setTextColor('#5f6a63');
+      face(doc, false).setFontSize(7).setTextColor('#5f6a63');
       doc.text('0', bx, by + 2.8);
       doc.text(`${barM} m`, bx + barW, by + 2.8, { align: 'center' });
       doc.text(`Échelle 1:${denominator}${suffix ? ` · ${suffix}` : ''}`, bx + barW + 6, by + 0.2);
     } else {
-      doc.setFont('helvetica', 'normal').setFontSize(6.2).setTextColor('#5f6a63');
+      face(doc, false).setFontSize(7).setTextColor('#5f6a63');
       doc.text(`Échelle 1:${denominator}${suffix ? ` · ${suffix}` : ''}`, bx, by + 0.2);
     }
   }
@@ -570,17 +603,22 @@ const TechnicalDrawings = (() => {
     const X = x => ox + (x - roof.outer.xMin) * effK;
     const Z = z => oz + (z - roof.outer.zMin) * effK;
 
-    // Passe-partout technique sur fond papier ivoire
-    doc.setFillColor('#fbfaf6').rect(box.x, box.y, box.w, box.h - 8, 'F');
-    doc.setDrawColor('#d2cfc4').setLineWidth(0.22).rect(box.x, box.y, box.w, box.h - 8, 'S');
-
     // Voile de couverture (contour extérieur) puis emprise murs en pointillés
     const f = roof.footprint, o = roof.outer;
-    doc.setFillColor('#f5efe2').rect(X(o.xMin), Z(o.zMin), o.w * effK, o.d * effK, 'F');
-    doc.setFillColor('#e9e3d5').rect(X(f.xMin), Z(f.zMin), f.w * effK, f.d * effK, 'F');
+    if (roof.slabs?.length) {
+      // Contour de la réunion des dalles : trait épais sous chaque dalle, puis aplats qui ne laissent que le bord extérieur.
+      const each = style => roof.slabs.forEach(s => doc.rect(X(s.xMin), Z(s.zMin), (s.xMax - s.xMin) * effK, (s.zMax - s.zMin) * effK, style));
+      doc.setDrawColor('#1b2320').setLineWidth(1.1);
+      each('S');
+      doc.setFillColor('#e9e3d5');
+      each('F');
+    } else {
+      doc.setFillColor('#f5efe2').rect(X(o.xMin), Z(o.zMin), o.w * effK, o.d * effK, 'F');
+      doc.setFillColor('#e9e3d5').rect(X(f.xMin), Z(f.zMin), f.w * effK, f.d * effK, 'F');
+    }
     doc.setDrawColor('#6e6a60').setLineWidth(0.22);
     if (typeof doc.setLineDashPattern === 'function') doc.setLineDashPattern([1.6, 1.2], 0);
-    doc.rect(X(f.xMin), Z(f.zMin), f.w * effK, f.d * effK, 'S');
+    if (!roof.slabs?.length) doc.rect(X(f.xMin), Z(f.zMin), f.w * effK, f.d * effK, 'S');
     if (typeof doc.setLineDashPattern === 'function') doc.setLineDashPattern([], 0);
     if (roof.site) {
       const sp = roof.site.parcel;
@@ -592,16 +630,16 @@ const TechnicalDrawings = (() => {
 
     // Auvents / pergolas secondaires
     if (roof.canopies?.length) {
-      doc.setFillColor('#e2e8df').setDrawColor('#5b6a60').setLineWidth(0.22);
+      doc.setDrawColor('#5b6a60').setLineWidth(0.22);
       if (typeof doc.setLineDashPattern === 'function') doc.setLineDashPattern([1.1, 1.0], 0);
       for (const c of roof.canopies) {
-        doc.rect(X(c.xMin), Z(c.zMin), (c.xMax - c.xMin) * effK, (c.zMax - c.zMin) * effK, 'FD');
+        doc.rect(X(c.xMin), Z(c.zMin), (c.xMax - c.xMin) * effK, (c.zMax - c.zMin) * effK, 'S');
       }
       if (typeof doc.setLineDashPattern === 'function') doc.setLineDashPattern([], 0);
     }
 
     // Contour extérieur toiture (égouts)
-    doc.setDrawColor('#1b2320').setLineWidth(0.62).rect(X(o.xMin), Z(o.zMin), o.w * effK, o.d * effK, 'S');
+    if (!roof.slabs?.length) doc.setDrawColor('#1b2320').setLineWidth(0.62).rect(X(o.xMin), Z(o.zMin), o.w * effK, o.d * effK, 'S');
     // Arêtiers
     doc.setDrawColor('#1b2320').setLineWidth(0.4);
     for (const h of roof.hips) doc.line(X(h.from[0]), Z(h.from[1]), X(h.to[0]), Z(h.to[1]));
@@ -611,11 +649,11 @@ const TechnicalDrawings = (() => {
       doc.line(X(roof.ridge.from[0]), Z(roof.ridge.from[1]), X(roof.ridge.to[0]), Z(roof.ridge.to[1]));
       const mx = (X(roof.ridge.from[0]) + X(roof.ridge.to[0])) / 2;
       const my = (Z(roof.ridge.from[1]) + Z(roof.ridge.to[1])) / 2;
-      doc.setFont('helvetica', 'bold').setFontSize(6.4).setTextColor('#8c6329');
+      face(doc, true).setFontSize(7.2).setTextColor('#8c6329');
       doc.text(`FAÎTAGE +${fr2(roof.ridgeY)} m`, mx, my - 2.2, { align: 'center' });
     }
     // Flèches de pente
-    doc.setDrawColor('#1b2320').setLineWidth(0.25).setFont('helvetica', 'normal').setFontSize(6.2).setTextColor('#3d4640');
+    face(doc.setDrawColor('#1b2320').setLineWidth(0.25), false).setFontSize(7).setTextColor('#3d4640');
     for (const a of roof.slopeArrows) {
       const x1 = X(a.from[0]), y1 = Z(a.from[1]), x2 = X(a.to[0]), y2 = Z(a.to[1]);
       doc.line(x1, y1, x2, y2);
@@ -625,8 +663,9 @@ const TechnicalDrawings = (() => {
       doc.text(a.label, (x1 + x2) / 2, (y1 + y2) / 2 - 1.5, { align: 'center' });
     }
     // Cotes extérieures avec traits d'attache et barres obliques d'architecte
-    doc.setDrawColor('#5f6a63').setLineWidth(0.16).setFont('helvetica', 'normal').setFontSize(6.6).setTextColor('#1b2320');
-    const yd = Math.min(box.y + box.h - 12, Z(o.zMax) + 7);
+    face(doc.setDrawColor('#5f6a63').setLineWidth(0.16), false).setFontSize(7.2).setTextColor('#1b2320');
+    const lowest = Math.max(o.zMax, ...roof.canopies.map(c => c.zMax)); // la cote passe sous les auvents
+    const yd = Math.min(box.y + box.h - 12, Z(lowest) + 7);
     doc.line(X(o.xMin), Z(o.zMax) + 1.5, X(o.xMin), yd + 1.5);
     doc.line(X(o.xMax), Z(o.zMax) + 1.5, X(o.xMax), yd + 1.5);
     doc.line(X(o.xMin), yd, X(o.xMax), yd);
@@ -642,17 +681,8 @@ const TechnicalDrawings = (() => {
     drawPdfDimTick(doc, xd, Z(o.zMax));
     doc.text(`${fr2(o.d)} m`, xd + 2.2, (Z(o.zMin) + Z(o.zMax)) / 2, { angle: 90, align: 'center' });
 
-    // Rose du Nord discrète en haut à droite du cadre
-    if (typeof doc.circle === 'function') {
-      const ncx = box.x + box.w - 9, ncy = box.y + 9;
-      doc.setDrawColor('#1b2320').setLineWidth(0.24).circle(ncx, ncy, 4.2);
-      doc.setFillColor('#1b2320');
-      if (typeof doc.triangle === 'function') {
-        doc.triangle(ncx, ncy - 3.6, ncx - 1.3, ncy + 1.4, ncx + 1.3, ncy + 1.4, 'F');
-      }
-      doc.setFont('helvetica', 'bold').setFontSize(5.5).setTextColor('#1b2320');
-      doc.text('N', ncx, ncy - 4.8, { align: 'center' });
-    }
+    // Nord : même flèche et même orientation que sur les plans.
+    if (typeof doc.circle === 'function' && identity()) identity().northArrow(doc, data, box.x + box.w - 7, box.y + 10, 5, { note: false });
 
     drawPdfGraphicScale(doc, box.x, box.y + box.h - 3.2, effK, shownDen, `${roof.typeLabel} · Surface couverture ${fr1(roof.roofArea)} m²`);
     return roof;
@@ -672,13 +702,10 @@ const TechnicalDrawings = (() => {
     const effK = Math.min(targetK, (box.w - 34) / spanU, (box.h - 26) / spanY);
     const shownDen = effK < targetK * 0.96 ? Math.round(1000 / effK) : den;
     const ox = box.x + 22 + (box.w - 28 - spanU * effK) / 2;
-    const oy = box.y + box.h - 15;
+    // Coupe centrée dans la planche, au-dessus de l'échelle graphique.
+    const oy = box.y + (box.h - 9 + spanY * effK) / 2;
     const U = u => ox + (u - sec.uMin) * effK;
     const Y = y => oy - (y - sec.groundY) * effK;
-
-    // Passe-partout technique sur fond papier ivoire
-    doc.setFillColor('#fbfaf6').rect(box.x, box.y, box.w, box.h - 8, 'F');
-    doc.setDrawColor('#d2cfc4').setLineWidth(0.22).rect(box.x, box.y, box.w, box.h - 8, 'S');
 
     // Sol naturel + hachures obliques discrètes
     const groundTop = Y(0);
@@ -726,10 +753,24 @@ const TechnicalDrawings = (() => {
       doc.rect(U(w.u) - pw / 2, Y(w.y1), pw, Math.max(1, (w.y1 - w.y0) * effK), 'F');
     }
 
-    // Pièces traversées
-    doc.setFont('helvetica', 'bold').setFontSize(6.4).setTextColor('#1b2320');
+    // Pièces traversées : le nom tient entre les deux murs, sous les allèges des fenêtres vues au fond.
+    face(doc.setTextColor('#1b2320'), true);
     for (const rm of sec.cutRooms) {
-      doc.text(String(rm.name || '').toUpperCase(), U(rm.uCenter), Y(rm.yMid), { align: 'center' });
+      const room = Math.max(4, (rm.u1 - rm.u0) * effK - Math.max(3, 0.32 * effK)), words = String(rm.name || '').split(' ');
+      let size = 7.6, lines = [words.join(' ')];
+      if (typeof doc.getTextWidth === 'function') {
+        const wide = () => Math.max(...lines.map(line => doc.getTextWidth(line)));
+        doc.setFontSize(size);
+        if (wide() > room && words.length > 1) lines = [words.slice(0, -1).join(' '), words.at(-1)];
+        while (size > 5 && wide() > room) doc.setFontSize(size -= 0.3);
+        if (wide() > room) continue; // passage trop étroit pour un nom lisible : le plan l'indique
+      } else doc.setFontSize(size);
+      // Fond papier derrière le nom : lisible même devant une baie vue au fond.
+      if (typeof doc.getTextWidth === 'function') {
+        const tw = Math.max(...lines.map(line => doc.getTextWidth(line))) + 1.6, th = lines.length * size * 0.4 + 0.6;
+        doc.setFillColor('#f4f2eb').rect(U((rm.u0 + rm.u1) / 2) - tw / 2, Y(rm.yFloor + 0.4) - th + 0.5, tw, th + 0.4, 'F');
+      }
+      lines.forEach((line, i) => doc.text(line, U((rm.u0 + rm.u1) / 2), Y(rm.yFloor + 0.4) - (lines.length - 1 - i) * size * 0.4, { align: 'center' }));
     }
 
     // Repères de niveaux à gauche avec symbole altimétrique triangulaire
@@ -742,7 +783,7 @@ const TechnicalDrawings = (() => {
       if (typeof doc.triangle === 'function') {
         doc.setFillColor('#b78a3c').triangle(box.x + 15.5, ym, box.x + 14.3, ym - 1.8, box.x + 16.7, ym - 1.8, 'F');
       }
-      doc.setFont('helvetica', 'bold').setFontSize(6.0).setTextColor('#8c6329');
+      face(doc, true).setFontSize(7).setTextColor('#8c6329');
       doc.text(`${mk.label} m`, box.x + 3, ym - 1.1);
     }
 

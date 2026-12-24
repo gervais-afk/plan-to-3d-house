@@ -243,6 +243,24 @@
     };
   }
 
+  /**
+   * Échelle tirée de plusieurs cotes (moindres carrés : une cote longue, relevée plus finement,
+   * pèse davantage). Quand elles divergent, dit si le plan paraît étiré dans un sens.
+   * @param {Array<{p1:number[],p2:number[],meters:number}>} dims points en pixels de l'image
+   */
+  function combineDimensions(dims, tolerance = 0.01) {
+    const list = (dims || []).map(d => {
+      const dx = d.p2[0] - d.p1[0], dy = d.p2[1] - d.p1[1];
+      return { px: Math.hypot(dx, dy), meters: Number(d.meters), angle: Math.atan2(dy, dx) };
+    }).filter(d => d.px >= 2 && d.meters > 0);
+    if (!list.length) throw new Error('Aucune cote exploitable.');
+    const pxPerMeter = list.reduce((s, d) => s + d.px * d.meters, 0) / list.reduce((s, d) => s + d.meters * d.meters, 0);
+    const scales = list.map(d => d.px / d.meters);
+    const spread = Math.max(...scales) / Math.min(...scales) - 1;
+    const crossed = list.some(d => Math.abs(Math.sin(d.angle - list[0].angle)) > 0.85);
+    return { pxPerMeter, spreadPercent: Math.round(spread * 10000) / 100, ok: spread <= tolerance, crossed, stretched: spread > tolerance && crossed };
+  }
+
   return {
     solveHomography,
     applyHomography,
@@ -250,6 +268,7 @@
     computeRectifiedSize,
     warpRGBA,
     rectifyCanvas,
-    evaluateControlDimension
+    evaluateControlDimension,
+    combineDimensions
   };
 });

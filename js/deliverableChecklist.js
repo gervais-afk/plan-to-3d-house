@@ -67,7 +67,7 @@
     if (!hasPlanUrl) planMissing.push('Aucun plan source importé.');
     if (hasPlanUrl && !hasCalibrated) planMissing.push('Échelle du plan non calibrée sur une cote réelle.');
     if (controlAlert) {
-      const pct = Number(pi.controlCheck.errorPct);
+      const pct = Number(pi.controlCheck.percentError ?? pi.controlCheck.errorPct);
       planMissing.push(`Alerte 2ᵉ cote de contrôle (écart ${Number.isFinite(pct) ? pct.toFixed(2) : '> 1'} %).`);
     }
     const planStatus = !hasPlanUrl ? 'todo' : (hasCalibrated && !controlAlert ? 'done' : 'partial');

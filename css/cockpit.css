@@ -12,6 +12,7 @@
   --paper: #F7F5F0;
   --paper-2: #EEEAE2;
   --surface: #FCFBF8;
+  --surface-2: #F2EFE7; /* sans elle, « Coupe » et « Éclaté » étaient illisibles quand le système est en sombre */
   --rule: #D5D2C8;
   --rule-soft: #E5E2D9;
   --ink: #161C19;

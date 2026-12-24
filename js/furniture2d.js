@@ -995,6 +995,11 @@ const Furniture2D = (() => {
     return true;
   }
 
+  /** Pose d'un meuble proposé automatiquement ; enregistrée dans item.auto. */
+  const autoSignature = item => ['x', 'z', 'rotY', 'w', 'd'].map(key => Math.round((Number(item?.[key]) || 0) * 100)).join(',');
+  /** Vrai si le meuble vient du meublage automatique et n'a pas été bougé depuis : lui seul peut être remplacé. */
+  const isUntouchedAuto = item => typeof item?.auto === 'string' && item.auto === autoSignature(item);
+
   function inspectFurnitureProject(project) {
     const rooms = Array.isArray(project?.rooms) ? project.rooms : [];
     const furniture = Array.isArray(project?.furniture) ? project.furniture : [];
@@ -1059,7 +1064,9 @@ const Furniture2D = (() => {
     footprintInsideRoom,
     polygonsIntersect,
     orientedBoxesOverlap,
-    inspectFurnitureProject
+    inspectFurnitureProject,
+    autoSignature,
+    isUntouchedAuto
   };
 })();
 

@@ -82,6 +82,8 @@ const AiPrompt = (() => {
     maroua: 'Sahelian climate: bright dry sky, sparse acacias and dry grasses'
   };
 
+  CLIMATES.buea = CLIMATES.kribi = CLIMATES['buea-kribi'];
+
   const COMPASS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
   const compass = azimuth => COMPASS[Math.round(((azimuth % 360) + 360) % 360 / 45) % 8];
 

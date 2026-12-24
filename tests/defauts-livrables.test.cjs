@@ -42,7 +42,8 @@ test('Modules lexicaux (navigateur) : devis, permis et livrables trouvent leurs 
 });
 
 test('PDF : « œ » devient « oe » au lieu de disparaître', () => {
-  for (const file of ['devisPdf', 'apdDossier', 'promoterAnalysis', 'validationPvPdf']) {
+  // Devis et livrables à la charte : police embarquée, « œ » s'imprime tel quel (tests/livrables-pdf.test.cjs).
+  for (const file of ['apdDossier', 'promoterAnalysis', 'validationPvPdf']) {
     assert.match(fs.readFileSync(path.join(__dirname, `../js/${file}.js`), 'utf8'), /replace\(\/œ\/g, 'oe'\)/, file);
   }
 });

@@ -13,6 +13,8 @@
     || (typeof require === 'function' ? require('./aiTopology.js') : null);
   const Review = (isBrowser && window.PlanProposalReview)
     || (typeof require === 'function' ? require('./planProposalReview.js') : null);
+  const Correction = (isBrowser && window.PlanCorrection)
+    || (typeof require === 'function' ? require('./planCorrection.js') : null);
   const LH = typeof LevelHeights !== 'undefined' ? LevelHeights : typeof require === 'function' ? require('./levelHeights.js') : null;
 
   // Modèles vision recommandés (prix OpenRouter du 18/11/2026, par million de tokens)
@@ -120,7 +122,29 @@ Rules:
     g.fillStyle = '#fff';
     g.fillRect(0, 0, c.width, c.height);
     g.drawImage(img, 0, 0, c.width, c.height);
-    return { dataUrl: c.toDataURL('image/jpeg', 0.92), W: c.width, H: c.height, factor: img.width / c.width };
+    const rgba = g.getImageData(0, 0, c.width, c.height).data;
+    const gray = new Uint8Array(c.width * c.height);
+    for (let i = 0; i < gray.length; i++) gray[i] = (rgba[i * 4] * 77 + rgba[i * 4 + 1] * 150 + rgba[i * 4 + 2] * 29) >> 8;
+    return { dataUrl: c.toDataURL('image/jpeg', 0.92), W: c.width, H: c.height, factor: img.width / c.width, gray: { data: gray, width: c.width, height: c.height } };
+  }
+
+  /** Confiance dans l'échelle : aucune, une seule cote, deux cotes concordantes, ou cotes contradictoires. */
+  function scaleTrust(pi) {
+    if (!isPlanCalibrated(pi)) return 'none';
+    if (pi.controlCheck?.alert === true) return 'conflict';
+    return pi.controlCheck?.ok === true ? 'double' : 'single';
+  }
+
+  /** Cherche sur l'image l'encre de chaque mur proposé ; le résultat nourrit l'indice de confiance. */
+  function measureInk(out, gray, toPx) {
+    out.walls.forEach(w => {
+      const a = toPx(w.from), b = toPx(w.to), L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const k = L / (Math.hypot(w.to[0] - w.from[0], w.to[1] - w.from[1]) || 1);
+      const skips = w.openings.map(o => [(o.at - o.w / 2) * k, (o.at + o.w / 2) * k]);
+      const ink = Correction.inkCoverage(gray, a, b, Math.ceil(w.thick / 2 * k + 3), skips);
+      if (ink !== null) w.review = Object.assign({}, w.review, { ink: Math.round(ink * 100) / 100 });
+    });
+    return out;
   }
 
   function parseJson(text) {
@@ -149,6 +173,24 @@ Rules:
     });
     flush();
     return out;
+  }
+
+  /**
+   * Inclinaison générale du plan (scan posé de travers), en degrés : celle que partagent au moins
+   * 60 % des longueurs de murs, à moins de 7° de l'horizontale ou de la verticale. Sinon 0.
+   */
+  function scanTilt(walls) {
+    const list = walls.map(w => {
+      const deg = Math.atan2(w.to[1] - w.from[1], w.to[0] - w.from[0]) * 180 / Math.PI;
+      return { tilt: deg - Math.round(deg / 90) * 90, len: Math.hypot(w.to[0] - w.from[0], w.to[1] - w.from[1]) };
+    });
+    const total = list.reduce((s, w) => s + w.len, 0);
+    let best = { tilt: 0, len: 0 };
+    list.filter(w => Math.abs(w.tilt) < 7).forEach(ref => {
+      const len = list.reduce((s, w) => s + (Math.abs(w.tilt - ref.tilt) <= 1 ? w.len : 0), 0);
+      if (len > best.len) best = { tilt: ref.tilt, len };
+    });
+    return best.len >= total * 0.6 ? best.tilt : 0;
   }
 
   const assessProposal = Review.assessProposal;
@@ -207,10 +249,14 @@ Rules:
     // Validation topologique préalable (avant toute injection dans le projet)
     const topology = Topology ? Topology.validate(ai || {}, ppm / factor) : null;
     const removedWallMap = new Map();
+    const adjustedWallMap = new Map();
     const rejectedRoomMap = new Map();
     if (topology) {
       (topology.removedWalls || []).forEach(rw => {
         if (Number.isInteger(rw.sourceIndex)) removedWallMap.set(rw.sourceIndex, rw);
+      });
+      (topology.adjustedWalls || []).forEach(aw => {
+        if (Number.isInteger(aw.sourceIndex)) adjustedWallMap.set(aw.sourceIndex, aw);
       });
       (topology.rejectedRooms || []).forEach(rr => {
         if (Number.isInteger(rr.sourceIndex)) rejectedRoomMap.set(rr.sourceIndex, rr);
@@ -219,21 +265,33 @@ Rules:
 
     // Murs en mètres, remis d'équerre (aucune suppression silencieuse)
     const candidateWalls = [];
+    const tilt = scanTilt((ai.walls || [])
+      .filter(w => w && [w.x1, w.y1, w.x2, w.y2].every(Number.isFinite))
+      .map(w => ({ from: [w.x1, w.y1], to: [w.x2, w.y2] })));
     (ai.walls || []).forEach((w, idx) => {
       const wLabel = w && w.kind === 'exterior' ? 'Mur extérieur' : 'Cloison';
       if (!w || !Number.isFinite(w.x1) || !Number.isFinite(w.y1) || !Number.isFinite(w.x2) || !Number.isFinite(w.y2)) {
         flag('mur', wLabel, 'Coordonnées invalides ou manquantes.', null);
         return;
       }
-      const a = [X(w.x1), Z(w.y1)], b = [X(w.x2), Z(w.y2)];
+      // Mur prolongé ou raccourci par AITopology : ses extrémités corrigées remplacent la lecture brute.
+      const fixed = adjustedWallMap.get(idx), px = m => m * ppm / factor;
+      const [ends0, ends1] = fixed ? [fixed.a.map(px), fixed.b.map(px)] : [[w.x1, w.y1], [w.x2, w.y2]];
+      const a = [X(ends0[0]), Z(ends0[1])], b = [X(ends1[0]), Z(ends1[1])];
       const mid = posOf((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
       if (removedWallMap.has(idx)) {
         flag('mur', wLabel, removedWallMap.get(idx).reason, mid);
         return;
       }
       const dx = Math.abs(b[0] - a[0]), dz = Math.abs(b[1] - a[1]);
-      if (dz < 0.12 * dx) { const z = (a[1] + b[1]) / 2; a[1] = b[1] = z; }
-      else if (dx < 0.12 * dz) { const x = (a[0] + b[0]) / 2; a[0] = b[0] = x; }
+      // Mise d'équerre : seulement le bruit de lecture (10 cm au plus) ou l'inclinaison commune du scan.
+      // Un mur réellement en biais garde son angle.
+      const deg = Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI;
+      const lean = deg - Math.round(deg / 90) * 90;
+      const noise = Math.min(dx, dz) <= 0.1 || Math.abs(lean - tilt) <= 2;
+      let straightened = 0;
+      if (noise && dz < 0.12 * dx) { const z = (a[1] + b[1]) / 2; a[1] = b[1] = z; straightened = Math.abs(lean); }
+      else if (noise && dx < 0.12 * dz) { const x = (a[0] + b[0]) / 2; a[0] = b[0] = x; straightened = Math.abs(lean); }
       const rawLen = Math.hypot(b[0] - a[0], b[1] - a[1]);
       if (rawLen < 0.2) {
         flag('mur', wLabel, `Mur trop court (${rawLen.toFixed(2)} m < 0,20 m).`, mid);
@@ -242,7 +300,7 @@ Rules:
       const zoneHit = pointInUncertainZone((w.x1 + w.x2) / 2, (w.y1 + w.y2) / 2);
       const isUncertain = w.uncertain === true || Boolean(zoneHit);
       const uncertainReason = w.uncertainReason || (zoneHit ? `Zone floue ou non cotée (${zoneHit.label || zoneHit.reason || 'croquis'})` : 'Mur marqué incertain par la lecture IA');
-      candidateWalls.push({ from: a, to: b, ext: w.kind === 'exterior', label: wLabel, uncertain: isUncertain, uncertainReason });
+      candidateWalls.push({ from: a, to: b, ext: w.kind === 'exterior', label: wLabel, uncertain: isUncertain, uncertainReason, straightened });
     });
 
     // Pièces candidates (les polygones rejetés par AITopology ou invalides sont consignés)
@@ -288,6 +346,7 @@ Rules:
       }
       seen.add(key);
       const wallObj = { from: w.from, to: w.to, thick: w.ext ? 0.25 : 0.15, type: w.ext ? 'ext' : 'int', openings: [] };
+      if (w.straightened > 0.5) wallObj.review = { straightened: r2(w.straightened) };
       if (w.uncertain) {
         wallObj.uncertain = true;
         flag('mur', w.label, w.uncertainReason || 'Mur incertain (zone floue ou non cotée).', mid, { uncertain: true });
@@ -317,7 +376,7 @@ Rules:
         const reason = walls.length
           ? `Ouverture trop éloignée de tout mur (${nearestDist.toFixed(2)} m ≥ 0,60 m).`
           : 'Aucun mur disponible pour rattacher l’ouverture.';
-        flag('ouverture', oLabel, reason, oPos);
+        flag('ouverture', oLabel, reason, oPos, o.width > 0 ? { width: r2(o.width * factor / ppm) } : null);
         return;
       }
       const kind = o.kind === 'door' ? 'door' : o.kind === 'window' ? 'window' : 'open';
@@ -325,7 +384,7 @@ Rules:
       def.w = Math.max(0.5, Math.min(4, round((o.width || 0) * factor / ppm, 0.05) || def.w));
       const L = wallLen(best.w);
       if (L < def.w + 0.05) {
-        flag('ouverture', oLabel, `Mur trop court (${L.toFixed(2)} m) pour accueillir l’ouverture (${def.w.toFixed(2)} m).`, oPos);
+        flag('ouverture', oLabel, `Mur trop court (${L.toFixed(2)} m) pour accueillir l’ouverture (${def.w.toFixed(2)} m).`, oPos, { width: def.w });
         return;
       }
       def.at = r2(Math.max(def.w / 2, Math.min(L - def.w / 2, round(best.pr.at, 0.05))));
@@ -337,6 +396,8 @@ Rules:
         def.uncertain = true;
         flag('ouverture', oLabel, o.uncertainReason || 'Ouverture dans une zone floue ou non cotée.', oPos, { uncertain: true });
       }
+      const readWidth = (o.width || 0) * factor / ppm > 0;
+      if (!readWidth || best.pr.dist > 0.05) def.review = { snapped: r2(best.pr.dist), ...(readWidth ? {} : { defaultWidth: true }) };
       best.w.openings.push(def);
       if (kind === 'door' && best.w.type === 'ext') doors.push(def);
     });
@@ -544,7 +605,8 @@ Rules:
         position: pos,
         uncertain: true,
         // Une incohérence détectée à l'extraction (surface, emprise…) interdit la validation en l'état.
-        ...(item.blocking === true ? { blocking: true, severity: 'error' } : {})
+        ...(item.blocking === true ? { blocking: true, severity: 'error' } : {}),
+        ...(Number.isFinite(item.declaredArea) ? { declaredArea: item.declaredArea, roomName: item.roomName } : {})
       });
     }
 
@@ -594,6 +656,8 @@ Rules:
     vectorToProposal,
     assessProposal,
     applyResult,
+    measureInk,
+    scaleTrust,
     prepareImage,
     INSTRUCTIONS,
     isPlanCalibrated,
@@ -628,28 +692,36 @@ Rules:
     if (dlgAi) dlgAi.classList.remove('is-review-docked');
     if (typeof E.setReviewOverlay === 'function') E.setReviewOverlay(null);
   }
+  let lastFocused = null;
+  /** Centre le plan sur un point de revue, dans la partie que le panneau laisse libre. */
+  function focusItem(item) {
+    lastFocused = item.id;
+    const target = pendingSession.getFocusTarget(item.id);
+    if (!target || typeof E.focusWorldPoint !== 'function') return;
+    const canvas = document.getElementById('ed-canvas').getBoundingClientRect(), panel = dlgAi.getBoundingClientRect();
+    const covered = panel.width < canvas.width * 0.7 ? Math.max(0, canvas.right - panel.left) : 0;
+    E.focusWorldPoint(target.x, target.z, target.scale, covered);
+  }
   function renderPendingReview() {
     if (!pendingProposal || !pendingSession) return;
     Review.renderReview(review, pendingProposal.assessment, {
       mode: pendingProposal.opts.mode,
       session: pendingSession,
-      onFocus: item => {
-        const target = pendingSession.getFocusTarget(item.id);
-        if (target && typeof E.focusWorldPoint === 'function') {
-          E.focusWorldPoint(target.x, target.z, target.scale);
-        }
+      onFocus: focusItem,
+      onNext: session => {
+        const item = session.nextPending(lastFocused);
+        if (!item) return;
+        focusItem(item);
+        const li = [...review.querySelectorAll('[data-review-item]')].find(node => node.dataset.reviewItem === item.id);
+        li?.scrollIntoView({ block: 'nearest' });
+        li?.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
       },
-      onCorrect: item => {
-        if (item.type === 'pièce') {
-          const next = prompt(`Nom corrigé pour « ${item.label || 'pièce'} » :`, item.label || '');
-          return next === null ? false : next;
-        }
-        return 'Vérifié sur le plan source';
-      },
-      onChange: () => {
-        if (typeof E.setReviewOverlay === 'function') E.setReviewOverlay(pendingSession.getOverlayItems());
-        applyButton.disabled = !pendingSession.canApply();
+      onChange: (session, itemId) => {
+        const top = review.scrollTop;
         renderPendingReview();
+        review.scrollTop = top;
+        // Le point traité garde le focus du clavier après le nouvel affichage.
+        [...review.querySelectorAll('[data-review-item]')].find(li => li.dataset.reviewItem === itemId)?.querySelector('button:not(:disabled)')?.focus({ preventScroll: true });
       }
     });
     if (typeof E.setReviewOverlay === 'function') E.setReviewOverlay(pendingSession.getOverlayItems());
@@ -659,17 +731,19 @@ Rules:
   applyButton.addEventListener('click', () => {
     if (!pendingProposal) return;
     if (pendingSession && !pendingSession.canApply()) {
-      $('ai-status').textContent = 'Traitez d’abord toutes les anomalies bloquantes (en rouge) avant d’appliquer.';
+      $('ai-status').textContent = 'Corrigez d’abord les anomalies bloquantes (en rouge), ou justifiez celles que vous gardez.';
       return;
     }
-    const finalOut = pendingSession ? pendingSession.applyDecisions(pendingProposal.out) : pendingProposal.out;
+    const finalOut = pendingSession ? pendingSession.applyDecisions() : pendingProposal.out;
     const { opts } = pendingProposal;
     applyResult(finalOut, opts);
     clearPendingReview();
     dlgAi.close();
-    E.toast('Proposition IA appliquée — vérifiez le tracé dans l’éditeur.');
+    E.toast(opts.source === 'pdf-vector' ? 'Plan PDF appliqué : vérifiez le tracé dans l’éditeur.' : 'Proposition IA appliquée — vérifiez le tracé dans l’éditeur.');
   });
   dlgAi.addEventListener('close', () => {
+    // « close » arrive après coup : le dialogue a pu être rouvert entre-temps en panneau latéral.
+    if (dlgAi.open) return;
     dlgAi.classList.remove('is-review-docked');
     if (typeof E.setReviewOverlay === 'function') E.setReviewOverlay(null);
   });
@@ -689,12 +763,14 @@ Rules:
     const el = $('ai-scale');
     if (el) {
       el.textContent = ok
-        ? `Calibrée (${pi.pxPerMeter.toFixed(1)} px/m) ✓`
+        ? `Calibrée (${pi.pxPerMeter.toFixed(1)} px/m)${{ double: ', vérifiée sur 2 cotes ✓', single: ' sur une seule cote : contrôlez-la sur une 2ᵉ (Projet › Contrôler sur 2ᵉ cote)', conflict: ' : les 2 cotes se contredisent' }[scaleTrust(pi)]}`
         : 'Non calibrée — calibrez d’abord le plan sur une cote réelle (touche K)';
-      el.classList.toggle('warn', !ok);
+      el.classList.toggle('warn', scaleTrust(pi) !== 'double');
     }
-    return ok;
+    return ok && scaleTrust(pi) !== 'conflict';
   }
+
+  const scaleMessage = () => (scaleTrust(E.S.p?.config?.planImage) === 'conflict' ? E.S.p.config.planImage.controlCheck.message : CALIBRATION_REQUIRED_MSG);
 
   $('btn-ai-read').onclick = async () => {
     const S = E.S;
@@ -706,7 +782,7 @@ Rules:
     if (dlgAi.open) dlgAi.close();
     dlgAi.showModal();
     if (!calibrated) {
-      $('ai-status').textContent = CALIBRATION_REQUIRED_MSG;
+      $('ai-status').textContent = scaleMessage();
       $('ai-run').disabled = true;
       return;
     }
@@ -727,7 +803,7 @@ Rules:
   $('ai-run').onclick = async () => {
     const S = E.S;
     if (!refreshScaleStatus()) {
-      $('ai-status').textContent = '✗ ' + CALIBRATION_REQUIRED_MSG;
+      $('ai-status').textContent = '✗ ' + scaleMessage();
       $('ai-run').disabled = true;
       return;
     }
@@ -736,7 +812,7 @@ Rules:
     const estimate = selectedModel ? selectedModel.label.split('—').pop().trim() : 'estimation indisponible';
     if (!confirm(`Lancer la lecture IA du plan avec ${model} ?\n\nEstimation préalable : ${estimate}. Le coût réel dépend de l’image et de la réponse et sera indiqué après l’appel.\n\nCette requête OpenRouter est facturable. Confirmer ?`)) return;
     try { localStorage.setItem('ed-ai-model', model); } catch (e) { /* stockage indisponible */ }
-    const opts = { scale: 'calibrated', furniture: $('ai-furniture').checked, mode: $('ai-mode').value };
+    const opts = { scale: 'calibrated', scaleTrust: scaleTrust(S.p.config.planImage), furniture: $('ai-furniture').checked, mode: $('ai-mode').value };
     const img = prepareImage();
     clearPendingReview();
     review.textContent = 'La lecture est une proposition : rien ne sera ajouté au projet avant votre validation.';
@@ -762,11 +838,14 @@ Rules:
       if (!res.ok || data.error) throw new Error((data.error && (data.error.message || data.error)) || `HTTP ${res.status}`);
       const ai = parseJson(data.choices[0].message.content);
       const out = convert(ai, img, opts);
+      const pi = S.p.config.planImage, origin = pi.originPx || [S.planImg.width / 2, S.planImg.height / 2];
+      measureInk(out, img.gray, p => [(p[0] * pi.pxPerMeter + origin[0]) / img.factor, (p[1] * pi.pxPerMeter + origin[1]) / img.factor]);
       const assessment = assessProposal(ai, out, opts);
-      if (!out.walls.length || !out.rooms.length) {
+      if (!out.walls.length) {
         Review.renderReview(review, assessment, opts);
-        throw new Error('La proposition ne contient pas assez de murs et de pièces pour être relue. Le projet n’a pas été modifié.');
+        throw new Error('La proposition ne contient aucun mur à relire. Le projet n’a pas été modifié.');
       }
+      out.reservedIds = opts.mode === 'replace' ? [] : S.p.rooms.map(r => r.id);
       pendingProposal = { out, opts, assessment };
       pendingSession = typeof Review.createReviewSession === 'function'
         ? Review.createReviewSession(assessment, out)
@@ -791,11 +870,12 @@ Rules:
     } catch (e) {
       $('ai-status').textContent = '✗ ' + e.message;
     } finally {
-      $('ai-run').disabled = !isPlanCalibrated(S.p && S.p.config && S.p.config.planImage);
+      $('ai-run').disabled = ['none', 'conflict'].includes(scaleTrust(S.p?.config?.planImage));
     }
   };
 
-  function applyResult(out, opts, env) {
+  function applyResult(proposal, opts, env) {
+    const out = Correction.strip(proposal); // les indices de lecture restent dans la revue
     const E = env || window.EditorAPI;
     const S = E.S;
     E.commit();
@@ -841,6 +921,7 @@ Rules:
       throw new Error('Aucun mur vectoriel détecté sur cette page (PDF probablement scanné ou raster). Utilisez le calage d’échelle (K) puis le tracé manuel ou la lecture IA.');
     }
     const proposalOpts = { scale: 'vector', furniture: false, mode, source: 'pdf-vector' };
+    out.reservedIds = mode === 'replace' ? [] : E.S.p.rooms.map(r => r.id);
     pendingProposal = { out, opts: proposalOpts, assessment };
     pendingSession = typeof Review.createReviewSession === 'function'
       ? Review.createReviewSession(assessment, out)

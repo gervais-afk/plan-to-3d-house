@@ -11,58 +11,30 @@
   const C = CostEstimate;
   const fmt = C.formatXAF;
   const num = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 });
-  const escape = value => String(value).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   const options = (select, entries) => select.replaceChildren(...entries.map(([value, label]) => new Option(label, value)));
 
   options($('est-profile'), Object.entries(C.PROFILES).map(([id, p]) => [id, p.label]));
-  options($('est-city'), Object.entries(C.CITIES).map(([id, c]) => [id, c.label]));
   options($('est-tileFormat'), Object.entries(C.TILES).map(([id, t]) => [id, `${t.label} — ${fmt(t.price)}/m²`]));
   options($('est-roofType'), Object.entries(C.ROOFS).map(([id, r]) => [id, `${r.label} — ${fmt(r.price)}/m²`]));
   options($('est-landZone'), Object.entries(C.LAND).map(([id, z]) => [id, `${z.label} (${num.format(z.low)} à ${num.format(z.high)} FCFA/m²)`]));
 
   // Tous les niveaux, pas seulement celui affiché dans l'éditeur.
-  const project = () => ({ config: E.S.p.config, walls: E.allLevelItems('walls'), rooms: E.allLevelItems('rooms'), canopies: E.allLevelItems('canopies'), site: E.S.p.site });
+  // Tout ce que le métré lit : sans les trémies, meubles et colonnes, l'éditeur ne compterait pas les mêmes postes que la visite.
+  const project = () => ({ config: E.S.p.config, site: E.S.p.site, facade: E.S.p.facade, lights: E.S.p.lights,
+    ...Object.fromEntries(['walls', 'rooms', 'canopies', 'columns', 'stairwells', 'furniture'].map(key => [key, E.allLevelItems(key)])) });
   const current = () => C.projectSettings(project(), E.S.p.estimate);
 
-  function fillMercuriale() {
-    const merc = C.getCabinetMercuriale ? C.getCabinetMercuriale() : { prices: {} };
-    document.querySelectorAll('[data-merc]').forEach(el => {
-      const k = el.dataset.merc;
-      el.value = merc.prices && merc.prices[k] != null ? String(merc.prices[k]) : '';
-    });
-  }
+  // Tarifs du cabinet : lus une fois à l'ouverture de l'éditeur, puis après chaque enregistrement.
   async function loadCabinetMercuriale() {
     try {
       const r = await fetch('api/cabinet/mercuriale', { cache: 'no-store' });
       if (!r.ok) return;
-      const data = await r.json();
-      if (C.setCabinetMercuriale) C.setCabinetMercuriale(data);
-      fillMercuriale();
+      C.setCabinetMercuriale(await r.json());
+      if (dialog.open) { fill(current()); render(); }
     } catch { /* mode hors ligne */ }
   }
-  async function saveCabinetMercuriale(reset = false) {
-    const st = $('merc-status');
-    const body = reset ? { reset: true } : { prices: {} };
-    if (!reset) {
-      document.querySelectorAll('[data-merc]').forEach(el => {
-        const v = parseFloat(String(el.value).replace(',', '.'));
-        if (Number.isFinite(v) && v >= 0) body.prices[el.dataset.merc] = Math.round(v);
-      });
-    }
-    try {
-      const r = await fetch('api/cabinet/mercuriale', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      const data = await r.json();
-      if (!r.ok) throw new Error(data.error || 'Enregistrement impossible');
-      if (C.setCabinetMercuriale) C.setCabinetMercuriale(data);
-      fillMercuriale();
-      fill(current());
-      render();
-      if (st) st.textContent = reset ? 'Repères publics rétablis.' : 'Mercuriale du cabinet enregistrée.';
-      E.toast(reset ? 'Mercuriale réinitialisée' : 'Mercuriale cabinet enregistrée pour tous les projets');
-    } catch (err) {
-      if (st) st.textContent = err.message;
-    }
-  }
+  /** Un prix égal au tarif courant n'est pas figé dans le projet : il suit la liste du cabinet. */
+  const store = settings => { E.S.p.estimate = C.storedSettings(project(), settings); };
 
   function standingLabel(profile, standing) {
     if (standing.low) return `${standing.label} — ${num.format(standing.low)} à ${num.format(standing.high)} FCFA/m²`;
@@ -72,6 +44,8 @@
 
   function fill(s) {
     const profile = C.PROFILES[s.profile];
+    // L'ancien identifiant « Buea / Kribi » n'apparaît que pour un projet qui l'utilise déjà.
+    options($('est-city'), Object.entries(C.CITIES).filter(([id, c]) => !c.legacy || id === s.city).map(([id, c]) => [id, c.label]));
     options($('est-standing'), Object.entries(profile.standings).map(([id, st]) => [id, standingLabel(profile, st)]));
     for (const input of formEl.elements) {
       if (!input.name) continue;
@@ -104,20 +78,92 @@
     return C.settings(next);
   }
 
+  /** Élément DOM : h('td', { class: 'x' }, 'texte', enfant). Le texte n'est jamais interprété comme du HTML. */
+  function h(tag, attributes, ...children) {
+    const element = document.createElement(tag);
+    for (const [name, value] of Object.entries(attributes || {})) if (value !== false && value != null) element.setAttribute(name, value);
+    element.append(...children.flat().filter(child => child !== null && child !== undefined && child !== false));
+    return element;
+  }
+  const note = (...children) => h('p', { class: 'ed-note' }, ...children);
+  const warn = text => h('p', { class: 'ed-note warn' }, text);
+  const pair = (term, ...value) => h('div', null, h('dt', null, term), h('dd', null, ...value));
+  const amounts = (low, high) => [h('td', null, fmt(low)), h('td', null, fmt(high))];
+  const amountRow = (label, low, high) => h('tr', null, h('th', { scope: 'row' }, label), amounts(low, high));
+  const eurRow = (low, high) => h('tr', null, h('th', { scope: 'row' }, h('small', null, `Équivalent EUR (parité fixe ${PARITY})`)),
+    h('td', null, h('small', null, C.formatEUR(low))), h('td', null, h('small', null, C.formatEUR(high))));
+  const table = (headings, body, foot) => h('table', { class: 'ed-est-table' },
+    headings && h('thead', null, h('tr', null, headings.map(label => h('th', { scope: 'col' }, label)))),
+    h('tbody', null, body), foot && h('tfoot', null, foot));
+  const PARITY = String(C.EUR_PARITY_XAF).replace('.', ',');
+  const signed = value => `${value > 0 ? '+' : value < 0 ? '−' : ''}${fmt(Math.abs(value))}`;
+  const signedPct = value => `${value > 0 ? '+' : value < 0 ? '−' : ''}${num.format(Math.abs(value))} %`;
+
+  const bare = (value, format = fmt) => format(value).replace(/\s*FCFA$/, ''); // l'unité est dans l'en-tête
+
+  // Une seule annonce par recalcul, une fois la saisie posée : les tableaux et les chiffres animés restent muets.
+  let announceTimer = 0;
+  function announce(text) {
+    clearTimeout(announceTimer);
+    announceTimer = setTimeout(() => { const live = $('est-live'); if (live) live.textContent = text; }, 500);
+  }
+
+  let kpis = null;
   function renderSummary(e) {
     const strip = $('est-summary-strip');
     if (!strip) return;
     if (!e.reference || e.reference <= 0) {
-      strip.innerHTML = '<div class="ed-est-kpi"><span>Enveloppe indicative</span><strong>Tracez au moins une pièce pour calculer</strong></div>';
+      kpis = null;
+      strip.replaceChildren(h('div', { class: 'ed-est-kpi' }, h('span', null, 'Enveloppe indicative'), h('strong', null, 'Tracez au moins une pièce pour calculer')));
+      announce('Tracez au moins une pièce pour calculer l’enveloppe.');
       return;
     }
-    const eurText = typeof C.formatEUR === 'function'
-      ? `${C.formatEUR(e.total.low)} à ${C.formatEUR(e.total.high)}`
-      : 'Parité fixe 655,957';
-    strip.innerHTML = `
-      <div class="ed-est-kpi"><span>Surface de référence</span><strong>${num.format(e.reference)} m² (${num.format(e.quantities.habitable)} m² hab.)</strong></div>
-      <div class="ed-est-kpi"><span>Travaux estimés (FCFA)</span><strong>${fmt(e.total.low)} à ${fmt(e.total.high)}</strong></div>
-      <div class="ed-est-kpi"><span>Équivalent EUR (fixe)</span><strong>${eurText}</strong></div>`;
+    if (!kpis || !strip.contains(kpis.low)) {
+      const value = () => h('b', { class: 'ed-est-count' });
+      kpis = { reference: value(), habitable: value(), low: value(), high: value(), eurLow: value(), eurHigh: value() };
+      const kpi = (label, ...parts) => h('div', { class: 'ed-est-kpi' }, h('span', null, label), h('strong', null, ...parts));
+      strip.replaceChildren(
+        kpi('Surface de référence', kpis.reference, ' m² (', kpis.habitable, ' m² hab.)'),
+        kpi('Travaux estimés (FCFA)', kpis.low, ' à ', kpis.high),
+        kpi('Équivalent EUR (fixe)', kpis.eurLow, ' à ', kpis.eurHigh));
+    }
+    const area = v => num.format(v);
+    for (const [key, value, format] of [['reference', e.reference, area], ['habitable', e.quantities.habitable, area],
+      ['low', e.total.low, fmt], ['high', e.total.high, fmt], ['eurLow', e.total.low, C.formatEUR], ['eurHigh', e.total.high, C.formatEUR]]) {
+      if (window.Motion?.count) Motion.count(kpis[key], value, format); else kpis[key].textContent = format(value);
+    }
+    const check = C.crossCheck(e);
+    announce(`${check.alert ? `Attention : ${crossCheckText(check).title}. ` : ''}Enveloppe travaux : ${fmt(e.total.low)} à ${fmt(e.total.high)}, soit ${C.formatEUR(e.total.low)} à ${C.formatEUR(e.total.high)}.`);
+  }
+
+  /** Phrases de la comparaison entre le total poste par poste et le prix au m² (CostEstimate.crossCheck). */
+  function crossCheckText(check) {
+    const plural = (n, word) => `${n} ${word}${n > 1 ? 's' : ''}`;
+    const figures = `Poste par poste : ${fmt(check.total)}. Au m² : ${fmt(check.low)} à ${fmt(check.high)}, hors imprévus et permis.`;
+    const missing = `${plural(check.missingCount, 'poste')} sans prix validé`;
+    const labour = check.withoutLabour ? ` La main-d’œuvre n’est pas indiquée comme comprise dans ${plural(check.withoutLabour, 'prix')}.`.replace('prixs', 'prix') : '';
+    const largest = `Vérifiez d’abord les plus gros montants : ${check.largest.map(item => `${item.label} (${fmt(item.cost)})`).join(' ; ')}.`;
+    switch (check.state) {
+      case 'haut': return { title: 'Le total poste par poste dépasse le prix au m²', figures,
+        advice: `Un prix est peut-être faux, ou le prix au m² trop bas pour cette maison. ${largest}${check.missingCount ? ` Il reste pourtant ${missing}.` : ''}` };
+      case 'bas': return { title: 'Le total poste par poste est trop bas', figures,
+        advice: `Un poste ou la main-d’œuvre manque sûrement.${labour} Installation de chantier, fouilles et armatures des dalles ne sont pas comptées.` };
+      case 'serre': return { title: 'Le prix au m² risque d’être dépassé', figures,
+        advice: `Le total poste par poste atteint déjà la fourchette au m², alors qu’il reste ${missing}. ${largest}` };
+      case 'proche': return { title: 'Les deux calculs concordent', figures, advice: `Le total poste par poste est dans la fourchette au m².${labour}` };
+      case 'incomplet': return { title: 'Comparaison à compléter', figures, advice: `Il reste ${missing} : l’écart est normal pour l’instant.` };
+      default: return { title: 'Comparaison impossible', figures: '', advice: 'Aucun poste n’a encore de prix.' };
+    }
+  }
+  const crossCheckBox = check => {
+    const text = crossCheckText(check);
+    return h('div', { class: 'ed-est-check', 'data-state': check.alert ? 'alert' : check.state }, h('strong', null, text.title), h('p', null, [text.figures, text.advice].filter(Boolean).join(' ')));
+  };
+  /** L'alerte reste visible dans tous les onglets ; sans anomalie, le résultat n'apparaît qu'au bordereau. */
+  function renderCrossCheck(e) {
+    const host = $('est-check'), check = e.reference > 0 ? C.crossCheck(e) : null;
+    host.hidden = !check?.alert;
+    host.replaceChildren(...(check?.alert ? [crossCheckBox(check)] : []));
   }
 
   function appendTextElement(parent, tag, text, className) {
@@ -166,6 +212,16 @@
       appendTextElement(host, 'p', comparison.reason, 'ed-note');
     }
 
+    if (settings?.perM2 == null) {
+      appendTextElement(host, 'h4', 'Comparer Éco, Standard et Premium');
+      host.append(table(['Gamme', 'Médiane (FCFA)', 'Écart au Standard'], support.compareTiers(plan, settings).map(tier => tier.available
+        ? h('tr', { class: tier.selected && 'is-current' },
+          h('th', { scope: 'row' }, tier.label, h('small', null, ` ${tier.standingLabel}${tier.selected ? ' · choix actuel' : ''}`)),
+          h('td', null, bare(tier.total.mid)),
+          h('td', null, tier.id === 'standard' ? 'Référence' : [bare(tier.delta, signed), h('small', { class: 'ed-est-sub' }, signedPct(tier.deltaPct))]))
+        : h('tr', null, h('th', { scope: 'row' }, tier.label), h('td', { colspan: 2 }, tier.reason)))));
+    }
+
     if (report.drivers.length) {
       appendTextElement(host, 'h4', 'Postes les plus sensibles');
       const list = document.createElement('ul');
@@ -195,76 +251,172 @@
     const e = C.estimate(plan, settings);
     const q = e.quantities;
     const m2 = value => `${num.format(value)} m²`;
-    const range = (low, high) => `<td>${fmt(low)}</td><td>${fmt(high)}</td>`;
-    const rows = e.lots.map(lot => `<tr><th scope="row">${escape(lot.label)}</th>${range(lot.low, lot.high)}</tr>`).join('');
-    const phaseRows = (e.phases || []).map(p => `<tr><th scope="row">${p.step}. ${escape(p.label)} <small>(${num.format(p.sharePct)} % — ${escape(p.milestone)})</small></th>${range(p.low, p.high)}</tr>`).join('');
-    const annexRows = e.annexes.map(a => `<tr><th scope="row">${escape(a.label)}</th>${range(a.low, a.high)}</tr>`).join('');
     renderSummary(e);
+    renderCrossCheck(e);
     renderDecisionSupport(plan, settings);
 
+    const worksHost = $('est-result'), phasesHost = $('est-phases-result');
     if (q.habitable + q.annexes <= 0) {
-      $('est-result').innerHTML = '<p class="ed-note warn">Tracez d’abord des pièces : la surface de référence est nulle.</p>';
-      if ($('est-phases-result')) $('est-phases-result').innerHTML = '<p class="ed-note warn">Tracez d’abord des pièces pour afficher le phasage et le bordereau d’achats.</p>';
+      worksHost.replaceChildren(warn('Tracez d’abord des pièces : la surface de référence est nulle.'));
+      phasesHost?.replaceChildren(warn('Tracez d’abord des pièces pour afficher le phasage et le bordereau d’achats.'));
       renderPromoter(e);
       return;
     }
 
-    $('est-result').innerHTML = `<h4>Métré du plan</h4>
-      <dl class="ed-est-quantities">
-        <div><dt>Surface habitable</dt><dd>${m2(q.habitable)}</dd></div>
-        <div><dt>Annexes (porche, terrasse…)</dt><dd>${m2(q.annexes)}</dd></div>
-        <div><dt>Surface de référence</dt><dd>${m2(e.reference)}</dd></div>
-        <div><dt>Murs extérieurs / cloisons</dt><dd>${num.format(q.extLength)} m / ${num.format(q.intLength)} m</dd></div>
-        <div><dt>Maçonnerie nette</dt><dd>${m2(q.wall20 + q.wall15)}</dd></div>
-        <div><dt>Ouvertures</dt><dd>${q.doors} portes · ${q.windows + q.bays} fenêtres et baies</dd></div>
-      </dl>
-      <h4>Estimation des travaux (${fmt(e.rate.low)} à ${fmt(e.rate.high)}/m²)</h4>
-      <p class="ed-note">${escape(e.rate.label)}</p>
-      <table class="ed-est-table">
-        <thead><tr><th scope="col">Poste</th><th scope="col">Bas</th><th scope="col">Haut</th></tr></thead>
-        <tbody>${rows}</tbody>
-        <tfoot>
-          <tr><th scope="row">Enveloppe travaux</th>${range(e.total.low, e.total.high)}</tr>
-          ${typeof C.formatEUR === 'function' ? `<tr><th scope="row"><small>Équivalent EUR (parité fixe 655,957)</small></th><td><small>${C.formatEUR(e.total.low)}</small></td><td><small>${C.formatEUR(e.total.high)}</small></td></tr>` : ''}
-        </tfoot>
-      </table>
-      ${e.overall ? `<h4>Budget global</h4>
-      <table class="ed-est-table">
-        <tbody>${annexRows}</tbody>
-        <tfoot>
-          <tr><th scope="row">Budget global du projet</th>${range(e.overall.low, e.overall.high)}</tr>
-          ${typeof C.formatEUR === 'function' ? `<tr><th scope="row"><small>Équivalent EUR (parité fixe 655,957)</small></th><td><small>${C.formatEUR(e.overall.low)}</small></td><td><small>${C.formatEUR(e.overall.high)}</small></td></tr>` : ''}
-        </tfoot>
-      </table>` : ''}
-      <p class="ed-note">${escape(e.excluded)}</p>`;
+    worksHost.replaceChildren(...[
+      h('h4', null, 'Métré du plan'),
+      h('dl', { class: 'ed-est-quantities' },
+        pair('Surface habitable', m2(q.habitable)),
+        pair('Annexes (porche, terrasse…)', m2(q.annexes)),
+        pair('Surface de référence', m2(e.reference)),
+        pair('Murs extérieurs / cloisons', `${num.format(q.extLength)} m / ${num.format(q.intLength)} m`),
+        pair('Maçonnerie nette', m2(q.extArea + q.intArea)),
+        pair('Ouvertures', `${q.doors} portes · ${q.windows + q.bays} fenêtres et baies`)),
+      h('h4', null, `Estimation des travaux (${fmt(e.rate.low)} à ${fmt(e.rate.high)}/m²)`),
+      note(e.rate.label),
+      table(['Poste', 'Bas', 'Haut'], e.lots.map(lot => amountRow(lot.label, lot.low, lot.high)),
+        [amountRow('Enveloppe travaux', e.total.low, e.total.high), eurRow(e.total.low, e.total.high)]),
+      ...(e.overall ? [h('h4', null, 'Budget global'), table(null, e.annexes.map(a => amountRow(a.label, a.low, a.high)),
+        [amountRow('Budget global du projet', e.overall.low, e.overall.high), eurRow(e.overall.low, e.overall.high)])] : []),
+      note(e.excluded)
+    ]);
 
-    const phasesHost = $('est-phases-result');
     if (phasesHost) {
-      phasesHost.innerHTML = `
-        ${phaseRows ? `<h4>Phasage chantier par tranches (hors imprévus et permis)</h4>
-        <table class="ed-est-table">
-          <thead><tr><th scope="col">Étape et jalon</th><th scope="col">Bas</th><th scope="col">Haut</th></tr></thead>
-          <tbody>${phaseRows}</tbody>
-        </table>` : ''}
-        <h4>Bordereau d’achats (chutes comprises)</h4>
-        <ul class="ed-est-materials">${e.materials.map(item => `<li><span>${escape(item.label)} : <strong class="tabular">${num.format(item.quantity)} ${item.unit === 'u' ? 'u' : escape(item.unit)}</strong> × <span class="tabular">${num.format(item.unitPrice)} FCFA</span> <small>(${escape(item.source)})</small></span><strong class="tabular">${fmt(item.cost)}</strong></li>`).join('')}</ul>
-        <p class="ed-note">Le bordereau est un repère d’achat déjà compris dans le gros œuvre : il ne s’ajoute pas au total.</p>
-        <p class="ed-note">Sources : ${C.SOURCES.map(s => s.url ? `<a href="${escape(s.url)}" target="_blank" rel="noopener noreferrer">${escape(s.label)}</a>` : escape(s.label)).join(' · ')}</p>`;
+      phasesHost.replaceChildren(
+        h('h4', null, 'Phasage chantier par tranches (hors imprévus et permis)'),
+        table(['Étape et jalon', 'Bas', 'Haut'], (e.phases || []).map(p =>
+          amountRow(h('span', null, `${p.step}. ${p.label} `, h('small', null, `(${num.format(p.sharePct)} % — ${p.milestone})`)), p.low, p.high))),
+        ...renderCashflow(e),
+        h('h4', null, 'Bordereau quantitatif'),
+        ...[...new Set(e.materials.map(item => item.lot))].flatMap(lot => [h('h5', { class: 'ed-est-lot' }, lot),
+          h('ul', { class: 'ed-est-materials' }, e.materials.filter(item => item.lot === lot).map(item => h('li', { title: item.rule },
+            h('span', null, `${item.label} : `, h('strong', { class: 'tabular' }, `${num.format(item.quantity)} ${item.unit}`),
+              ...(C.isPriced(item) ? [' × ', h('span', { class: 'tabular' }, `${num.format(item.unitPrice)} FCFA`), ' ', h('small', null, `(${item.source})`)] : [])),
+            C.isPriced(item) ? h('strong', { class: 'tabular' }, fmt(item.cost)) : h('em', null, 'prix à compléter'))))]),
+        h('dl', { class: 'ed-est-quantities' },
+          pair('Total des postes chiffrés', fmt(e.coverage.total)),
+          pair('Postes sans prix, exclus du total', String(e.coverage.missingCount)),
+          pair('Écart avec l’enveloppe (valeur centrale)', fmt(e.coverage.gap.mid))),
+        h('h4', null, 'Contrôle : poste par poste ou au m² ?'),
+        crossCheckBox(C.crossCheck(e)),
+        ...renderConfidence(e),
+        note('Le bordereau est déjà compris dans l’enveloppe travaux : il ne s’ajoute pas au total. L’enveloppe est un prix au m² calculé à part ; l’écart recouvre les postes sans prix, la main-d’œuvre, les imprévus et le permis.'),
+        note('Sources : ', C.SOURCES.flatMap((s, i) => [i ? ' · ' : null,
+          s.url ? h('a', { href: s.url, target: '_blank', rel: 'noopener noreferrer' }, s.label) : s.label])));
     }
 
     renderPromoter(e);
-    window.Motion?.pop($('est-result').querySelectorAll('tfoot td')); // l'enveloppe recalculée apparaît
+    window.Motion?.pop(worksHost.querySelectorAll('tfoot td')); // l'enveloppe recalculée apparaît
+  }
+
+  /** Origine des prix : ce qui est tracé et ce qui reste à confirmer. */
+  function renderConfidence(e) {
+    const support = window.EstimateDecisionSupport;
+    if (!support?.confidence) return [];
+    const parts = support.confidence(e).filter(part => part.count);
+    return [h('h4', null, 'Indice de confiance des prix'),
+      h('dl', { class: 'ed-est-quantities' }, parts.map(part => pair(part.label, `${num.format(part.sharePct)} %`,
+        h('small', { class: 'ed-est-sub' }, `${part.count} poste${part.count > 1 ? 's' : ''} · ${fmt(part.cost)}`)))),
+      note('Part du montant du bordereau selon l’origine du prix. L’indice mesure la traçabilité, pas l’exactitude : une hypothèse reste à confirmer auprès d’un fournisseur.')];
+  }
+
+  const SVG = 'http://www.w3.org/2000/svg';
+  const svg = (tag, attributes, text) => {
+    const element = document.createElementNS(SVG, tag);
+    for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+    if (text !== undefined) element.textContent = text;
+    return element;
+  };
+  const millions = value => num.format(value / 1e6);
+  let chartObserver = null;
+
+  /** Courbe en S de trésorerie : dépense cumulée médiane, fourchette bas-haut en fond, tableau équivalent. */
+  function renderCashflow(e) {
+    const support = window.EstimateDecisionSupport;
+    if (!support?.cashflow) return [];
+    const flow = support.cashflow(e, { months: parseFloat($('est-duration')?.value) });
+    const readout = h('p', { class: 'ed-est-readout tabular' });
+    const chart = svg('svg', { class: 'ed-est-chart', role: 'img', tabindex: '0',
+      'aria-label': `Courbe de trésorerie sur ${flow.months} mois, de ${fmt(flow.points[0].mid)} à ${fmt(e.total.mid)}. Flèches gauche et droite pour lire chaque mois ; tableau ci-dessous.` });
+    const show = index => {
+      const p = flow.points[index];
+      readout.replaceChildren(h('strong', null, `${fmt(p.mid)} engagés`), ` à la fin du mois ${p.month} · ${num.format(e.total.mid > 0 ? p.mid / e.total.mid * 100 : 0)} % · fourchette ${fmt(p.low)} à ${fmt(p.high)}`);
+    };
+    let active = flow.peak.month, place = () => {};
+    const select = index => { active = Math.max(0, Math.min(flow.months, index)); show(active); place(active); };
+
+    function draw() {
+      const width = Math.max(260, Math.round(chart.getBoundingClientRect().width)), height = 220;
+      const box = { left: 44, right: 14, top: 14, bottom: 30 };
+      const top = Math.max(1, e.total.high);
+      const unit = 10 ** Math.floor(Math.log10(top / 4));
+      const tick = [1, 2, 5, 10].map(k => k * unit).find(k => top / k <= 5);
+      const x = m => box.left + m / flow.months * (width - box.left - box.right);
+      const y = v => height - box.bottom - v / top * (height - box.top - box.bottom);
+      const path = (key, points) => points.map(p => `${x(p.month).toFixed(1)},${y(p[key]).toFixed(1)}`).join('L');
+      chart.setAttribute('viewBox', `0 0 ${width} ${height}`);
+      const nodes = [];
+      for (let v = 0; v <= top; v += tick) nodes.push(svg('line', { class: 'grid', x1: box.left, x2: width - box.right, y1: y(v), y2: y(v) }),
+        svg('text', { x: box.left - 6, y: y(v) + 4, 'text-anchor': 'end' }, millions(v)));
+      const every = Math.ceil(flow.months / Math.max(2, Math.floor((width - box.left) / 46)));
+      for (let m = 0; m <= flow.months; m += every) nodes.push(svg('text', { x: x(m), y: height - 10, 'text-anchor': 'middle' }, m ? `M${m}` : 'Début'));
+      nodes.push(svg('path', { class: 'band', d: `M${path('low', flow.points)}L${path('high', [...flow.points].reverse())}Z` }),
+        svg('path', { class: 'curve', d: `M${path('mid', flow.points)}` }));
+      const hair = svg('line', { class: 'hair', y1: box.top, y2: height - box.bottom }), dot = svg('circle', { class: 'dot', r: 5 });
+      chart.replaceChildren(...nodes, hair, dot);
+      place = index => {
+        const p = flow.points[index];
+        hair.setAttribute('x1', x(index)); hair.setAttribute('x2', x(index));
+        dot.setAttribute('cx', x(index)); dot.setAttribute('cy', y(p.mid));
+      };
+      chart.onpointermove = chart.onpointerdown = event => {
+        const rect = chart.getBoundingClientRect();
+        select(Math.round(((event.clientX - rect.left) * width / rect.width - box.left) / (width - box.left - box.right) * flow.months));
+      };
+      place(active);
+    }
+    chart.onkeydown = event => {
+      const move = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+      if (!move) return;
+      event.preventDefault();
+      select(active + move);
+      announce(readout.textContent);
+    };
+    // Le panneau est masqué au calcul : on trace à la largeur réelle dès qu'il s'affiche, puis à chaque redimensionnement.
+    chartObserver?.disconnect();
+    chartObserver = new ResizeObserver(entries => { if (entries[0].contentRect.width > 0) draw(); });
+    chartObserver.observe(chart);
+    show(active);
+
+    return [h('h4', null, 'Trésorerie de chantier (dépense cumulée, millions de FCFA)'), readout, chart,
+      note(`Trait : médiane ; fond : fourchette basse à haute. Mois le plus lourd : M${flow.peak.month}, environ ${fmt(flow.peak.spend)}. ${flow.automatic
+        ? `Durée indicative tirée de la surface (${flow.range[0]} à ${flow.range[1]} mois)` : 'Durée saisie'} ; enchaînement des tranches supposé, à caler sur le planning de l’entreprise. Permis au démarrage, imprévus répartis.`),
+      h('details', { class: 'ed-est-details' }, h('summary', null, 'Voir le tableau mois par mois'),
+        table(['Mois', 'Dépense du mois', 'Cumul médian'], flow.points.map(p => h('tr', null, h('th', { scope: 'row' }, p.month ? `Mois ${p.month}` : 'Démarrage'), h('td', null, fmt(p.spend)), h('td', null, fmt(p.mid))))))];
   }
 
   const tabButtons = Array.from(dialog.querySelectorAll('[data-est-tab]'));
   const tabPanels = {
     works: $('est-panel-works'),
     phases: $('est-panel-phases'),
+    prices: $('est-panel-prices'),
     promoter: $('est-panel-promoter')
   };
 
+  // Filet unique qui glisse sous l'onglet actif (position et largeur lues dans le DOM, animées en CSS).
+  const tabList = dialog.querySelector('.ed-est-tabs');
+  function moveTabIndicator() {
+    const tab = tabButtons.find(btn => btn.getAttribute('aria-selected') === 'true');
+    if (!tab?.offsetWidth) return;
+    tabList.style.setProperty('--tab-x', `${tab.offsetLeft}px`);
+    tabList.style.setProperty('--tab-w', tab.offsetWidth / 100);
+    tabList.classList.add('has-indicator');
+  }
+  new ResizeObserver(moveTabIndicator).observe(tabList);
+
   function setEstTab(name) {
     const target = tabPanels[name] ? name : 'works';
+    if (target === 'prices') renderPrices();
     tabButtons.forEach((btn) => {
       const active = btn.dataset.estTab === target;
       btn.setAttribute('aria-selected', active ? 'true' : 'false');
@@ -273,6 +425,7 @@
     Object.entries(tabPanels).forEach(([key, panel]) => {
       if (panel) panel.hidden = key !== target;
     });
+    moveTabIndicator();
   }
 
   tabButtons.forEach((btn, idx) => {
@@ -308,28 +461,185 @@
     if (!out || typeof PromoterAnalysis === 'undefined') return;
     const e = estimate || C.estimate(project(), E.S.p.estimate);
     if (!e.reference || e.reference <= 0) {
-      out.innerHTML = '<p class="ed-note">Tracez des pièces pour simuler la rentabilité du programme.</p>';
+      out.replaceChildren(note('Tracez des pièces pour simuler la rentabilité du programme.'));
       return;
     }
-    const a = PromoterAnalysis.analyze({ ...project(), estimate: E.S.p.estimate }, { estimate: e, promoter: readPromoterSettings() });
-    const eur = v => (typeof C.formatEUR === 'function' ? C.formatEUR(v) : `${PromoterAnalysis.toEUR(v)} EUR`);
-    out.innerHTML = `
-      <dl class="ed-est-quantities">
-        <div><dt>Surface vendable totale (${a.program.units} u.)</dt><dd>${num.format(a.program.totalSellableArea)} m²</dd></div>
-        <div><dt>Prix de revient médian</dt><dd>${fmt(a.costs.totalMid)} <small>(${eur(a.costs.totalMid)})</small></dd></div>
-        <div><dt>Chiffre d’affaires VEFA</dt><dd>${fmt(a.sale.revenue)} <small>(${eur(a.sale.revenue)})</small></dd></div>
-        <div><dt>Marge nette médiane</dt><dd>${fmt(a.sale.marginMid)} (${num.format(a.sale.marginRateMid)} %)</dd></div>
-        <div><dt>Point mort pré-vente</dt><dd>${a.sale.breakEvenPct != null ? `${num.format(a.sale.breakEvenPct)} % (${a.sale.breakEvenUnits}/${a.program.units} u.)` : '—'}</dd></div>
-        <div><dt>Rendement locatif brut / net</dt><dd>${num.format(a.rental.grossYieldPct)} % / ${num.format(a.rental.netYieldPct)} %${a.rental.paybackYears != null ? ` · retour ${num.format(a.rental.paybackYears)} ans` : ''}</dd></div>
-      </dl>
-      <p class="ed-note">${escape(a.disclaimer)}</p>`;
+    const snap = { ...project(), estimate: E.S.p.estimate }, input = { estimate: e, promoter: readPromoterSettings() };
+    const a = PromoterAnalysis.analyze(snap, input);
+    const withEur = value => [`${fmt(value)} `, h('small', null, `(${C.formatEUR(value)})`)];
+    out.replaceChildren(
+      h('dl', { class: 'ed-est-quantities' },
+        pair(`Surface vendable totale (${a.program.units} u.)`, `${num.format(a.program.totalSellableArea)} m²`),
+        pair('Prix de revient médian', ...withEur(a.costs.totalMid)),
+        pair('Chiffre d’affaires VEFA', ...withEur(a.sale.revenue)),
+        pair('Marge nette médiane', `${fmt(a.sale.marginMid)} (${num.format(a.sale.marginRateMid)} %)`),
+        pair('Point mort pré-vente', a.sale.breakEvenPct != null ? `${num.format(a.sale.breakEvenPct)} % (${a.sale.breakEvenUnits}/${a.program.units} u.)` : '—'),
+        pair('Rendement locatif brut / net', `${num.format(a.rental.grossYieldPct)} % / ${num.format(a.rental.netYieldPct)} %${a.rental.paybackYears != null ? ` · retour ${num.format(a.rental.paybackYears)} ans` : ''}`)),
+      ...renderSensitivity(PromoterAnalysis.sensitivity(snap, input)),
+      note(a.disclaimer));
+  }
+
+  /** Effet de ±10 % sur la marge et le rendement, du plus fort au plus faible. */
+  function renderSensitivity(s) {
+    const points = value => `${value > 0 ? '+' : value < 0 ? '−' : ''}${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 }).format(Math.abs(value))} pt`;
+    const cell = r => h('td', null, signed(r.deltaMargin), h('small', { class: 'ed-est-sub' }, `rendement ${points(r.deltaYield)}`));
+    const pct = Math.round(s.step * 100);
+    return [h('h4', null, `Sensibilité à ±${pct} % : marge et rendement net`),
+      table(['Hypothèse', `−${pct} %`, `+${pct} %`], s.factors.map(f => h('tr', null,
+        h('th', { scope: 'row' }, f.label, f.note && h('small', { class: 'ed-est-sub' }, f.note)), cell(f.down), cell(f.up)))),
+      note(`Une seule hypothèse varie à la fois. Marge médiane de départ : ${fmt(s.base.margin)}.${s.skipped.length ? ` Non testé : ${s.skipped.map(x => `${x.label.toLowerCase()} (${x.reason})`).join(', ')}.` : ''}`)];
+  }
+
+  // --- Prix du cabinet (js/cabinetPrices.js) ---------------------------------------------------
+  // Saisies non enregistrées, par poste : elles restent en mémoire si l'on change d'onglet ou ferme la fenêtre.
+  const drafts = new Map();
+  const P = CabinetPrices;
+  const STATES = { none: 'Sans prix', 'a-valider': 'À valider', valide: 'Validé' };
+  const priceRows = () => P.rows(C.estimate(project(), E.S.p.estimate), C.getCabinetMercuriale())
+    .map(row => (drafts.has(row.id) ? { ...row, item: drafts.get(row.id) } : row));
+
+  function updatePriceCount() {
+    const n = P.count(priceRows());
+    $('price-count').textContent = `${n.valide} validé${n.valide > 1 ? 's' : ''} · ${n['a-valider']} à valider · ${n.none} sans prix${drafts.size ? ` — ${drafts.size} modification${drafts.size > 1 ? 's' : ''} non enregistrée${drafts.size > 1 ? 's' : ''}` : ''}`;
+    $('price-save').disabled = !drafts.size;
+  }
+
+  function priceRow(row) {
+    const saved = row.item || { price: null, status: 'a-valider', source: '', date: '', city: current().city, labour: '' };
+    const field = (name, label, control) => { control.dataset.priceField = name; control.id = `price-${name}-${row.id}`; return h('div', { class: 'ed-price-field' }, h('label', { for: control.id }, label), control); };
+    const select = (value, entries) => { const el = h('select'); options(el, entries); el.value = value; return el; };
+    const price = h('input', { type: 'number', min: 1, step: 'any', inputmode: 'numeric', placeholder: row.reference ? `repère ${num.format(row.reference)}` : 'à compléter' });
+    const source = h('input', { type: 'text', maxlength: 120, placeholder: 'Fournisseur, devis, facture…' }), date = h('input', { type: 'date' });
+    price.value = saved.price ?? ''; source.value = saved.source; date.value = saved.date;
+    const status = select(saved.status, [['a-valider', STATES['a-valider']], ['valide', STATES.valide]]);
+    const cities = Object.entries(C.CITIES).filter(([id, c]) => !c.legacy || id === saved.city).map(([id, c]) => [id, c.label]);
+    const badge = h('span', { class: 'ed-price-state' });
+    const error = h('p', { class: 'ed-note warn', id: `price-error-${row.id}`, hidden: '' });
+    const details = h('details', { class: 'ed-price-details' }, h('summary', null, 'Source, date et ville'),
+      h('div', { class: 'ed-price-fields' }, field('source', 'Source', source), field('date', 'Date du prix', date),
+        field('city', 'Ville', select(saved.city, [['', 'Non précisée'], ...cities])),
+        field('labour', 'Main-d’œuvre', select(saved.labour, [['', 'Non précisée'], ['sans', 'Non comprise'], ['comprise', 'Comprise']]))));
+    const element = h('div', { class: 'ed-price-row', role: 'group', 'aria-label': row.label },
+      h('div', { class: 'ed-price-name', title: row.rule }, h('strong', null, row.label), badge,
+        h('small', null, row.quantity ? `${num.format(row.quantity)} ${row.unit} dans ce projet` : 'Pas utilisé dans ce projet')),
+      field('price', `Prix (FCFA / ${row.unit === 'u' ? 'pièce' : row.unit})`, price), field('status', 'Statut', status), details, error);
+    element.dataset.priceId = row.id;
+    const paint = item => { const state = P.stateOf({ item }); badge.textContent = state === 'none' && row.reference ? 'Repère public utilisé' : STATES[state]; badge.dataset.state = state; };
+    paint(row.item);
+    element.addEventListener('input', () => {
+      const item = { unit: row.unit, label: row.label };
+      element.querySelectorAll('[data-price-field]').forEach(input => { item[input.dataset.priceField] = input.value; });
+      item.price = item.price.trim() === '' ? null : Math.round(Number(item.price));
+      drafts.set(row.id, item);
+      const problem = item.price !== null && P.problem(item);
+      // Valider sans source ouvre les champs qui manquent, sans déplacer le curseur.
+      if (problem && item.status === 'valide' && item.price > 0) details.open = true;
+      showPriceProblem(element, problem);
+      paint(item);
+      updatePriceCount();
+    });
+    return element;
+  }
+  function showPriceProblem(element, problem) {
+    const error = element.querySelector('.warn');
+    error.hidden = !problem;
+    error.textContent = problem || '';
+    for (const input of element.querySelectorAll('[data-price-field]')) {
+      const wrong = problem && input.dataset.priceField === (/source/.test(problem) ? 'source' : /date/.test(problem) ? 'date' : 'price');
+      if (wrong) { input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', error.id); }
+      else { input.removeAttribute('aria-invalid'); input.removeAttribute('aria-describedby'); }
+    }
+  }
+
+  function renderPrices() {
+    const wanted = $('price-filter').value, list = priceRows().filter(row => wanted === 'all' || P.stateOf(row) === wanted);
+    $('price-list').replaceChildren(...(list.length ? [...new Set(list.map(row => row.group))].flatMap(group =>
+      [h('h4', null, group), ...list.filter(row => row.group === group).map(priceRow)]) : [note('Aucun poste dans cette catégorie.')]));
+    updatePriceCount();
+  }
+
+  /** Remplit les seuls postes vides ; rien n'entre dans un calcul avant validation. */
+  function suggestPrices() {
+    let added = 0;
+    for (const row of priceRows()) {
+      const item = P.stateOf(row) === 'none' && P.suggestion(row.id, row.unit);
+      if (item) { drafts.set(row.id, { ...item, label: row.label }); added++; }
+    }
+    renderPrices();
+    $('price-status').textContent = added
+      ? `${added} prix proposés « à valider » : ce sont des estimations non vérifiées, hors main-d’œuvre. Contrôlez-les, puis enregistrez.`
+      : 'Aucune proposition pour les postes restés sans prix.';
+  }
+
+  async function savePrices() {
+    const status = $('price-status'), items = {};
+    for (const row of priceRows()) {
+      if (!row.item || row.item.price === null) continue; // case vidée : le prix est retiré
+      const problem = drafts.has(row.id) && P.problem(row.item);
+      if (problem) {
+        $('price-filter').value = 'all';
+        renderPrices();
+        const element = [...$('price-list').children].find(el => el.dataset.priceId === row.id);
+        element.querySelector('details').open = true;
+        showPriceProblem(element, problem);
+        element.querySelector('[aria-invalid]').focus();
+        status.textContent = `Rien n’est enregistré. ${row.label} : ${problem}`;
+        return;
+      }
+      // Ancien tarif sans fiche : il reste un tarif, sans provenance inventée.
+      if (row.item.status === 'valide' && !row.item.source) continue;
+      items[row.id] = { ...row.item, label: row.label };
+    }
+    // Les anciens tarifs non modifiés sont renvoyés tels quels ; les fiches complètent ou remplacent les autres.
+    const prices = Object.fromEntries(Object.entries(C.getCabinetMercuriale().prices).filter(([id]) => !drafts.has(id)));
+    const button = $('price-save');
+    button.disabled = true;
+    try {
+      const { city } = C.getCabinetMercuriale();
+      const r = await fetch('api/cabinet/mercuriale', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...(city ? { city } : {}), prices, items }) });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.error || 'Enregistrement impossible.');
+      if (!data.items) throw new Error('Le serveur est une ancienne version : redémarrez ArchiCam Studio, puis enregistrez à nouveau.');
+      C.setCabinetMercuriale(data);
+      drafts.clear();
+      fill(current());
+      render();
+      renderPrices();
+      status.textContent = 'Prix enregistrés pour tous les projets du cabinet.';
+      E.toast('Prix du cabinet enregistrés');
+    } catch (error) {
+      status.textContent = error.message;
+      button.disabled = false;
+    }
+  }
+
+  // --- Pont avec le calculateur public ---------------------------------------------------------
+  function importPublicLink() {
+    const status = $('est-link-status'), input = $('est-link');
+    let parsed;
+    try { parsed = CalculatorBridge.parseLink(input.value); }
+    catch (error) { input.setAttribute('aria-invalid', 'true'); Motion.error(status, error.message, input); input.focus(); return; }
+    input.removeAttribute('aria-invalid');
+    E.commit();
+    store({ ...current(), ...parsed.settings });
+    E.refreshPanel();
+    fill(current());
+    render();
+    const q = C.quantities(project());
+    Motion.success(status, `Réglages repris. Prospect : ${num.format(parsed.surfaces.habitable)} m² habitables et ${num.format(parsed.surfaces.annexes)} m² d’annexes ; plan : ${num.format(q.habitable)} et ${num.format(q.annexes)} m². ${parsed.warnings.join(' ')}`.trim());
+  }
+  async function copyPublicLink() {
+    const q = C.quantities(project());
+    const link = CalculatorBridge.buildLink(current(), { habitable: q.habitable, annexes: q.annexes, levels: q.levels });
+    try { await navigator.clipboard.writeText(link); Motion.success($('est-link-status'), 'Lien du calculateur public copié. Il contient les surfaces et les options de cette estimation.'); }
+    catch { $('est-link').value = link; $('est-link').select(); Motion.swap($('est-link-status'), 'Copie automatique indisponible : le lien est sélectionné, copiez-le.'); }
   }
 
   function apply() {
     const next = read();
     if (JSON.stringify(next) !== JSON.stringify(current()) || !E.S.p.estimate) {
       E.commit();
-      E.S.p.estimate = next;
+      store(next);
       E.refreshPanel();
     }
     fill(next);
@@ -347,18 +657,18 @@
     E.toast('Bordereau d’achats téléchargé (CSV)');
   }
 
-  async function downloadDevisPdf() {
+  async function downloadEstimatePdf(method, label) {
     const lib = (typeof window !== 'undefined' && window.DevisPdf) || null;
-    if (!lib || typeof lib.exportPDF !== 'function') { E.toast('Module Devis PDF indisponible.', true); return; }
+    if (!lib || typeof lib[method] !== 'function') { E.toast(`${label} : module PDF indisponible.`, true); return; }
     const snap = { ...project(), meta: E.S.p.meta || {}, estimate: E.S.p.estimate };
     const result = C.estimate(snap, E.S.p.estimate);
     let cabinet = null;
     try { cabinet = await fetch('api/cabinet/profile', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)); } catch { /* profil facultatif */ }
     try {
-      const out = await lib.exportPDF(snap, result, { cabinet });
-      E.toast(`Devis estimatif PDF téléchargé (${out.pages} page${out.pages > 1 ? 's' : ''})`);
+      const out = await lib[method](snap, result, { cabinet });
+      E.toast(`${label} téléchargé (${out.pages} page${out.pages > 1 ? 's' : ''})`);
     } catch (err) {
-      E.toast(err.message || 'Export du devis PDF impossible.', true);
+      E.toast(err.message || `${label} : export impossible.`, true);
     }
   }
 
@@ -392,14 +702,40 @@
     $('est-promoter-form').addEventListener('input', () => renderPromoter());
     $('est-promoter-form').addEventListener('change', () => renderPromoter());
   }
-  $('est-reset').onclick = () => { E.commit(); E.S.p.estimate = C.projectSettings(project(), {}); E.refreshPanel(); fill(current()); render(); E.toast('Valeurs par défaut rétablies'); };
+  $('est-reset').onclick = () => { E.commit(); store(C.projectSettings(project(), {})); E.refreshPanel(); fill(current()); render(); E.toast('Valeurs par défaut rétablies'); };
   $('est-csv').onclick = downloadCSV;
   if ($('est-xlsx')) $('est-xlsx').onclick = () => { void downloadXLSX(); };
-  if ($('est-devis-pdf')) $('est-devis-pdf').onclick = () => { void downloadDevisPdf(); };
+  /** Dernier contrôle avant l'envoi au client : l'écart est rappelé, la décision reste au cabinet. */
+  async function downloadClientQuote() {
+    const e = C.estimate(project(), E.S.p.estimate), check = C.crossCheck(e);
+    if (e.reference > 0 && check.alert) {
+      const text = crossCheckText(check);
+      const ok = await ConfirmDialog.ask({ eyebrow: 'CONTRÔLE DU DEVIS', title: text.title, message: text.figures, detail: text.advice,
+        confirmLabel: 'Télécharger quand même', cancelLabel: 'Vérifier d’abord' });
+      if (!ok) return;
+    }
+    await downloadEstimatePdf('exportPDF', 'Devis client PDF');
+  }
+  /** Plein écran : la maison se construit pendant que le budget monte (js/buildShow.js). */
+  function presentToClient() {
+    const e = C.estimate(project(), E.S.p.estimate);
+    if (!(e.reference > 0)) { E.toast('Tracez d’abord des pièces pour présenter le budget.', true); return; }
+    const tax = typeof PdfIdentity === 'undefined' ? null : PdfIdentity.vatAmounts(e);
+    BuildShow.open({ project: { ...project(), exterior: E.S.p.exterior }, estimate: e, tax, name: E.S.p.meta?.name || 'Projet' });
+  }
+  if ($('est-present')) {
+    if (window.Icons) Icons.label($('est-present'), 'present', 'Présenter au client');
+    $('est-present').onclick = presentToClient;
+  }
+  if ($('est-devis-pdf')) $('est-devis-pdf').onclick = () => { void downloadClientQuote(); };
+  if ($('est-metre-pdf')) $('est-metre-pdf').onclick = () => { void downloadEstimatePdf('exportMetrePDF', 'Métré entreprises PDF'); };
   if ($('est-promoter-pdf')) $('est-promoter-pdf').onclick = () => { void downloadPromoterPdf(); };
+  if ($('est-link-import')) $('est-link-import').onclick = importPublicLink;
+  if ($('est-link-copy')) $('est-link-copy').onclick = () => { void copyPublicLink(); };
   $('est-close').onclick = () => dialog.close();
-  if ($('merc-save')) $('merc-save').onclick = () => { void saveCabinetMercuriale(false); };
-  if ($('merc-reset')) $('merc-reset').onclick = () => { void saveCabinetMercuriale(true); };
+  $('price-filter').onchange = renderPrices;
+  $('price-suggest').onclick = suggestPrices;
+  $('price-save').onclick = () => { void savePrices(); };
   void loadCabinetMercuriale();
-  $('btn-estimate').onclick = () => { fillMercuriale(); fill(current()); render(); dialog.showModal(); };
+  $('btn-estimate').onclick = () => { fill(current()); render(); if (!tabPanels.prices.hidden) renderPrices(); dialog.showModal(); };
 })();

@@ -192,3 +192,19 @@ test('Les projets d’essai couvrent les cinq types d’escaliers sauf le retour
     assert.equal(plain(data.tourWaypoints).filter(w => w.stair).length, 3, spec.slug + ' : le parcours prend l’escalier');
   }
 });
+
+test('Escalier : plus de marches quand la hauteur d’étage augmente, si la trémie le permet', () => {
+  const big = { level: 1, xMin: 0, xMax: 6, zMin: 0, zMax: 6 };
+  for (const stairType of ['return', 'straight', 'quarter', 'winder', 'helical']) for (const H of [2.7, 3, 3.64, 4.2]) {
+    const g = plain(HouseAuto.stairGeometry({ ...big, stairType }, H)), treads = g.flights.flatMap(f => f.treads);
+    assert.equal(treads.length, g.risers, `${stairType} ${H}`);
+    assert.equal(g.risers, { 2.7: 16, 3: 16, 3.64: 20, 4.2: 24 }[H]);
+    assert.ok(H / g.risers <= 0.19 + 1e-9);
+    treads.forEach((r, i) => assert.ok(near(r.y, (i + 1) * H / g.risers), `${stairType} marche ${i + 1}`));
+    assert.ok(near(treads[treads.length - 1].y, H));
+    treads.forEach(r => assert.ok(r.xMin >= -1e-6 && r.xMax <= 6 + 1e-6 && r.zMin >= -1e-6 && r.zMax <= 6 + 1e-6));
+    g.landings.forEach(l => assert.ok(near(l.y, H / 2)));
+  }
+  // Trémie courte : pas de marches trop étroites, les 16 d'origine restent
+  assert.equal(HouseAuto.stairGeometry({ level: 1, xMin: 0, xMax: 2.8, zMin: 0, zMax: 2 }, 3.64).risers, 16);
+});

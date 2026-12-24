@@ -128,10 +128,11 @@ const HouseAuto = (() => {
   //   s.stairType : 'return' (deux volées et palier, défaut) | 'straight' (une volée) | 'quarter' (quart tournant
   //                 avec palier) | 'winder' (quart tournant balancé : 3 marches dansantes) | 'helical' (hélicoïdal)
   //   s.dir       : sens de montée de la première volée : '-x' (défaut historique), '+x', '-z', '+z'
-  // Repère local : u = sens de montée de la 1re volée, v = travers ; 16 contremarches par niveau.
+  // Repère local : u = sens de montée de la 1re volée, v = travers. 16 contremarches jusqu'à 3,04 m entre
+  // niveaux ; au-delà, assez pour rester à 19 cm de haut, tant que la trémie laisse des marches praticables.
   // Une marche est un rectangle en plan (xMin…zMax) ; les marches tournantes ajoutent leur polygone `poly`.
   // ---------------------------------------------------------------------------
-  const STAIR_LANDING = 0.84, RISERS = 16, MIN_TREAD = 0.22;
+  const STAIR_LANDING = 0.84, RISERS = 16, MIN_TREAD = 0.22, MAX_RISER = 0.19;
   const WINDER_WIDTH = 0.9, HELIX_SWEEP = 330, HELIX_POST = 0.1;
   const STAIR_TYPES = ['return', 'straight', 'quarter', 'winder', 'helical'];
   const STAIR_DIRS = ['-x', '+x', '-z', '+z'];
@@ -166,12 +167,34 @@ const HouseAuto = (() => {
       default: return Lu >= STAIR_LANDING + 8 * 0.2 && Lv >= 1.5;
     }
   }
+  /** Giron obtenu avec `n` contremarches dans la trémie (hélicoïdal : aux deux tiers du rayon). */
+  function treadDepth(type, n, Lu, Lv) {
+    switch (type) {
+      case 'straight': return Lu / n;
+      case 'quarter': { const w = Math.min(1, Lu - n / 2 * MIN_TREAD, Lv - n / 2 * MIN_TREAD); return w < 0.8 ? 0 : (Math.min(Lu, Lv) - w) / (n / 2); }
+      case 'winder': {
+        const a = Math.floor((n - 3) / 2), b = n - 3 - a, w = Math.min(WINDER_WIDTH, Lu - a * MIN_TREAD, Lv - b * MIN_TREAD);
+        return w < 0.8 ? 0 : Math.min((Lu - w) / a, (Lv - w) / b);
+      }
+      case 'helical': return (Math.min(Lu, Lv) / 2 - 0.05) * 2 / 3 * HELIX_SWEEP * Math.PI / 180 / n;
+      default: return (Lu - STAIR_LANDING) / (n / 2);
+    }
+  }
+  /** Nombre de contremarches, pair (deux volées égales) ; la trémie trop courte garde les 16 d'origine. */
+  function stairRisers(s, floorHeight = 3) {
+    const { Lu, Lv } = stairFrame(s), type = stairType(s);
+    let n = Math.max(RISERS, Math.ceil(floorHeight / MAX_RISER - 1e-9));
+    n += n % 2;
+    while (n > RISERS && treadDepth(type, n, Lu, Lv) < MIN_TREAD - 1e-9) n -= 2;
+    return n;
+  }
   /**
    * Géométrie complète : marches et paliers (rectangles en plan + hauteur du dessus, relative au niveau bas),
    * volées (pour les garde-corps), pied, milieu et arrivée, et la trajectoire de « Prendre l'escalier ».
    */
   function stairGeometry(s, floorHeight = 3) {
     const H = floorHeight, F = stairFrame(s), type = stairType(s), { Lu, Lv } = F;
+    const N = stairRisers(s, H), half = N / 2;
     const upper = Math.max(1, Number(s.level) || 1);
     const rect = (u0, u1, v0, v1, y) => {
       const a = F.toWorld(u0, v0), b = F.toWorld(u1, v1);
@@ -187,32 +210,33 @@ const HouseAuto = (() => {
     let bottomUV, topUV, midUV, outer;
     if (type === 'winder') {
       // Quart tournant balancé : les marches dansantes rayonnent depuis l'angle intérieur (le noyau).
-      const w = Math.min(WINDER_WIDTH, Lu - 6 * MIN_TREAD, Lv - 7 * MIN_TREAD);
-      const t1 = (Lu - w) / 6, t2 = (Lv - w) / 7, pivot = [Lu - w, w];
+      const n1 = Math.floor((N - 3) / 2), n2 = N - 3 - n1;
+      const w = Math.min(WINDER_WIDTH, Lu - n1 * MIN_TREAD, Lv - n2 * MIN_TREAD);
+      const t1 = (Lu - w) / n1, t2 = (Lv - w) / n2, pivot = [Lu - w, w];
       // Rayon d'angle phi (0 = vers v = 0, 90° = vers u = Lu) jusqu'au bord extérieur du carré d'angle.
       const hit = phi => {
         const a = phi * Math.PI / 180;
         return phi <= 45 ? [Lu - w + w * Math.tan(a), 0] : [Lu, w - w / Math.tan(a)];
       };
-      flights.push({ treads: Array.from({ length: 6 }, (_, i) => rect(i * t1, (i + 1) * t1, 0, w, (i + 1) * H / RISERS)) });
+      flights.push({ treads: Array.from({ length: n1 }, (_, i) => rect(i * t1, (i + 1) * t1, 0, w, (i + 1) * H / N)) });
       flights.push({ winder: true, pivot: F.toWorld(...pivot), treads: [0, 1, 2].map(i => {
         const a0 = i * 30, a1 = (i + 1) * 30;
         const pts = [pivot, hit(a0)];
         if (a0 < 45 && a1 > 45) pts.push([Lu, 0]);
         pts.push(hit(a1));
-        return polyTread(pts, (7 + i) * H / RISERS);
+        return polyTread(pts, (n1 + 1 + i) * H / N);
       }) });
-      flights.push({ treads: Array.from({ length: 7 }, (_, i) => rect(Lu - w, Lu, w + i * t2, w + (i + 1) * t2, (10 + i) * H / RISERS)) });
+      flights.push({ treads: Array.from({ length: n2 }, (_, i) => rect(Lu - w, Lu, w + i * t2, w + (i + 1) * t2, (n1 + 4 + i) * H / N)) });
       bottomUV = [-0.42, w / 2]; topUV = [Lu - w / 2, Lv + 0.55]; midUV = [Lu - w * 0.35, w * 0.35];
     } else if (type === 'helical') {
-      // Hélicoïdal : 16 secteurs autour d'un poteau central, sur 330° (l'arrivée ne surplombe pas le départ).
-      const R = Math.min(Lu, Lv) / 2 - 0.05, c = [Lu / 2, Lv / 2], step = HELIX_SWEEP / RISERS;
+      // Hélicoïdal : un secteur par marche autour d'un poteau central, sur 330° (l'arrivée ne surplombe pas le départ).
+      const R = Math.min(Lu, Lv) / 2 - 0.05, c = [Lu / 2, Lv / 2], step = HELIX_SWEEP / N;
       const at = (deg, r) => { const a = deg * Math.PI / 180; return [c[0] + Math.cos(a) * r, c[1] + Math.sin(a) * r]; };
       const start = 180; // départ du côté u = 0, comme les autres types
-      flights.push({ helical: true, centre: F.toWorld(...c), radius: R, treads: Array.from({ length: RISERS }, (_, i) => {
+      flights.push({ helical: true, centre: F.toWorld(...c), radius: R, treads: Array.from({ length: N }, (_, i) => {
         const a0 = start + i * step, a1 = a0 + step;
         const outerArc = [0, 0.25, 0.5, 0.75, 1].map(k => at(a0 + (a1 - a0) * k, R));
-        return polyTread([at(a0, HELIX_POST), ...outerArc, at(a1, HELIX_POST)], (i + 1) * H / RISERS);
+        return polyTread([at(a0, HELIX_POST), ...outerArc, at(a1, HELIX_POST)], (i + 1) * H / N);
       }) });
       // Pied et arrivée hors de la trémie : dans une trémie rectangulaire, les coins restent du vide à l'étage.
       const outside = (deg, gap) => {
@@ -223,21 +247,21 @@ const HouseAuto = (() => {
       };
       bottomUV = outside(start + step / 2, 0.42); topUV = outside(start + HELIX_SWEEP - step / 2, 0.55); midUV = at(start + HELIX_SWEEP / 2, R * 0.6);
     } else if (type === 'straight') {
-      const t = Lu / RISERS, v0 = 0.06, v1 = Lv - 0.06;
-      flights.push({ treads: Array.from({ length: RISERS }, (_, i) => rect(i * t, (i + 1) * t, v0, v1, (i + 1) * H / RISERS)), outerUV: [v0, v1] });
+      const t = Lu / N, v0 = 0.06, v1 = Lv - 0.06;
+      flights.push({ treads: Array.from({ length: N }, (_, i) => rect(i * t, (i + 1) * t, v0, v1, (i + 1) * H / N)), outerUV: [v0, v1] });
       bottomUV = [-0.42, Lv / 2]; topUV = [Lu + 0.55, Lv / 2]; midUV = [Lu / 2, Lv / 2];
     } else if (type === 'quarter') {
-      const w = Math.min(1.0, Lu - 8 * MIN_TREAD, Lv - 8 * MIN_TREAD);
-      const t1 = (Lu - w) / 8, t2 = (Lv - w) / 8;
-      flights.push({ treads: Array.from({ length: 8 }, (_, i) => rect(i * t1, (i + 1) * t1, 0, w, (i + 1) * H / RISERS)), outerUV: [0, 0] });
+      const w = Math.min(1.0, Lu - half * MIN_TREAD, Lv - half * MIN_TREAD);
+      const t1 = (Lu - w) / half, t2 = (Lv - w) / half;
+      flights.push({ treads: Array.from({ length: half }, (_, i) => rect(i * t1, (i + 1) * t1, 0, w, (i + 1) * H / N)), outerUV: [0, 0] });
       landings.push(rect(Lu - w, Lu, 0, w, H / 2));
-      flights.push({ treads: Array.from({ length: 8 }, (_, i) => rect(Lu - w, Lu, w + i * t2, w + (i + 1) * t2, (9 + i) * H / RISERS)), outerUV: [Lu, Lu] });
+      flights.push({ treads: Array.from({ length: half }, (_, i) => rect(Lu - w, Lu, w + i * t2, w + (i + 1) * t2, (half + 1 + i) * H / N)), outerUV: [Lu, Lu] });
       bottomUV = [-0.42, w / 2]; topUV = [Lu - w / 2, Lv + 0.55]; midUV = [Lu - w / 2, w / 2];
     } else {
-      const width = (Lv - 0.12) / 2, t = (Lu - STAIR_LANDING) / 8;
-      flights.push({ treads: Array.from({ length: 8 }, (_, i) => rect(i * t, (i + 1) * t, 0, width, (i + 1) * H / RISERS)), outerUV: [0, 0] });
+      const width = (Lv - 0.12) / 2, t = (Lu - STAIR_LANDING) / half;
+      flights.push({ treads: Array.from({ length: half }, (_, i) => rect(i * t, (i + 1) * t, 0, width, (i + 1) * H / N)), outerUV: [0, 0] });
       landings.push(rect(Lu - STAIR_LANDING, Lu, 0, Lv, H / 2));
-      flights.push({ treads: Array.from({ length: 8 }, (_, i) => rect(Lu - STAIR_LANDING - (i + 1) * t, Lu - STAIR_LANDING - i * t, Lv - width, Lv, (9 + i) * H / RISERS)), outerUV: [Lv, Lv] });
+      flights.push({ treads: Array.from({ length: half }, (_, i) => rect(Lu - STAIR_LANDING - (i + 1) * t, Lu - STAIR_LANDING - i * t, Lv - width, Lv, (half + 1 + i) * H / N)), outerUV: [Lv, Lv] });
       bottomUV = [-0.42, width / 2]; topUV = [-0.55, Lv - width / 2]; midUV = [Lu - STAIR_LANDING / 2, Lv / 2];
     }
     // Centre de marche : barycentre du polygone (marches tournantes, ligne de foulée), sinon du rectangle.
@@ -251,7 +275,7 @@ const HouseAuto = (() => {
       if (landings[k]) { const c = centre(landings[k]); path.push({ x: c.x, y: landings[k].y, z: c.z }); }
     });
     path.push({ x: top.x, y: H, z: top.z });
-    return { type, dir: F.dir, flights, landings, bottom, top, mid, path, lower: upper - 1, upper, rise: H };
+    return { type, dir: F.dir, risers: N, flights, landings, bottom, top, mid, path, lower: upper - 1, upper, rise: H };
   }
   /** Hauteur du dessus de marche ou de palier sous un point (relative au niveau bas), ou null. */
   function stairFloorAt(s, x, z, floorHeight = 3, margin = 0.08) {

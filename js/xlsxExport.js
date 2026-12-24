@@ -221,6 +221,7 @@ const XlsxExport = (() => {
       return `<c r="${ref}" s="8"><v>${spec}</v></c>`;
     }
     const s = Number.isInteger(spec.s) ? spec.s : 0;
+    if (spec.f && typeof spec.v === 'string') return `<c r="${ref}" t="str" s="${s}"><f>${xmlEsc(spec.f)}</f><v>${xmlEsc(spec.v)}</v></c>`;
     if (spec.f) {
       const cached = typeof spec.v === 'number' && Number.isFinite(spec.v) ? `<v>${spec.v}</v>` : '';
       return `<c r="${ref}" s="${s}"><f>${xmlEsc(spec.f)}</f>${cached}</c>`;
@@ -375,7 +376,7 @@ const XlsxExport = (() => {
     // ---- ONGLET 3 : BORDEREAU BQE GROUPÉ PAR LOT ----
     const bqeRows = [];
     bqeRows.push({ height: 28, cells: [{ v: `${cabinetName.toUpperCase()} — BORDEREAU QUANTITATIF ET ESTIMATIF (BQE)`, s: 1 }] });
-    bqeRows.push({ height: 18, cells: [{ v: `${projectName} · Quantités issues du plan (chutes comprises) · Formules dynamiques`, s: 2 }] });
+    bqeRows.push({ height: 18, cells: [{ v: `${projectName} · Quantités issues du plan · Saisissez un prix dans une case « à compléter » : le montant et les totaux se calculent`, s: 2 }] });
     bqeRows.push({ height: 12, cells: [] });
     bqeRows.push({
       height: 24,
@@ -385,7 +386,8 @@ const XlsxExport = (() => {
         { v: 'Unité', s: 3 },
         { v: 'Prix unitaire (FCFA)', s: 3 },
         { v: 'Montant (FCFA)', s: 3 },
-        { v: 'Source / Référence', s: 3 }
+        { v: 'Source / Référence', s: 3 },
+        { v: 'Règle de métré', s: 3 }
       ]
     });
 
@@ -401,25 +403,29 @@ const XlsxExport = (() => {
     for (const [lotName, items] of groupedMaterials.entries()) {
       bqeRows.push({
         height: 22,
-        cells: [{ v: lotName, s: 4 }, { v: '', s: 4 }, { v: '', s: 4 }, { v: '', s: 4 }, { v: '', s: 4 }, { v: '', s: 4 }]
+        cells: [{ v: lotName, s: 4 }, ...Array.from({ length: 6 }, () => ({ v: '', s: 4 }))]
       });
       const startRow = bqeRows.length + 1;
       let lotVal = 0;
       for (const m of items) {
         const r = bqeRows.length + 1;
-        const qty = Math.round((Number(m.quantity) || 0) * 100) / 100;
-        const pu = Math.round(Number(m.unitPrice) || 0);
-        const amount = Math.round(qty * pu);
-        lotVal += amount;
+        // Quantité exacte, affichée à deux décimales : le total est celui du devis PDF.
+        const qty = Math.round((Number(m.quantity) || 0) * 1e6) / 1e6;
+        // Poste sans prix sourcé : case à remplir, montant vide, exclu des totaux tant qu'aucun prix n'est saisi.
+        const known = Number.isFinite(m.unitPrice);
+        const pu = known ? Math.round(m.unitPrice) : 'à compléter';
+        const amount = known ? Math.round(qty * pu) : '';
+        lotVal += known ? amount : 0;
         bqeRows.push({
-          height: 20,
+          height: m.rule ? 30 : 20,
           cells: [
             { v: m.label || '', s: 0 },
             { v: qty, s: 8 },
             { v: m.unit === 'u' ? 'pièce' : (m.unit || ''), s: 0 },
             { v: pu, s: 6 },
-            { f: `ROUND(B${r}*D${r},0)`, v: amount, s: 6 },
-            { v: m.source || '', s: 0 }
+            { f: known ? `ROUND(B${r}*D${r},0)` : `IF(ISNUMBER(D${r}),ROUND(B${r}*D${r},0),"")`, v: amount, s: 6 },
+            { v: m.source || '', s: 0 },
+            { v: m.rule || '', s: 11 }
           ]
         });
       }
@@ -435,6 +441,7 @@ const XlsxExport = (() => {
           { v: '', s: 4 },
           { v: '', s: 4 },
           { f: `SUM(E${startRow}:E${endRow})`, v: lotVal, s: 13 },
+          { v: '', s: 4 },
           { v: '', s: 4 }
         ]
       });
@@ -444,16 +451,28 @@ const XlsxExport = (() => {
     bqeRows.push({
       height: 24,
       cells: [
-        { v: 'TOTAL BORDEREAU D’ACHATS (MATÉRIAUX)', s: 5 },
+        { v: 'TOTAL DES POSTES CHIFFRÉS', s: 5 },
         { v: '', s: 5 },
         { v: '', s: 5 },
         { v: '', s: 5 },
         bqeSubtotalRefs.length
           ? { f: bqeSubtotalRefs.join('+'), v: bqeGrandTotalVal, s: 7 }
           : { v: 0, s: 7 },
-        { v: 'Déjà compris dans l’enveloppe gros œuvre', s: 5 }
+        { v: 'Déjà compris dans l’enveloppe travaux', s: 5 },
+        { v: '', s: 5 }
       ]
     });
+    if (result.coverage) {
+      const mid = Math.round(result.total.mid); // valeur centrale du devis, distincte de la moyenne bas / haut
+      bqeRows.push({ height: 12, cells: [] });
+      bqeRows.push({ height: 22, cells: [{ v: 'Enveloppe travaux (valeur centrale)', s: 12 }, { v: '', s: 0 }, { v: '', s: 0 }, { v: '', s: 0 },
+        { v: mid, s: 6 }] });
+      bqeRows.push({ height: 22, cells: [{ v: 'Écart non détaillé au bordereau', s: 12 }, { v: '', s: 0 }, { v: '', s: 0 }, { v: '', s: 0 },
+        { f: `E${bqeRows.length}-E${bqeTotalRow}`, v: mid - bqeGrandTotalVal, s: 6 }] });
+      bqeRows.push({ height: 22, cells: [{ v: 'Postes sans prix, exclus du total', s: 12 }, { f: `COUNTIF(D5:D${bqeTotalRow},"à compléter")`, v: result.coverage.missingCount, s: 8 }] });
+      bqeRows.push({ height: 28, cells: [{ v: 'Document interne : contient l’enveloppe et les prix repères du cabinet. Aux entreprises, remettre le métré PDF.', s: 11 }] });
+      result.coverage.notCovered.forEach(line => bqeRows.push({ height: 28, cells: [{ v: `Non quantifié : ${line}`, s: 11 }] }));
+    }
 
     // ---- ONGLET 4 : MÉTRÉS & PIÈCES PAR NIVEAU ----
     const roomsRows = [];
@@ -546,11 +565,11 @@ const XlsxExport = (() => {
       { height: 22, cells: [{ v: 'Surface totale mesurée (toutes pièces)', s: 12 }, { f: `'Métrés & Pièces'!D${roomsTotalRow}`, v: Math.round(totalRoomAreaVal * 100) / 100, s: 10 }] },
       { height: 22, cells: [{ v: 'Surface habitable (métré)', s: 12 }, { v: Math.round((Number(result.quantities?.habitable) || 0) * 100) / 100, s: 9 }] },
       { height: 22, cells: [{ v: 'Surface annexes (porches, terrasses…)', s: 12 }, { v: Math.round((Number(result.quantities?.annexes) || 0) * 100) / 100, s: 9 }] },
-      { height: 22, cells: [{ v: 'Toiture estimée', s: 12 }, { v: Math.round((Number(result.quantities?.roofArea) || 0) * 100) / 100, s: 9 }] },
+      { height: 22, cells: [{ v: 'Toiture du dernier niveau', s: 12 }, { v: Math.round((Number(result.quantities?.roofArea) || 0) * 100) / 100, s: 9 }] },
       { height: 22, cells: [{ v: 'Enveloppe travaux — fourchette basse', s: 12 }, { f: `'Estimation par lots'!B${worksTotalRow}`, v: worksLowVal, s: 7 }] },
       { height: 22, cells: [{ v: 'Enveloppe travaux — fourchette haute', s: 12 }, { f: `'Estimation par lots'!C${worksTotalRow}`, v: worksHighVal, s: 7 }] },
       { height: 22, cells: [{ v: 'Budget global (travaux + annexes) — bas', s: 12 }, { f: `'Estimation par lots'!B${globalTotalRow}`, v: worksLowVal, s: 7 }] },
-      { height: 22, cells: [{ v: 'Total bordereau matériaux BQE (inclus gros œuvre)', s: 12 }, { f: `'Bordereau BQE'!E${bqeTotalRow}`, v: bqeGrandTotalVal, s: 7 }] },
+      { height: 22, cells: [{ v: 'Total des postes chiffrés au BQE (inclus dans l’enveloppe)', s: 12 }, { f: `'Bordereau BQE'!E${bqeTotalRow}`, v: bqeGrandTotalVal, s: 7 }] },
       { height: 14, cells: [] },
       { height: 28, cells: [{ v: 'AVERTISSEMENT : Document indicatif généré depuis la maquette ArchiCam Studio. Ne pas additionner le bordereau des matériaux au budget global travaux. Les prix doivent être confirmés auprès des entreprises et fournisseurs.', s: 11 }] }
     ];
@@ -559,7 +578,7 @@ const XlsxExport = (() => {
       sheets: [
         { name: 'Page de garde', rows: coverRows, widths: [44, 34], merges: ['A1:B1', 'A2:B2', 'A3:B3', 'A24:B24'] },
         { name: 'Estimation par lots', rows: lotsRows, widths: [44, 24, 24, 24], merges: ['A1:D1', 'A2:D2'] },
-        { name: 'Bordereau BQE', rows: bqeRows, widths: [42, 14, 12, 22, 24, 30], merges: ['A1:F1', 'A2:F2'] },
+        { name: 'Bordereau BQE', rows: bqeRows, widths: [46, 14, 12, 22, 24, 30, 64], merges: ['A1:G1', 'A2:G2'] },
         { name: 'Métrés & Pièces', rows: roomsRows, widths: [34, 16, 22, 18], merges: ['A1:D1', 'A2:D2'] }
       ],
       summary: {

@@ -2,13 +2,14 @@
 const fs = require('fs');
 const path = require('path');
 const { randomUUID } = require('node:crypto');
+const { log } = require('./log');
 
 const TYPES = {
   '.pdf': 'application/pdf',
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json', '.md': 'text/markdown; charset=utf-8',
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.svg': 'image/svg+xml',
-  '.mp4': 'video/mp4', '.webm': 'video/webm', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.woff2': 'font/woff2',
+  '.mp4': 'video/mp4', '.webm': 'video/webm', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.woff2': 'font/woff2', '.ttf': 'font/ttf',
   '.hdr': 'application/octet-stream', '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json', '.bin': 'application/octet-stream'
 };
 
@@ -54,7 +55,7 @@ function readBody(req, res, limit, cb) {
     catch { return sendJson(res, 400, { error: 'Le corps de la requête doit être un JSON valide.' }); }
     try { await cb(value); }
     catch (error) {
-      console.error('Erreur de traitement de la requête', error);
+      log('error', 'body-handler', { path: String(req.url || '').split('?')[0], message: error?.message, stack: error?.stack });
       sendJson(res, 500, { error: 'Le serveur n’a pas pu terminer la demande.' });
     }
   });

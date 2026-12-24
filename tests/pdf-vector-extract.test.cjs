@@ -225,3 +225,20 @@ test('Lot 5 — Sans échelle ni confirmation, refus d’inventer une échelle ;
   assert.equal(JSON.stringify(merged.walls), beforeWalls, 'Les murs vectoriels doivent rester strictement immuables');
   assert.equal(merged.rooms.find(r => r.id === 'sejour').name, 'Grand Séjour / Salle à manger');
 });
+
+test('Portes en arc : charnière et côté conformes au vantail dessiné, dans les 8 sens', () => {
+  const DoorGeometry = require('../js/doorGeometry.js');
+  const Extract = require('../js/pdfVectorExtract.js');
+  const k = 0.5523, r = 0.9;
+  for (const reversed of [false, true]) for (const arcReversed of [false, true]) for (const hingeX of [1, 1.9]) for (const sz of [1, -1]) {
+    const dir = hingeX === 1 ? 1 : -1;
+    const closed = [hingeX + dir * r, 0], open = [hingeX, sz * r];
+    const pts = [closed, [closed[0], sz * r * k], [hingeX + dir * r * k, sz * r], open];
+    const [p0, p1, p2, p3] = arcReversed ? [...pts].reverse() : pts;
+    const wall = { from: reversed ? [4, 0] : [0, 0], to: reversed ? [0, 0] : [4, 0], thick: 0.15, openings: [] };
+    Extract.detectDoors([{ p0, p1, p2, p3 }], [wall], []);
+    const pose = DoorGeometry.leafPose(wall, wall.openings[0], { angleDegrees: 90 });
+    const tip = [pose.hinge.x + pose.openDirection.x * r, pose.hinge.z + pose.openDirection.z * r];
+    assert.ok(Math.hypot(tip[0] - open[0], tip[1] - open[1]) < 0.05, `mur inversé ${reversed}, arc inversé ${arcReversed}, charnière ${hingeX}, côté ${sz} : vantail en ${tip}`);
+  }
+});

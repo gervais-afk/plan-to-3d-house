@@ -10,7 +10,7 @@ const EstimateDecisionSupport = (() => {
 
   function analyze(project, input = {}) {
     if (!C) throw new Error('CostEstimate doit être chargé avant EstimateDecisionSupport.');
-    const settings = C.settings(input);
+    const settings = C.projectSettings(project, input);
     const estimate = C.estimate(project, settings);
     const checks = C.sanityChecks(estimate, project);
     const drivers = (estimate.lots || [])
@@ -65,7 +65,78 @@ const EstimateDecisionSupport = (() => {
     };
   }
 
-  return { analyze };
+  /** Gammes de comparaison : un standing publié par référence. Aucune valeur n'est extrapolée. */
+  const TIERS = {
+    lefisk: { eco: 'ordinaire', standard: 'moyen', premium: 'haut' },
+    ecs: { eco: 'petit', standard: 'moyen', premium: 'haut' },
+    spec: { standard: 'standard', premium: 'haut' }
+  };
+  const TIER_LABELS = { eco: 'Éco', standard: 'Standard', premium: 'Premium' };
+
+  /** Éco / Standard / Premium sur le même plan, avec l'écart au Standard (montant et %). */
+  function compareTiers(project, input = {}) {
+    const settings = C.projectSettings(project, input);
+    const tiers = TIERS[settings.profile] || {};
+    const total = standing => C.estimate(project, { ...settings, standing, perM2: null }).total;
+    const base = tiers.standard ? total(tiers.standard) : null;
+    return Object.entries(TIER_LABELS).map(([id, label]) => {
+      const standing = tiers[id];
+      if (!standing || !base) return { id, label, available: false, reason: 'Non publié par cette référence de prix' };
+      const t = id === 'standard' ? base : total(standing);
+      const delta = t.mid - base.mid;
+      return { id, label, available: true, standing, standingLabel: C.PROFILES[settings.profile].standings[standing].label,
+        total: { low: t.low, mid: t.mid, high: t.high }, delta, deltaPct: base.mid > 0 ? delta / base.mid * 100 : 0,
+        selected: settings.perM2 === null && settings.standing === standing };
+    });
+  }
+
+  /** Durée indicative en mois [min, max] selon la surface pondérée : mêmes tranches que le calculateur public. */
+  function durationRange(reference) {
+    for (const [limit, range] of [[80, [4, 6]], [150, [6, 8]], [250, [8, 12]], [400, [12, 16]]]) if (reference <= limit) return range;
+    return [16, 22];
+  }
+
+  // Fenêtre de chaque tranche dans la durée du chantier (0 à 1), avec léger recouvrement.
+  // HYPOTHÈSE de planning, pas une donnée publiée : à remplacer par le planning de l'entreprise.
+  const PHASE_WINDOWS = { fondations: [0, 0.18], elevation: [0.15, 0.45], 'hors-eau': [0.42, 0.58], 'hors-air': [0.55, 0.80], finitions: [0.72, 1] };
+  const progress = (x, [start, end]) => { const u = Math.max(0, Math.min(1, (x - start) / (end - start))); return u * u * (3 - 2 * u); };
+
+  /**
+   * Courbe en S : dépense cumulée mois par mois. Le permis est payé au mois 0 et les imprévus suivent
+   * l'avancement ; le dernier point vaut donc exactement l'enveloppe travaux.
+   */
+  function cashflow(estimate, options = {}) {
+    const range = durationRange(estimate.reference);
+    const wanted = Number(options.months);
+    const months = Number.isFinite(wanted) && wanted > 0 ? Math.max(2, Math.min(60, Math.round(wanted))) : Math.round((range[0] + range[1]) / 2);
+    const permit = estimate.lots.find(lot => lot.id === 'permis')?.mid || 0;
+    const factor = 1 + estimate.settings.contingency;
+    const points = Array.from({ length: months + 1 }, (_, month) => {
+      const sum = key => permit + estimate.phases.reduce((acc, p) => acc + p[key] * factor * progress(month / months, PHASE_WINDOWS[p.id]), 0);
+      return { month, low: sum('low'), mid: sum('mid'), high: sum('high') };
+    });
+    points.forEach((p, i) => { p.spend = i ? p.mid - points[i - 1].mid : p.mid; });
+    const peak = points.slice(1).reduce((best, p) => (p.spend > best.spend ? p : best), points[1]);
+    return { months, automatic: !(Number.isFinite(wanted) && wanted > 0), range, permit, points, peak };
+  }
+
+  const ORIGINS = {
+    cabinet: 'Mercuriale du cabinet',
+    reference: 'Référence publiée',
+    saisi: 'Prix saisi dans le projet',
+    hypothese: 'Hypothèse à confirmer'
+  };
+  /** Origine des prix du bordereau, en part du montant. Mesure la traçabilité des prix, pas leur exactitude. */
+  function confidence(estimate) {
+    const total = estimate.materials.reduce((sum, m) => sum + (m.cost || 0), 0); // un poste sans prix ne pèse rien
+    return Object.entries(ORIGINS).map(([id, label]) => {
+      const items = estimate.materials.filter(m => m.priceOrigin === id);
+      const cost = items.reduce((sum, m) => sum + m.cost, 0);
+      return { id, label, count: items.length, cost, sharePct: total > 0 ? cost / total * 100 : 0 };
+    });
+  }
+
+  return { analyze, compareTiers, durationRange, cashflow, confidence, ORIGINS };
 })();
 
 if (typeof window !== 'undefined') window.EstimateDecisionSupport = EstimateDecisionSupport;

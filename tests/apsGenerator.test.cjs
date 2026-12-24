@@ -81,8 +81,8 @@ test('APS : le PDF parle de la maison, pas du logiciel', async () => {
   assert.ok(doc.getNumberOfPages() >= 6);
   assert.doesNotMatch(all, SOFTWARE_TERMS);
   const city = CostEstimate.CITIES[CostEstimate.estimate(villa, villa.estimate).settings.city].label;
-  const roomNames = villa.rooms.slice(0, 4).map(r => r.name);
-  for (const expected of ['VILLA SERENA', ...roomNames, 'FCFA', city, 'Bon pour accord', '24 novembre 2026']) {
+  const roomNames = villa.rooms.slice(0, 4).map(r => require('../js/planBook.js').roomName(r.name)); // mêmes noms que sur les plans
+  for (const expected of ['Villa Serena', ...roomNames, 'FCFA', city, 'Bon pour accord', '24 novembre 2026']) {
     assert.ok(all.includes(expected), `« ${expected} » absent du PDF`);
   }
   assert.doesNotMatch(all, /[ ≈→]|\p{Extended_Pictographic}/u, 'caractères non imprimables par les polices standard');
@@ -100,7 +100,7 @@ test('APS : un projet à étage et un long programme passent sur plusieurs pages
   const content = APSGenerator.buildContent(project);
   assert.equal(content.levelsSummary, 'R+1 (2 niveaux)');
   const { doc, all } = await render(project);
-  assert.ok(all.includes('PIÈCE 1.21'), 'la dernière pièce doit figurer dans le programme');
+  assert.ok(all.includes('Pièce 1.21'), 'la dernière pièce doit figurer dans le programme');
   assert.ok(all.includes('(suite)'));
   assert.ok(doc.getNumberOfPages() >= 7);
 });
@@ -183,7 +183,7 @@ test('APS : si les dimensions sont introuvables, cadrage contain sans hypothèse
   await APSGenerator.generateAPS(villa, null, null, { JsPDF: NoPropsPDF, save: false, coverImage: { data } });
   assert.equal(placed.length, 1);
   assert.equal(placed[0].w, 0, 'largeur calculée proportionnellement (contain), jamais étirée en 16:9');
-  assert.equal(placed[0].h, 85);
+  assert.equal(placed[0].h, 297 * 0.56, 'hauteur du cadre de couverture');
 });
 
 test('APS : pièces principales au sens immobilier, « R+1 » lisible, pas d’« annexe » répétée', async () => {

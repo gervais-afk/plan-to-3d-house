@@ -133,6 +133,12 @@ function openingAt(opening, length) {
   return length / 2;
 }
 
+/** Vrai si la baie centrée en (x, z), de normale (nx, nz), donne sur la pièce. */
+function opensOnto(room, bounds, x, z, nx, nz) {
+  if (x < bounds.xMin - 0.3 || x > bounds.xMax + 0.3 || z < bounds.zMin - 0.3 || z > bounds.zMax + 0.3) return false;
+  return [0, 0.15, -0.15, 0.3, -0.3].some(step => roomContainsPoint(room, x + nx * step, z + nz * step));
+}
+
 function doorClearances(room, walls, level) {
   const bounds = roomBounds(room), obstacles = [];
   if (!bounds) return obstacles;
@@ -150,7 +156,8 @@ function doorClearances(room, walls, level) {
       const width = Number(opening.w) > 0 ? Number(opening.w) : (opening.type === 'door' ? 0.85 : 1.4);
       const at = openingAt(opening, length);
       const x = ax + ux * at, z = az + uz * at;
-      if (x < bounds.xMin - 2 || x > bounds.xMax + 2 || z < bounds.zMin - 2 || z > bounds.zMax + 2) continue;
+      // Seules les baies de cette pièce comptent : celles d'une pièce voisine ne condamnent pas un petit WC.
+      if (!opensOnto(room, bounds, x, z, nx, nz)) continue;
       obstacles.push({ kind: 'passage', box: { x, z, w: width + 0.24, d: 1.8, rotY: rotation, dims: 'local' } });
       if (opening.type !== 'door') continue;
       const hingeEnd = opening.hinge === 'end', sign = hingeEnd ? -1 : 1;
@@ -178,52 +185,8 @@ function isWalkBlocking(item) {
   return Number(item?.h) > 0.08;
 }
 
-function canPlace(item, room, bounds, doors, blockers) {
-  const shape = footprint(item);
-  if (!shape || !footprintInsideRoom(shape, room, bounds)) return false;
-  if (!isWalkBlocking(item)) return true;
-  for (const obstacle of doors) {
-    if (obstacle.box && overlapsOrientedBoxes(item, obstacle.box, 0)) return false;
-    if (obstacle.polygon && polygonsIntersect(shape, obstacle.polygon)) return false;
-  }
-  return !blockers.some(other => overlapsOrientedBoxes(item, other));
-}
-
-function placeItems(room, items, walls = [], existingFurniture = []) {
-  const bounds = roomBounds(room);
-  if (!bounds || !(bounds.xMax > bounds.xMin && bounds.zMax > bounds.zMin) || roomArea(room) <= EPS) return [];
-  const level = Math.max(0, Number(room.level) || 0);
-  const doors = doorClearances(room, walls, level);
-  const blockers = (Array.isArray(existingFurniture) ? existingFurniture : [])
-    .filter(item => Math.max(0, Number(item?.level) || 0) === level && isWalkBlocking(item) && footprint(item));
-  const placed = [];
-  const grid = 0.2;
-  const extent = Math.min(2.4, Math.max(bounds.xMax - bounds.xMin, bounds.zMax - bounds.zMin));
-  const steps = Math.ceil(extent / grid);
-
-  for (const original of Array.isArray(items) ? items : []) {
-    if (!footprint(original)) continue;
-    const candidates = [{ x: Number(original.x), z: Number(original.z), distance: 0 }];
-    for (let ix = -steps; ix <= steps; ix++) for (let iz = -steps; iz <= steps; iz++) {
-      if (!ix && !iz) continue;
-      const distance = Math.hypot(ix * grid, iz * grid);
-      if (distance > extent + EPS) continue;
-      candidates.push({ x: Number(original.x) + ix * grid, z: Number(original.z) + iz * grid, distance });
-    }
-    candidates.sort((a, b) => a.distance - b.distance || a.z - b.z || a.x - b.x);
-    let accepted = null;
-    for (const candidate of candidates) {
-      const next = { ...original, x: Math.round(candidate.x * 100) / 100, z: Math.round(candidate.z * 100) / 100 };
-      if (canPlace(next, room, bounds, doors, blockers)) { accepted = next; break; }
-    }
-    if (!accepted) continue;
-    placed.push(accepted);
-    if (isWalkBlocking(accepted)) blockers.push(accepted);
-  }
-  return placed;
-}
-
 module.exports = {
   polygonOf, roomBounds, roomArea, pointInPolygon, roomContainsPoint, footprint,
-  polygonsIntersect, overlapsOrientedBoxes, doorClearances, isWalkBlocking, placeItems
+  polygonsIntersect, overlapsOrientedBoxes, doorClearances, isWalkBlocking,
+  footprintInsideRoom, openingAt
 };

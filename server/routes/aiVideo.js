@@ -43,6 +43,8 @@ function resolveClipSource(clip, media) {
   return clip.sourceName || candidates[0] || null;
 }
 const videoJobs = new Map();
+// Envois payants en cours, réservés avant tout appel réseau : un double clic ne facture qu'une fois.
+const pendingSubmissions = new Set();
 const videoJobKey = (slug, clipId) => `${slug}:${clipId}`;
 
 function videoQuote(res) {
@@ -116,6 +118,9 @@ async function submitVideo(req, res, body) {
 
   const jobKey = videoJobKey(slug, clipId);
   const active = videoJobs.get(jobKey);
+  if (pendingSubmissions.has(jobKey)) {
+    return sendJson(res, 409, { error: 'Une génération est déjà en cours pour ce clip.', status: 'pending' });
+  }
   if (active && !['failed', 'cancelled', 'expired', 'completed'].includes(active.status)) {
     return sendJson(res, 409, { error: 'Une génération est déjà en cours pour ce clip.', status: active.status });
   }
@@ -175,17 +180,20 @@ async function submitVideo(req, res, body) {
     provider: { only: ['seed'] },
     frame_images: frameImages
   };
-  const upstream = await fetch('https://openrouter.ai/api/v1/videos', {
-    method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'X-Title': 'ArchiCam Studio' },
-    body: JSON.stringify(payload)
-  });
-  const result = await upstream.json().catch(() => ({}));
-  if (!upstream.ok) return sendJson(res, upstream.status, { error: result.error?.message || result.error || `OpenRouter HTTP ${upstream.status}` });
-  if (!result.id || !result.polling_url) return sendJson(res, 502, { error: 'Réponse OpenRouter sans identifiant de suivi.' });
-  const job = { id: result.id, status: result.status || 'pending', pollingUrl: result.polling_url, estimatedCost, actualCost: null, clipId, project: slug };
-  videoJobs.set(jobKey, job);
-  try { persistVideoJob(slug, clipId, job); } catch (error) { console.error('Impossible de persister la tâche vidéo :', error.message); }
-  sendJson(res, 202, { clipId, project: slug, jobId: result.id, status: job.status, estimatedCost, model: VIDEO_MODEL, resolution: '720p' });
+  pendingSubmissions.add(jobKey);
+  try {
+    const upstream = await fetch('https://openrouter.ai/api/v1/videos', {
+      method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'X-Title': 'ArchiCam Studio' },
+      body: JSON.stringify(payload), signal: AbortSignal.timeout(180000)
+    });
+    const result = await upstream.json().catch(() => ({}));
+    if (!upstream.ok) return sendJson(res, upstream.status, { error: result.error?.message || result.error || `OpenRouter HTTP ${upstream.status}` });
+    if (!result.id || !result.polling_url) return sendJson(res, 502, { error: 'Réponse OpenRouter sans identifiant de suivi.' });
+    const job = { id: result.id, status: result.status || 'pending', pollingUrl: result.polling_url, estimatedCost, actualCost: null, clipId, project: slug };
+    videoJobs.set(jobKey, job);
+    try { persistVideoJob(slug, clipId, job); } catch (error) { console.error('Impossible de persister la tâche vidéo :', error.message); }
+    sendJson(res, 202, { clipId, project: slug, jobId: result.id, status: job.status, estimatedCost, model: VIDEO_MODEL, resolution: '720p' });
+  } finally { pendingSubmissions.delete(jobKey); }
 }
 
 async function refreshVideoJob(slug, clipId, apiKey) {
@@ -193,7 +201,7 @@ async function refreshVideoJob(slug, clipId, apiKey) {
   if (!job) throw new Error('Aucune tâche de génération locale ne correspond à ce clip.');
   if (['failed', 'cancelled', 'expired'].includes(job.status) || (job.status === 'completed' && job.item)) return job;
   const pollUrl = new URL(`/api/v1/videos/${encodeURIComponent(job.id)}`, 'https://openrouter.ai');
-  const poll = await fetch(pollUrl, { headers: { Authorization: `Bearer ${apiKey}` } });
+  const poll = await fetch(pollUrl, { headers: { Authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(30000) });
   const state = await poll.json().catch(() => ({}));
   if (!poll.ok) throw new Error(state.error?.message || `Suivi OpenRouter HTTP ${poll.status}`);
   job.status = state.status || job.status;
@@ -202,7 +210,7 @@ async function refreshVideoJob(slug, clipId, apiKey) {
   try { persistVideoJob(slug, clipId, job); } catch (error) { console.error('Impossible de persister le statut vidéo :', error.message); }
   if (job.status === 'completed') {
     const outputUrl = state.unsigned_urls?.[0] || state.urls?.[0] || `https://openrouter.ai/api/v1/videos/${encodeURIComponent(job.id)}/content?index=0`;
-    const download = await fetch(outputUrl, { headers: outputUrl.startsWith('https://openrouter.ai/api/') ? { Authorization: `Bearer ${apiKey}` } : {} });
+    const download = await fetch(outputUrl, { signal: AbortSignal.timeout(600000), headers: outputUrl.startsWith('https://openrouter.ai/api/') ? { Authorization: `Bearer ${apiKey}` } : {} });
     if (!download.ok) throw new Error(`Téléchargement vidéo HTTP ${download.status}`);
     const contentType = (download.headers.get('content-type') || '').toLowerCase();
     const buffer = Buffer.from(await download.arrayBuffer());

@@ -445,6 +445,8 @@ window.ProjectCoverReady = (() => {
       const ctx = (typeof window !== 'undefined' && window.PORTAL_CONTEXT) || null;
       const invited = Boolean(ctx && ctx.role && ctx.role !== 'architect');
       devisBtn.hidden = invited && meta.budgetShared !== true;
+      const metreBtn = el('sheet-export-metre');
+      if (metreBtn) metreBtn.hidden = invited; // consultation des entreprises : cabinet seulement
     }
     const concept = String(meta.concept || '').trim();
     const rooms = data?.rooms || [];
@@ -870,7 +872,7 @@ window.ProjectCoverReady = (() => {
     }
     function render() {
       const money = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 });
-      const format = value => unit.value === 'EUR' ? `${money.format(value / 655.957)} €` : CostEstimate.formatXAF(value);
+      const format = value => unit.value === 'EUR' ? `${money.format(value / CostEstimate.EUR_PARITY_XAF)} €` : CostEstimate.formatXAF(value);
       const table = (title, headings, rows) => {
         const frame = element('div', '', 'workspace-table');
         const t = document.createElement('table');
@@ -892,13 +894,17 @@ window.ProjectCoverReady = (() => {
       if (unit.value === 'EUR') summary.append(element('p', 'Conversion indicative : 1 € = 655,957 FCFA.', 'workspace-intro'));
       const ranges = rows => rows.map(row => [row.label, format(row.low), format(row.high)]);
       const works = table('Répartition des travaux', ['Poste', 'Bas', 'Haut'], ranges(result.lots));
-      const materials = table('Bordereau d’achats', ['Matériau', 'Quantité', 'Montant'], result.materials.map(row =>
-        [row.label, `${number.format(row.quantity)} ${row.unit}`, format(row.cost)]));
-      const foot = element('p', `${result.excluded} Le bordereau est un repère d’achat déjà inclus dans le gros œuvre.`, 'workspace-intro');
+      const materials = table('Bordereau quantitatif (réservé au cabinet)', ['Poste', 'Quantité', 'Montant'], [...result.materials.map(row =>
+        [row.label, `${number.format(row.quantity)} ${row.unit}`, CostEstimate.isPriced(row) ? format(row.cost) : 'Prix à compléter']),
+        ['Total des postes chiffrés', `${result.coverage.pricedCount} sur ${result.materials.length}`, format(result.coverage.total)],
+        ['Écart avec l’enveloppe (valeur centrale)', '', format(result.coverage.gap.mid)]]);
+      const foot = element('p', `${result.excluded} Le bordereau est un repère d’achats partiel, déjà compris dans l’enveloppe travaux : ne l’y ajoutez pas.`, 'workspace-intro');
       estimate.replaceChildren(summary, variantsBox, works);
       if (result.overall) estimate.append(table('Budget global avec annexes', ['Poste', 'Bas', 'Haut'],
         ranges([...result.annexes, { label: 'Total global', ...result.overall }])));
-      estimate.append(materials, foot);
+      // L'invité voit l'enveloppe et ses grands postes, pas le détail de travail du cabinet.
+      if (!context?.role || context.role === 'architect') estimate.append(materials, foot);
+      else estimate.append(element('p', result.excluded, 'workspace-intro'));
     }
     unit.onchange = render;
     host.append(toolbar, estimate);
@@ -1163,21 +1169,24 @@ window.ProjectCoverReady = (() => {
       cabinet: currentCabinet
     });
   });
-  el('sheet-export-devis')?.addEventListener('click', async () => {
-    const btn = el('sheet-export-devis');
+  // Deux documents distincts : le devis pour le client, le métré à chiffrer pour les entreprises.
+  const bindEstimatePdf = (id, method, label, note) => el(id)?.addEventListener('click', async () => {
+    const btn = el(id);
     const lib = (typeof window !== 'undefined' && window.DevisPdf) || null;
-    if (!lib || typeof lib.exportPDF !== 'function' || !loadedProjectRecord) return;
+    if (!lib || typeof lib[method] !== 'function' || !loadedProjectRecord) return;
     btn.disabled = true;
     try {
       const estimate = typeof CostEstimate !== 'undefined' ? CostEstimate.estimate(loadedProjectRecord, loadedProjectRecord.estimate) : null;
-      const out = await lib.exportPDF(loadedProjectRecord, estimate, { cabinet: currentCabinet });
-      status.textContent = `Devis estimatif téléchargé (${out.pages} page${out.pages > 1 ? 's' : ''}) — montants indicatifs, non contractuels.`;
+      const out = await lib[method](loadedProjectRecord, estimate, { cabinet: currentCabinet });
+      status.textContent = `${label} téléchargé (${out.pages} page${out.pages > 1 ? 's' : ''}) — ${note}`;
     } catch (err) {
-      status.textContent = `Export du devis impossible : ${err.message}`;
+      status.textContent = `${label} : export impossible (${err.message})`;
     } finally {
       btn.disabled = false;
     }
   });
+  bindEstimatePdf('sheet-export-devis', 'exportPDF', 'Devis client', 'montants indicatifs, non contractuels.');
+  bindEstimatePdf('sheet-export-metre', 'exportMetrePDF', 'Métré entreprises', 'quantités seules, prix à remplir par l’entreprise.');
   el('sheet-export-apd')?.addEventListener('click', async () => {
     const btn = el('sheet-export-apd');
     if (typeof ApdDossier === 'undefined' || !loadedProjectRecord) return;

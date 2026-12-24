@@ -33,8 +33,8 @@ const HOUSE_DATA = {
     { id: 'bed2',     name: 'CHAMBRE 2',         bounds: { xMin: 1.1,   xMax: 5.2,  zMin: -5.75, zMax: -1.8 }, floorType: 'parquet',  habitable: true,  desc: 'Chambre d\'angle, double exposition nord / est' },
     { id: 'hall',     name: 'HALL',              bounds: { xMin: -2.6,  xMax: 3.45, zMin: -1.8, zMax: -0.5 }, floorType: 'parquet',  habitable: true,  desc: 'Circulation distribuant cuisine, chambres et WC' },
     { id: 'vestibule',name: 'DÉGAGEMENT',        bounds: { xMin: 1.85,  xMax: 3.45, zMin: -0.5, zMax: 0.95 }, floorType: 'parquet',  habitable: true,  desc: 'Sas d\'accès à la chambre parentale' },
-    { id: 'wc1',      name: 'WC 1',              bounds: { xMin: 3.45,  xMax: 5.75, zMin: -1.8, zMax: -0.35 }, floorType: 'tiles',   habitable: true,  desc: 'Cabinet de toilette, imposte en façade est' },
-    { id: 'wc2',      name: 'WC 2',              bounds: { xMin: 3.45,  xMax: 5.75, zMin: -0.35, zMax: 0.95 }, floorType: 'tiles',   habitable: true,  desc: 'Cabinet de toilette, imposte en façade est' },
+    { id: 'wc1',      name: 'WC 1',              bounds: { xMin: 3.45,  xMax: 5.75, zMin: -1.8, zMax: -0.35 }, floorType: 'tiles',   habitable: true,  desc: 'WC avec douche, imposte en façade est' },
+    { id: 'wc2',      name: 'WC 2',              bounds: { xMin: 3.45,  xMax: 5.75, zMin: -0.35, zMax: 0.95 }, floorType: 'tiles',   habitable: true,  desc: 'WC avec douche, imposte en façade est' },
     { id: 'master',   name: 'CHAMBRE PARENTALE', bounds: { xMin: 1.85,  xMax: 5.75, zMin: 0.95, zMax: 4.9 }, floorType: 'parquet',  habitable: true,  desc: 'Suite au calme, lit king size, double exposition' }
   ],
 
@@ -180,12 +180,14 @@ const HOUSE_DATA = {
     { name: 'Dressing',       room: 'master', x: 4.55, y: 1.1,  z: 1.35, w: 1.8, h: 2.2, d: 0.6, color: '#efebe4' },
 
     // WC
-    { name: 'Cuvette WC',     room: 'wc1', x: 5.3,  y: 0.21, z: -1.05, w: 0.62, h: 0.42, d: 0.4, color: '#f7f7f5', model: 'toilet', rotY: -Math.PI / 2 },
-    { name: 'Réservoir',      room: 'wc1', x: 5.55, y: 0.6,  z: -1.05, w: 0.18, h: 0.4, d: 0.45, color: '#f7f7f5' },
-    { name: 'Lave-mains',     room: 'wc1', x: 4.4,  y: 0.85, z: -1.6,  w: 0.5, h: 0.15, d: 0.35, color: '#f7f7f5' },
-    { name: 'Cuvette WC',     room: 'wc2', x: 5.3,  y: 0.21, z: 0.3,   w: 0.62, h: 0.42, d: 0.4, color: '#f7f7f5', model: 'toilet', rotY: -Math.PI / 2 },
-    { name: 'Réservoir',      room: 'wc2', x: 5.55, y: 0.6,  z: 0.3,   w: 0.18, h: 0.4, d: 0.45, color: '#f7f7f5' },
-    { name: 'Lave-mains',     room: 'wc2', x: 4.4,  y: 0.85, z: 0.75,  w: 0.5, h: 0.15, d: 0.35, color: '#f7f7f5' }
+    { name: 'Cuvette WC', room: 'wc1', x: 4.62, y: 0.21, z: -0.74, w: 0.36, h: 0.42, d: 0.62, color: '#f7f7f5', model: 'toilet', rotY: Math.PI },
+    { name: 'Réservoir', room: 'wc1', x: 4.62, y: 0.6, z: -0.525, w: 0.36, h: 0.4, d: 0.18, color: '#f7f7f5' },
+    { name: 'Lave-mains', room: 'wc1', x: 3.85, y: 0.86, z: -0.525, w: 0.4, h: 0.15, d: 0.2, color: '#f7f7f5', rotY: Math.PI },
+    { name: 'Douche', room: 'wc1', x: 5.22, y: 1, z: -1.05, w: 0.8, h: 2, d: 1.24, color: '#e6ecef', model: 'shower' },
+    { name: 'Cuvette WC', room: 'wc2', x: 4.62, y: 0.21, z: 0.595, w: 0.36, h: 0.42, d: 0.55, color: '#f7f7f5', model: 'toilet', rotY: Math.PI },
+    { name: 'Réservoir', room: 'wc2', x: 4.62, y: 0.6, z: 0.775, w: 0.36, h: 0.4, d: 0.18, color: '#f7f7f5' },
+    { name: 'Lave-mains', room: 'wc2', x: 3.975, y: 0.86, z: 0.775, w: 0.35, h: 0.15, d: 0.2, color: '#f7f7f5', rotY: Math.PI },
+    { name: 'Douche', room: 'wc2', x: 5.22, y: 1, z: 0.3, w: 0.8, h: 2, d: 1.14, color: '#e6ecef', model: 'shower' }
   ],
 
   // Décoration (aucun volume de repli : visible seulement si le modèle glTF se charge)

@@ -13,6 +13,8 @@ Entrée projet : **http://localhost:8000/?project=villa-serena** · Éditeur : *
 
 Par défaut, le serveur Node écoute uniquement sur la machine locale (`127.0.0.1`). Pour une prévisualisation derrière un proxy de développement : `HOST=0.0.0.0 node serve.js`. L'ouverture directe de `index.html` ou le serveur Python historique ne donnent pas accès à toutes les fonctions (enregistrement et IA) ; ils ne sont pas pris en charge pour l'usage normal.
 
+Réglages facultatifs du serveur : `LOG_LEVEL=info` (une ligne JSON par requête ; par défaut, erreurs seulement) et `AI_RATE_LIMIT=30` (appels IA par minute et par client, `0` pour désactiver). `/api/health` répond `{"status":"ok"}`.
+
 ## Parcours type
 
 1. **Éditeur** (`editor.html`) : importer le plan, calibrer l'échelle, tracer murs, ouvertures et pièces (RDC et étage), enregistrer. Le copilote ⌘J/Ctrl+J propose une **chaîne complète** : brief → plan 2D/3D → meublage → conformité PMR/RE2020 → enregistrement + révision → jalon cartouche → **APS Auto PDF + Devis FCFA (PDF cartouché + .xlsx) + Cahier de plans A3 + Catalogue Premium + Dossier APD/Permis** (voir [docs/editeur.md](docs/editeur.md#-chaîne-complète--du-brief-au-dossier-livré)).

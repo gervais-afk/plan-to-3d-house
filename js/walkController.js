@@ -16,11 +16,9 @@ class WalkController {
     this.eyeHeight = 1.59; // hauteur d'yeux en mètres
     this.playerRadius = 0.25; // rayon du corps
     this.playerHeight = 1.72;
-    this.colliders = [];
     this.furnitureColliders = [];
     this.doorColliders = [];
     this.walkObstacles = [];
-    this._probe = new THREE.Vector3();
 
     this.velocity = new THREE.Vector3();
     this.direction = new THREE.Vector3();
@@ -69,13 +67,12 @@ class WalkController {
     this.enabled = true;
     this.houseScene.setElevation(1.0); // Murs levés à 100%
 
-    // Boîtes de collision précalculées une fois (murs, vitrages, colonnes)
-    const boxes = this.houseScene.colliderBoxes ||
-      this.houseScene.wallMeshes.filter(m => m.userData.collide).map(m => new THREE.Box3().setFromObject(m));
-    this.colliders = boxes.map(b => b.clone().expandByScalar(this.playerRadius));
+    // Obstacles calculés une fois, orientés comme les murs : un mur oblique n'est plus entouré d'un mur invisible
     this.furnitureColliders = WalkController.buildFurnitureColliders(HOUSE_DATA);
     this.doorColliders = WalkController.buildDoorColliders(HOUSE_DATA);
-    this.walkObstacles = this.furnitureColliders.concat(this.doorColliders);
+    this.wallColliders = WalkController.buildWallColliders(HOUSE_DATA);
+    this.walkObstacles = this.furnitureColliders.concat(this.doorColliders, this.wallColliders);
+    this.floors = WalkController.buildFloors(HOUSE_DATA);
 
     const start = HOUSE_DATA.config.walkStart;
     if (initialPosition) {
@@ -84,6 +81,8 @@ class WalkController {
       // Démarrage par défaut face au porche à colonnes
       this.camera.position.set(start.x, this.currentFloorY + this.eyeHeight, start.z);
     }
+
+    this.freePosition(level);
 
     this.camera.fov = 65;
     this.camera.updateProjectionMatrix();
@@ -181,17 +180,51 @@ class WalkController {
     this.camera.quaternion.setFromEuler(euler);
   }
 
-  /** Hauteur du dessus de marche (ou du palier) sous le point de déplacement. */
-  stairFloorAt(x, z) {
+  /** Hauteur du dessus de marche (ou du palier) sous le point ; escaliers superposés : la plus proche de `near`. */
+  stairFloorAt(x, z, near = this.currentFloorY) {
     // Même géométrie que la 3D et le parcours (HouseAuto.stairGeometry) : droit, à retour ou quart tournant.
     const auto = typeof HouseAuto !== 'undefined' ? HouseAuto : window.HouseAuto;
     if (!auto) return null;
+    let best = null;
     for (const stair of (HOUSE_DATA.stairwells || []).filter(auto.stairFits)) {
       const lower = Math.max(1, Number(stair.level) || 1) - 1;
       const hit = auto.stairFloorAt(stair, x, z, LevelHeights.storeyHeight(HOUSE_DATA.config, lower), this.playerRadius * 0.35);
-      if (hit) return { y: LevelHeights.floorElevation(HOUSE_DATA.config, lower) + hit.y, upperLevel: hit.upperLevel, onStair: true };
+      if (!hit) continue;
+      const y = LevelHeights.floorElevation(HOUSE_DATA.config, lower) + hit.y;
+      if (!best || Math.abs(y - near) < Math.abs(best.y - near)) best = { y, upperLevel: hit.upperLevel, onStair: true };
     }
-    return null;
+    return best;
+  }
+
+  /**
+   * Sol qui porte le visiteur en (x, z), pour des pieds à l'altitude `y` : une marche à portée, sinon la dalle
+   * du niveau. Null au-dessus du vide (trémie, bord de terrasse, côté d'une volée) ou sous une marche trop basse.
+   */
+  groundAt(x, z, y = this.currentFloorY) {
+    const STEP = 0.75, config = HOUSE_DATA.config, stair = this.stairFloorAt(x, z, y);
+    if (stair && Math.abs(stair.y - y) <= STEP) {
+      const top = LevelHeights.floorElevation(config, stair.upperLevel);
+      return { y: stair.y, level: stair.y >= top - 0.05 ? stair.upperLevel : null };
+    }
+    if (stair && stair.y > y && stair.y < y + (this.playerHeight || 1.72)) return null;
+    // Sol le plus proche des pieds, quel que soit le nombre d'étages
+    const below = LevelHeights.levelAt(config, y), gap = level => Math.abs(LevelHeights.floorElevation(config, level) - y);
+    const level = gap(below + 1) < gap(below) ? below + 1 : below;
+    if (gap(level) > STEP || !WalkController.hasFloor(this.floors, level, x, z)) return null;
+    return { y: LevelHeights.floorElevation(config, level), level };
+  }
+
+  /** Départ coincé dans un meuble, un mur ou au-dessus du vide : position libre la plus proche dans la même pièce. */
+  freePosition(level) {
+    const from = this.camera.position.clone();
+    if (!this.checkWallCollision(from)) return;
+    const roomAt = (x, z) => HOUSE_DATA.rooms.find(r => (Number(r.level) || 0) === (Number(level) || 0) && roomContains(r, x, z));
+    const room = roomAt(from.x, from.z);
+    for (let radius = 0.1; radius <= 2.5; radius += 0.1) for (let k = 0; k < 16; k++) {
+      const spot = from.clone();
+      spot.x += Math.cos(k * Math.PI / 8) * radius; spot.z += Math.sin(k * Math.PI / 8) * radius;
+      if (roomAt(spot.x, spot.z) === room && !this.checkWallCollision(spot)) { this.camera.position.copy(spot); return; }
+    }
   }
 
   update() {
@@ -236,20 +269,21 @@ class WalkController {
       if (!this.checkWallCollision(tryX)) slidePos.x = tryX.x;
       const tryZ = slidePos.clone().add(new THREE.Vector3(0, 0, moveStep.z));
       if (!this.checkWallCollision(tryZ)) slidePos.z = tryZ.z;
+      // Mur oblique : aucun des deux axes n'est libre, on glisse le long de la première direction dégagée
+      if (slidePos.x === oldPos.x && slidePos.z === oldPos.z) {
+        for (const turn of [0.35, -0.35, 0.79, -0.79, 1.22, -1.22]) {
+          const c = Math.cos(turn), s = Math.sin(turn);
+          const along = oldPos.clone().add(new THREE.Vector3((moveStep.x * c - moveStep.z * s) * c, 0, (moveStep.x * s + moveStep.z * c) * c));
+          if (!this.checkWallCollision(along)) { slidePos.copy(along); break; }
+        }
+      }
       this.camera.position.copy(slidePos);
     }
 
-    let stairSurface = this.stairFloorAt(this.camera.position.x, this.camera.position.z);
-    // Sous l'escalier (toilettes, placard) on reste au sol : une marche au-dessus de la tête ne compte pas.
-    if (stairSurface && Math.abs(stairSurface.y - this.currentFloorY) > 0.75) stairSurface = null;
-    if (stairSurface) {
-      this.targetFloorY = stairSurface.y;
-      if (this.targetFloorY >= LevelHeights.floorElevation(HOUSE_DATA.config, stairSurface.upperLevel) * 0.98) this.walkLevel = stairSurface.upperLevel;
-    } else {
-      const half = LevelHeights.storeyHeight(HOUSE_DATA.config, 0) * 0.5;
-      if (this.currentFloorY < half) this.walkLevel = 0;
-      else if (this.currentFloorY > half) this.walkLevel = 1;
-      this.targetFloorY = LevelHeights.floorElevation(HOUSE_DATA.config, this.walkLevel);
+    const ground = this.groundAt(this.camera.position.x, this.camera.position.z);
+    if (ground) {
+      this.targetFloorY = ground.y;
+      if (ground.level !== null) this.walkLevel = ground.level;
     }
     this.currentFloorY += (this.targetFloorY - this.currentFloorY) * (1 - Math.exp(-delta * 13));
 
@@ -313,6 +347,57 @@ class WalkController {
     return colliders;
   }
 
+  /** Murs, vitrages et poteaux : boîtes orientées, linteaux et allèges à leur hauteur réelle. */
+  static buildWallColliders(project) {
+    const config = project?.config || {}, walls = project?.walls || [], pieces = PlanGeometry.wallPieces(walls), boxes = [];
+    walls.forEach((wall, index) => {
+      const dx = wall.to[0] - wall.from[0], dz = wall.to[1] - wall.from[1], L = Math.hypot(dx, dz);
+      if (L < 0.01) return;
+      const level = Math.max(0, Number(wall.level) || 0), floor = LevelHeights.floorElevation(config, level);
+      const add = (from, to, d, y, height) => {
+        const mid = (from + to) / 2;
+        boxes.push({ x: wall.from[0] + dx / L * mid, z: wall.from[1] + dz / L * mid, w: to - from, d, rotY: -Math.atan2(dz, dx),
+          level, baseY: floor + y, topY: floor + y + height, source: wall });
+      };
+      PlanGeometry.wallSolids(wall, pieces[index], LevelHeights.wallHeight(config, level)).forEach(({ span, y, height }) =>
+        add(Math.min(...span.start.points.map(p => p[0])), Math.max(...span.end.points.map(p => p[0])), wall.thick, y, height));
+      (wall.openings || []).filter(op => op.type === 'window' || op.type === 'bay')
+        .forEach(op => add(op.at - op.w / 2, op.at + op.w / 2, 0.02, op.sill, op.h));
+    });
+    (project?.columns || []).forEach(column => {
+      const level = Math.max(0, Number(column.level) || 0), floor = LevelHeights.floorElevation(config, level);
+      boxes.push({ x: column.x, z: column.z, w: column.base, d: column.base, rotY: 0, level, baseY: floor,
+        topY: floor + LevelHeights.wallHeight(config, level), source: column });
+    });
+    return boxes;
+  }
+
+  /** Dalles praticables par niveau : contour percé des trémies, et emprise des murs (seuils de portes). */
+  static buildFloors(project) {
+    const walls = project?.walls || [], pieces = PlanGeometry.wallPieces(walls), floors = new Map();
+    const levels = new Set([...(project?.rooms || []), ...(project?.stairwells || []).map(s => ({ level: Number(s.level) || 1 }))].map(r => Number(r.level) || 0));
+    levels.forEach(level => {
+      if (level <= 0) return;
+      floors.set(level, {
+        slab: PlanGeometry.slabParts(project, level, pieces),
+        wells: PlanGeometry.wellsAt(project.stairwells, level),
+        sills: walls.flatMap((w, i) => (Number(w.level) || 0) === level && Math.hypot(w.to[0] - w.from[0], w.to[1] - w.from[1]) > 0.01
+          ? PlanGeometry.wallSpans(pieces[i]).map(span => PlanGeometry.spanFootprint(w, span)) : [])
+      });
+    });
+    return floors;
+  }
+
+  static hasFloor(floors, level, x, z) {
+    const floor = floors?.get(level);
+    if (level <= 0 || !floor) return true;
+    if (floor.wells.some(well => PlanGeometry.contains(well, x, z))) return false;
+    if (!floor.slab.length) return true; // étage sans pièce dessinée : seule la trémie est un vide connu
+    // 6 cm de tolérance : interstice entre deux pièces dessinées à leurs nus
+    return floor.sills.some(poly => PlanGeometry.contains(poly, x, z))
+      || [[0, 0], [0.06, 0], [-0.06, 0], [0, 0.06], [0, -0.06]].some(([dx, dz]) => PlanGeometry.covers(floor.slab, x + dx, z + dz));
+  }
+
   static circleIntersectsOrientedBox(pos, box, radius = 0.25) {
     if (!pos || !box || ![pos.x, pos.z, box.x, box.z, box.w, box.d, radius].every(Number.isFinite)) return false;
     const angle = Number.isFinite(Number(box.rotY)) ? Number(box.rotY) : 0;
@@ -338,10 +423,7 @@ class WalkController {
     if (b && [b.xMin, b.xMax, b.zMin, b.zMax].every(Number.isFinite) &&
       (pos.x < b.xMin || pos.x > b.xMax || pos.z < b.zMin || pos.z > b.zMax)) return true;
 
-    this._probe.set(pos.x, this.currentFloorY + this.eyeHeight, pos.z);
-    for (let i = 0; i < this.colliders.length; i++) {
-      if (this.colliders[i].containsPoint(this._probe)) return true;
-    }
+    if (!this.groundAt(pos.x, pos.z)) return true;
     return WalkController.collidesWithFurniture(pos, this.currentFloorY, this.playerHeight || this.eyeHeight,
       this.playerRadius, this.walkObstacles || []);
   }

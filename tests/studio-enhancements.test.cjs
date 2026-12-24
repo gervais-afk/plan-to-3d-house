@@ -437,7 +437,7 @@ test('Cahier de plans A3 (jsPDF réel) : couverture sans hero, marque cabinet, c
     { id: 'roof2d', code: 'PL-03', title: 'Plan de toiture', section: 'Toiture' }
   ];
   const cabinet = { name: 'Atelier Ndongo', architect: 'Jean Ndongo' };
-  PlanBook.cover(doc, { ...SAMPLE_PROJECT, cabinet }, sheets[0], null, sheets, null, null, { cabinet });
+  PlanBook.cover(doc, { ...SAMPLE_PROJECT, cabinet }, sheets[0], null, sheets, null, { cabinet });
 
   doc.addPage('a3', 'landscape');
   const roof = TechnicalDrawings.drawRoofPlanPDF(doc, SAMPLE_PROJECT, { x: 20, y: 42, w: 280, h: 210 }, 100);

@@ -373,12 +373,18 @@ const AssistantPipeline = (() => {
               produced.push('Fenêtre Devis & Métré');
             }
 
-            // Devis estimatif PDF (BQE cartouché), même estimation que le classeur.
+            // Devis estimatif PDF remis au client, même estimation que le classeur.
             const premium = win.EditorPremiumAPI;
             if (premium && typeof premium.exportDevisPdf === 'function') {
               const ok = await premium.exportDevisPdf();
               if (ok === false) errors.push('Devis PDF : composition refusée');
               else produced.push('Devis estimatif PDF');
+            }
+            // Métré à chiffrer par les entreprises : quantités seules, sans aucun montant du cabinet.
+            if (premium && typeof premium.exportMetrePdf === 'function') {
+              const ok = await premium.exportMetrePdf();
+              if (ok === false) errors.push('Métré entreprises PDF : composition refusée');
+              else produced.push('Métré entreprises PDF');
             }
           } catch (err) {
             errors.push(`Devis & Métré : ${err.message || 'échec'}`);

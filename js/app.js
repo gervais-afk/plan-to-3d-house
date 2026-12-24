@@ -72,11 +72,24 @@ window.startProjectViewer = () => {
   // Modèles glTF CC0 (si présents dans HOUSE_DATA.assets) : remplacent les volumes de repli
   // puis fusion du mobilier pour limiter les appels de dessin
   const assetsReady = houseScene.ecoMode
-    ? Promise.resolve(0).then(() => houseScene.mergeFurniture())
+    ? Promise.resolve(0).then(() => { houseScene.mergeFurniture(); houseScene.warmLights(); })
     : new AssetLibrary(houseScene).load().then(n => {
       if (n) console.info(`${n} modèles glTF chargés`);
       houseScene.mergeFurniture();
+      houseScene.warmLights();
     });
+
+  // Carte graphique interrompue : la visite reprend seule ; au-delà de 8 s, on propose de recharger
+  const viewerPaused = document.getElementById('viewer-paused');
+  let pausedTimer = 0;
+  houseScene.onContextChange = lost => {
+    clearTimeout(pausedTimer);
+    viewerPaused.hidden = !lost;
+    viewerPaused.lastElementChild.hidden = true;
+    if (!lost) return;
+    if (tourRecording) tourRecording.lost = tourRecording.stopRequested = true;
+    pausedTimer = setTimeout(() => { viewerPaused.lastElementChild.hidden = false; }, 8000);
+  };
 
   // Style du plan initial : rendu de présentation (Photoshop) ou plan encre
   const btnPlanStyle = document.getElementById('btn-plan-style');
@@ -1204,12 +1217,16 @@ window.startProjectViewer = () => {
   const btnTimelapse = document.getElementById('btn-timelapse');
   if (btnTimelapse) btnTimelapse.addEventListener('click', () => houseScene.playConstruction());
   function toggleSectionCut() {
-    const active = houseScene.toggleSectionCut();
+    // Coupe le niveau que l'on regarde
+    const active = houseScene.toggleSectionCut(activeRoom ? Number(activeRoom.level) || 0 : undefined);
     if (btnSection) { btnSection.classList.toggle('is-active', active); btnSection.setAttribute('aria-pressed', String(active)); }
   }
+  let explodedFrom = null; // pièce regardée à l'ouverture de la vue éclatée
   function toggleExploded() {
     const requested = !houseScene.explodedTarget;
     const active = houseScene.setExploded(requested);
+    explodedFrom = active ? activeRoom : null;
+    if (active && levelPicker.value !== 'all') { levelPicker.value = 'all'; sliceTarget = null; houseScene.renderer.clippingPlanes = []; }
     if (btnExplode) { btnExplode.classList.toggle('is-active', active); btnExplode.setAttribute('aria-pressed', String(active)); }
   }
   if (btnSection) btnSection.addEventListener('click', toggleSectionCut);
@@ -1331,7 +1348,7 @@ window.startProjectViewer = () => {
     const quantities = result.quantities;
     const format = value => new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 }).format(value);
     estimateData.replaceChildren();
-    [['Surface habitable', `${format(quantities.habitable)} m²`], ['Annexes', `${format(quantities.annexes)} m²`], ['Toiture estimée', `${format(quantities.roofArea)} m²`], ['Budget indicatif', `${CostEstimate.formatXAF(result.total.low)} – ${CostEstimate.formatXAF(result.total.high)}`]].forEach(([label, value]) => {
+    [['Surface habitable', `${format(quantities.habitable)} m²`], ['Annexes', `${format(quantities.annexes)} m²`], ['Toiture du dernier niveau', `${format(quantities.roofArea)} m²`], ['Budget indicatif', `${CostEstimate.formatXAF(result.total.low)} – ${CostEstimate.formatXAF(result.total.high)}`]].forEach(([label, value]) => {
       const row = document.createElement('p');
       row.append(Object.assign(document.createElement('span'), { textContent: label }), Object.assign(document.createElement('strong'), { textContent: value }));
       estimateData.append(row);
@@ -1377,6 +1394,8 @@ window.startProjectViewer = () => {
       const invited=Boolean(ctx&&ctx.role&&ctx.role!=='architect');
       return !invited||Boolean(HOUSE_DATA&&HOUSE_DATA.meta&&HOUSE_DATA.meta.budgetShared===true);
     }
+    // Quantités détaillées et prix repères : documents de travail du cabinet, jamais proposés à l'invité.
+    if(invited) for(const id of ['atlas-bqe','atlas-bqe-xlsx','atlas-metre-pdf']){const btn=document.getElementById(id);if(btn)btn.hidden=true;}
     function updateAtlasEstimate(){
       if(!clientBudgetVisible()){
         estimateOutput.replaceChildren();
@@ -1389,7 +1408,7 @@ window.startProjectViewer = () => {
       const settings=CostEstimate.projectSettings(HOUSE_DATA, HOUSE_DATA.estimate);
       const result=CostEstimate.estimate(HOUSE_DATA,settings),q=result.quantities,fmt=n=>new Intl.NumberFormat('fr-FR',{maximumFractionDigits:1}).format(n);
       estimateOutput.replaceChildren();
-      const rows=[['Surface habitable',`${fmt(q.habitable)} m²`],['Annexes',`${fmt(q.annexes)} m²`],['Parpaings 15 / 20',`${fmt(result.materials.find(x=>x.id==='parpaing-15')?.quantity||0)} / ${fmt(result.materials.find(x=>x.id==='parpaing-20')?.quantity||0)} unités`],['Toiture estimée',`${fmt(q.roofArea)} m²`],['Carrelages',`${fmt(q.tiledArea)} m²`],['Budget indicatif',`${CostEstimate.formatXAF(result.total.low)} – ${CostEstimate.formatXAF(result.total.high)}`]];
+      const rows=[['Surface habitable',`${fmt(q.habitable)} m²`],['Annexes',`${fmt(q.annexes)} m²`],['Parpaings façades / cloisons',['ext','int'].map(role=>fmt(result.materials.filter(m=>m.wall===role).reduce((n,m)=>n+m.quantity,0))).join(' / ')+' unités'],['Toiture du dernier niveau',`${fmt(q.roofArea)} m²`],['Carrelages',`${fmt(q.tiledArea)} m²`],['Budget indicatif',`${CostEstimate.formatXAF(result.total.low)} – ${CostEstimate.formatXAF(result.total.high)}`]];
       if(typeof CostEstimate.formatEUR==='function'){
         rows.push(['Équivalent EUR (parité fixe 655,957)',`${CostEstimate.formatEUR(result.total.low)} – ${CostEstimate.formatEUR(result.total.high)}`]);
       }
@@ -1402,20 +1421,23 @@ window.startProjectViewer = () => {
       document.getElementById('atlas-bqe').onclick=()=>{const csv=CostEstimate.bordereauCSV(result,HOUSE_DATA.meta.name),url=URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download=`${PROJECT_SLUG}-bqe.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
       const bqeXlsxBtn=document.getElementById('atlas-bqe-xlsx');
       if(bqeXlsxBtn) bqeXlsxBtn.onclick=()=>{if(typeof XlsxExport!=='undefined') void XlsxExport.downloadXlsx(HOUSE_DATA,result,{slug:PROJECT_SLUG});};
-      const bqePdfBtn=document.getElementById('atlas-bqe-pdf');
-      if(bqePdfBtn) bqePdfBtn.onclick=async()=>{
-        // Devis estimatif PDF cartouché : même estimation que le BQE, aucune donnée envoyée au serveur.
-        const lib=window.DevisPdf||null;
-        if(!lib||typeof lib.exportPDF!=='function') return;
-        bqePdfBtn.disabled=true;
+      // Devis (client) et métré (entreprises) : même estimation que le BQE, aucune donnée envoyée au serveur.
+      const bindPdf=(id,method)=>{
+        const button=document.getElementById(id),lib=window.DevisPdf||null;
+        if(button) button.onclick=async()=>{
+        if(!lib||typeof lib[method]!=='function') return;
+        button.disabled=true;
         try{
           const cabinet=typeof PdfIdentity!=='undefined'&&typeof PdfIdentity.loadCabinetProfile==='function'
             ? await PdfIdentity.loadCabinetProfile().catch(()=>null) : null;
-          await lib.exportPDF({...HOUSE_DATA,meta:{...(HOUSE_DATA.meta||{}),slug:PROJECT_SLUG}},result,{cabinet});
+          await lib[method]({...HOUSE_DATA,meta:{...(HOUSE_DATA.meta||{}),slug:PROJECT_SLUG}},result,{cabinet});
         }finally{
-          bqePdfBtn.disabled=false;
+          button.disabled=false;
         }
+        };
       };
+      bindPdf('atlas-bqe-pdf','exportPDF');
+      bindPdf('atlas-metre-pdf','exportMetrePDF');
     }
     standing.addEventListener('change',updateAtlasEstimate);
     zone.querySelector('[data-zone="plan"]').onclick = () => browseEdition(zoneRoom.id === 'outside' ? 0 : zoneRoom.level ? 2 : 1);
@@ -1455,6 +1477,7 @@ window.startProjectViewer = () => {
     else zone.style.removeProperty('top');
   }
   addEventListener('resize', placeZone);
+  LevelHeights.usedLevels(HOUSE_DATA).filter(level => level > 1).forEach(level => levelPicker.add(new Option(`Étage ${level}`, String(level))));
   levelPicker.hidden = !HOUSE_DATA.edition || Boolean(portalContext?.decision);
   const ceiling = new THREE.Plane(new THREE.Vector3(0, -1, 0), 12);
   const base = new THREE.Plane(new THREE.Vector3(0, 1, 0), 2);
@@ -1462,9 +1485,10 @@ window.startProjectViewer = () => {
   levelPicker.addEventListener('change', () => {
     hidePhotoOverlay();
     if (houseScene.sectionEnabled) toggleSectionCut();
+    if (houseScene.explodedTarget) toggleExploded();
     houseScene.setElevation(1);
     const floorY = level => LevelHeights.floorElevation(HOUSE_DATA.config, level);
-    sliceTarget = levelPicker.value === 'all' ? [12, 2] : levelPicker.value === '0' ? [floorY(1) - .7, 2] : [floorY(2) - .7, -floorY(1) + .2];
+    sliceTarget = levelPicker.value === 'all' ? [12, 2] : [floorY(Number(levelPicker.value) + 1) - .7, Number(levelPicker.value) ? -floorY(levelPicker.value) + .2 : 2];
     houseScene.renderer.clippingPlanes = [ceiling, base];
   });
   const pdfButton = document.getElementById('client-pdf');
@@ -1788,7 +1812,7 @@ window.startProjectViewer = () => {
     renderCompleteness();
     document.getElementById('book-images-count').textContent = chosen ? `${chosen} sélectionnée${chosen > 1 ? 's' : ''}` : 'aucune sélection';
     document.getElementById('book-summary').textContent = `Couverture et cartouche, ${sheets.length ? sheets.map(name => name.charAt(0).toLowerCase() + name.slice(1)).join(', ') : 'aucune autre planche'}`
-      + `${sheets.includes('Ambiances') ? ` (${chosen || Math.min(4, bookViews.length)} image${(chosen || Math.min(4, bookViews.length)) > 1 ? 's' : ''})` : ''}`
+      + `${sheets.includes('Ambiances') ? (chosen ? ` (${chosen} image${chosen > 1 ? 's' : ''})` : ' (vues de la maquette)') : ''}`
       + `${annexes ? `, ${annexes} planche${annexes > 1 ? 's' : ''} de l’architecte rangée${annexes > 1 ? 's' : ''} à leur place` : ''}.`;
   }
   function renderBookImages() {
@@ -1955,7 +1979,7 @@ window.startProjectViewer = () => {
           const stEl = document.getElementById('dlg-deliverables-status');
           if (docId === 'brochure') { deliverablesDlg.close(); pdfButton?.click(); return; }
           if (docId === 'catalog') { deliverablesDlg.close(); catalogButton?.click(); return; }
-          if (docId === 'book') { deliverablesDlg.close(); document.getElementById('book-pdf')?.click(); return; }
+          if (docId === 'book') { deliverablesDlg.close(); document.getElementById('book-open')?.click(); return; }
           if (docId === 'synthesis' && typeof PlanBook !== 'undefined' && typeof PlanBook.exportSynthesisBoard === 'function') {
             if (stEl) stEl.textContent = 'Export de la planche de synthèse A3…';
             await assetsReady;
@@ -2059,6 +2083,10 @@ window.startProjectViewer = () => {
     btnEcoMode.addEventListener('click', () => setEcoMode(!houseScene.ecoMode));
   }
 
+  // Changement de mode : la caméra glisse de la vue affichée à la nouvelle (js/scrollTour.js).
+  const cameraBlend = new CameraBlend();
+  const blendCamera = () => { if (motion.matches) cameraBlend.cancel(); else cameraBlend.begin(houseScene.camera); };
+
   // 2. Initialisation du contrôleur de visite au scroll
   const scrollTour = new ScrollTour(houseScene, (room) => {
     updateHUD(room);
@@ -2073,6 +2101,7 @@ window.startProjectViewer = () => {
   const minimap = new MiniMap(minimapCanvas, houseScene, (clickedRoom) => {
     // Si l'utilisateur clique sur une pièce de la minimap
     if (currentMode === 'walk') {
+      blendCamera();
       walkController.start(clickedRoom.center, clickedRoom.level);
     } else {
       // Trouver l'étape de scroll la plus proche de cette pièce
@@ -2104,6 +2133,7 @@ window.startProjectViewer = () => {
     climb = null;
     cinemaGlide = null;
     if (cinemaAutoPlay) setCinemaAutoPlay(false);
+    if (pinnedView || newMode !== currentMode) blendCamera();
     releaseView(false);
     currentMode = newMode;
     guidedActions.hidden = guidedAction.hidden = guideSelectLabel.hidden = currentMode === 'walk';
@@ -2111,8 +2141,10 @@ window.startProjectViewer = () => {
     hidePhotoOverlay();
 
     if (currentMode === 'walk') {
-      scrollTour.update(1.0); // S'assurer que les murs sont à 100%
+      // On continue dans la pièce visitée, en regardant du même côté ; depuis la vue d'ensemble, départ au porche.
+      const { x, z } = houseScene.camera.getWorldDirection(new THREE.Vector3());
       walkController.start(activeRoom?.center, activeRoom?.level);
+      if (activeRoom?.center && Math.hypot(x, z) > 0.2) { walkController.yaw = Math.atan2(-x, -z); walkController.updateCameraRotation(); }
       modeBadgeEl.textContent = 'Visite libre';
       modeBadgeEl.classList.add('is-fps');
       btnToggleMode.textContent = 'Revenir à la visite guidée';
@@ -2125,6 +2157,7 @@ window.startProjectViewer = () => {
       btnToggleMode.textContent = 'Visite libre (clavier)';
       fpsHelpEl.classList.add('hidden');
       document.body.style.overflow = 'auto';
+      syncedScrollTop = null; // la caméra a quitté le parcours : il faut l'y ramener même si la page n'a pas défilé
       updateFromScroll();
     }
   }
@@ -2135,6 +2168,7 @@ window.startProjectViewer = () => {
     if (cinemaAutoPlay) setCinemaAutoPlay(false);
     if (currentMode === 'walk') setMode('scroll');
     const hs = houseScene;
+    cameraBlend.cancel();
     pinnedView = pose;
     guidedActions.hidden = guidedAction.hidden = guideSelectLabel.hidden = true;
     guidedControls.classList.add('dock-free');
@@ -2161,7 +2195,7 @@ window.startProjectViewer = () => {
     guidedControls.classList.toggle('dock-free', currentMode === 'walk');
     resume.hidden = true;
     modeBadgeEl.textContent = 'Visite guidée';
-    if (update) updateFromScroll();
+    if (update) { blendCamera(); syncedScrollTop = null; updateFromScroll(); }
   }
 
   const variants = new ClientVariants(clientTools, PROJECT_SLUG, pinView, exportClientPDF);
@@ -2192,7 +2226,7 @@ window.startProjectViewer = () => {
     } else setMode('scroll');
   });
 
-  // Capture locale du parcours complet via MediaRecorder (aucun appel IA).
+  // Film du parcours, calculé image par image (js/filmExport.js). Sans FFmpeg sur le serveur : capture en temps réel.
   // Durée pilotée par le rythme cinématographique choisi (52 s par défaut en Cinéma lent, 72 s en Très lent).
   const exportVideoButton = document.getElementById('btn-export-video');
   const exportVideoStatus = document.getElementById('video-export-status');
@@ -2211,14 +2245,128 @@ window.startProjectViewer = () => {
     if (exportVideoStatus) exportVideoStatus.textContent = message;
   }
 
+  async function postJson(endpoint, body) {
+    const response = await fetch(projectApi(endpoint), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+    return result;
+  }
+  async function renderedSequences() {
+    const response = await fetch(projectApi('api/sequences'), { cache: 'no-store' });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.json();
+  }
+  const filmSignature = () => FilmExport.signature(HOUSE_DATA, houseScene, scrollTour.pace);
+  async function refreshGalleryMedia() {
+    galleryMediaCache = null;
+    galleryInitialized = false;
+    if (!gallery.classList.contains('hidden')) await buildGallery();
+  }
+
+  /** Vue et commandes au moment de l'export ; la fonction renvoyée les rétablit. */
+  function lockVisit() {
+    const saved = {
+      mode: currentMode, pinned: pinnedView, scrollY: window.scrollY,
+      position: houseScene.camera.position.clone(), quaternion: houseScene.camera.quaternion.clone(), fov: houseScene.camera.fov,
+      yaw: walkController.yaw, pitch: walkController.pitch, measures: clientTools.measureGroup.visible
+    };
+    if (currentMode === 'walk') setMode('scroll');
+    clearTimeout(photoDebounceTimer);
+    hidePhotoOverlay();
+    if (feedback.placing) feedback.cancel();
+    releaseView(false);
+    clientTools.toggleMeasure(false);
+    clientTools.measureGroup.visible = false;
+    clientTools.fields.disabled = variants.fields.disabled = feedback.fields.disabled = true;
+    const locked = [btnToggleMode, btnNight, btnQuality, btnPlanStyle, btnPhotoMode, btnSection, btnExplode, btnTimelapse, document.getElementById('btn-renders'), aiSequenceButton]
+      .filter(control => control && !control.disabled);
+    locked.forEach(control => { control.disabled = true; });
+    return () => {
+      clientTools.fields.disabled = variants.fields.disabled = feedback.fields.disabled = false;
+      clientTools.measureGroup.visible = saved.measures;
+      locked.forEach(control => { control.disabled = false; });
+      scrollTour.resetSmoothing();
+      window.scrollTo(0, saved.scrollY);
+      if (saved.mode === 'walk') {
+        setMode('walk');
+        const camera = houseScene.camera;
+        camera.position.copy(saved.position); camera.quaternion.copy(saved.quaternion);
+        camera.fov = saved.fov; camera.updateProjectionMatrix();
+        walkController.yaw = saved.yaw; walkController.pitch = saved.pitch;
+        walkController.updateCameraRotation();
+      } else {
+        setMode('scroll');
+        updateFromScroll();
+      }
+      if (saved.pinned) pinView(saved.pinned);
+    };
+  }
+
   async function exportCinematicVideo() {
-    if (invited) return;
+    if (invited || aiSequenceRun) return;
     if (exportingPDF) { setVideoExportStatus('Patientez jusqu’à la fin de l’export PDF.'); return; }
     if (tourRecording) {
       tourRecording.stopRequested = true;
-      exportVideoButton.textContent = '⏳ Finalisation…';
+      exportVideoButton.textContent = 'Arrêt…';
       return;
     }
+    exportVideoButton.disabled = true;
+    let known;
+    try { known = await renderedSequences(); } catch { known = { ffmpeg: false, sequences: [] }; }
+    exportVideoButton.disabled = false;
+    if (!known.ffmpeg) return recordLiveTour();
+    await assetsReady;
+    const signature = filmSignature(), seconds = currentTourDuration();
+    const unfinished = known.sequences.find(s => s.kind === 'film' && s.signature === signature && s.totalSeconds === seconds && s.segments[0]?.rendered);
+    const choice = await FilmExport.ask({ seconds, unfinished });
+    if (choice && !tourRecording) await renderFilm({ ...choice, seconds, signature });
+  }
+
+  async function renderFilm({ fps, width, height, blur, resume, seconds, signature }) {
+    const state = tourRecording = { offline: true, stopRequested: false };
+    const unlock = lockVisit();
+    const sequence = resume ? resume.sequence : FilmExport.sequenceId(), frames = FilmExport.frameCount(seconds, fps), from = resume ? resume.segments[0].rendered : 0;
+    const saveManifest = complete => postJson('api/save-sequence-manifest', { sequence, manifest: { kind: 'film', complete, signature, totalSeconds: seconds, blur, fps, width, height,
+      passes: ['color'], segments: [{ index: 1, label: 'Visite cinématique', start: 0, end: 1, seconds, frames, aerial: true }] } });
+    let film = null, sending = Promise.resolve(), status = '';
+    try {
+      setVideoExportStatus('Préparation du film…');
+      await saveManifest(false);
+      film = FilmExport.camera({ hs: houseScene, tour: scrollTour, indoors: () => eyeIndoors() && houseScene.elevationProgress >= 0.99, width, height, fps, seconds, blur });
+      for (let k = 0; k < from; k++) { film.skip(k); if (k % 100 === 99) await new Promise(resolve => setTimeout(resolve)); }
+      const startedAt = performance.now();
+      for (let k = from; k < frames; k++) {
+        const data = film.render(k);
+        await sending; // une image d'avance au plus sur l'envoi
+        sending = postJson('api/save-sequence-frame', { sequence, segment: 1, pass: 'color', frame: k + 1, data });
+        const done = Math.floor((k + 1) / frames * 100), left = (performance.now() - startedAt) / 1000 / (k + 1 - from) * (frames - k - 1);
+        exportVideoButton.textContent = `Arrêter · ${done} %`;
+        if (k % fps === 0) setVideoExportStatus(`Film : image ${k + 1} sur ${frames}${k > from + 10 ? ` · encore ${FilmExport.remaining(left)}` : ''}.`);
+        if (state.lost) throw new Error('la carte graphique s’est interrompue');
+        if (state.stopRequested) throw new Error('arrêt demandé');
+      }
+      await sending;
+      await saveManifest(true);
+      exportVideoButton.disabled = true;
+      exportVideoButton.textContent = 'Assemblage…';
+      setVideoExportStatus('Images prêtes, assemblage du film…');
+      const { item } = await postJson('api/assemble-film', { sequence, source: 'color' });
+      await refreshGalleryMedia();
+      status = `${item.label} prête (${item.duration} s, ${(item.size / 1048576).toFixed(1).replace('.', ',')} Mo, MP4). Disponible dans la galerie.`;
+    } catch (error) {
+      status = `Film interrompu : ${error.message}. Relancez l’export pour le reprendre où il s’est arrêté.`;
+    } finally {
+      await sending.catch(() => {});
+      film?.release();
+      tourRecording = null;
+      unlock();
+      exportVideoButton.disabled = false;
+      Icons.label(exportVideoButton, 'video', 'Exporter l’animation vidéo');
+      setVideoExportStatus(status);
+    }
+  }
+
+  async function recordLiveTour() {
     if (!window.MediaRecorder || !houseScene.renderer.domElement.captureStream) {
       exportVideoButton.disabled = true;
       exportVideoButton.textContent = '⏳ Rendu FFmpeg…';
@@ -2285,6 +2433,7 @@ window.startProjectViewer = () => {
         recorder.addEventListener('stop', async () => {
           try {
             const blob = new Blob(chunks, { type: recorder.mimeType || mimeType || 'video/webm' });
+            if (state.lost) throw new Error('la carte graphique s’est interrompue pendant la capture. Relancez l’export.');
             if (!blob.size) throw new Error('Aucune image vidéo n’a été capturée.');
             const actualMime = (blob.type || 'video/webm').split(';')[0];
             const id = `visite-cinematique-${new Date().toISOString().replace(/[-:.]/g, '')}`;
@@ -2337,7 +2486,7 @@ window.startProjectViewer = () => {
           scrollProgress = progress;
           houseScene.updateRealism(frameDt);
           scrollTour.update(progress, { dt: frameDt, smooth: true, dwell: true });
-          houseScene.setCeilingsVisible(houseScene.camera.position.y < 2.7 && houseScene.elevationProgress >= 0.99);
+          houseScene.setCeilingsVisible(eyeIndoors() && houseScene.elevationProgress >= 0.99);
           houseScene.render(frameDt);
           const elevation = Math.min(100, Math.round(Math.min(1, progress / HOUSE_DATA.config.elevationEnd) * 100));
           elevationPercentEl.textContent = `${elevation}%`;
@@ -2396,6 +2545,7 @@ window.startProjectViewer = () => {
       <header class="book-head"><div><p class="book-kicker">Vidéo vers vidéo</p><h2>Séquence pour l’IA</h2>
         <p class="book-intro">Le parcours est rendu image par image, à cadence exacte, en segments courts. Chaque image est livrée en passes : <strong>couleur</strong>, <strong>profondeur</strong>, <strong>contours</strong> et <strong>clay</strong> (maquette blanche). Avec Runway, Luma ou ComfyUI (Wan VACE), la profondeur et les contours verrouillent la géométrie : l’IA ne change que la matière et la lumière.</p></div>
         <button type="submit" value="close" class="btn-toggle btn-small" aria-label="Fermer">×</button></header>
+      <section class="book-block" data-seq="history" hidden><label class="ai-seq-history">Séquence <select data-seq="existing"></select></label></section>
       <section class="book-block ai-seq-settings">
         <label>Rythme cinématographique <select data-seq="duration">
           <option value="72">Très lent · 72 s (contemplatif)</option>
@@ -2420,7 +2570,7 @@ window.startProjectViewer = () => {
       <section class="book-block" data-seq="relay" hidden><h3>Vidéo IA guidée par la profondeur</h3>
         <p class="book-note">Chaque segment part chez fal.ai avec sa passe profondeur comme contrôle : la géométrie de chaque image est imposée par la maquette, l’IA ne génère que la matière et la lumière. Service payant, devis affiché avant l’envoi.</p>
         <ul class="ai-seq-list" data-seq="relay-list"></ul>
-        <div class="book-actions"><span role="status" data-seq="relay-status"></span><button type="button" class="btn-toggle" data-seq="relay-go">Générer les vidéos IA…</button></div></section>
+        <div class="book-actions"><span role="status" data-seq="relay-status"></span><button type="button" class="btn-toggle" data-seq="film" disabled>Assembler le film IA</button><button type="button" class="btn-toggle" data-seq="relay-go">Générer les vidéos IA…</button></div></section>
     </form>`;
     document.body.append(dialog);
     const q = sel => dialog.querySelector(`[data-seq="${sel}"]`);
@@ -2464,6 +2614,31 @@ window.startProjectViewer = () => {
     };
     dialog.querySelectorAll('select, [data-pass], [data-seq-opt]').forEach(input => input.addEventListener('change', refresh));
     q('go').addEventListener('click', () => renderAiSequence(dialog));
+    q('film').addEventListener('click', () => assembleAiFilm(dialog));
+    // Séquences déjà sur le disque : suivre des vidéos en cours, ou finir un rendu interrompu
+    q('existing').addEventListener('change', () => {
+      const chosen = (dialog._known || []).find(s => s.sequence === q('existing').value) || null;
+      dialog._resume = chosen && !chosen.complete ? chosen : null;
+      dialog._sequence = chosen && chosen.complete ? chosen.sequence : null;
+      q('relay').hidden = true;
+      dialog.querySelectorAll('.ai-seq-settings select, .ai-seq-settings input, .ai-seq-list input').forEach(input => { input.disabled = Boolean(chosen); });
+      q('go').disabled = Boolean(chosen && chosen.complete);
+      q('go').textContent = dialog._resume ? 'Reprendre le rendu' : 'Rendre la séquence';
+      q('status').textContent = dialog._resume && dialog._resume.signature !== filmSignature()
+        ? 'Le projet ou son aspect a changé depuis : cette séquence ne peut plus être reprise.' : '';
+      if (dialog._resume && q('status').textContent) q('go').disabled = true;
+      if (dialog._sequence && chosen.passes.includes('depth')) showDepthRelay(dialog);
+    });
+    dialog._history = async (keep = '') => {
+      try { dialog._known = (await renderedSequences()).sequences.filter(s => s.kind === 'ia'); } catch { dialog._known = []; }
+      q('history').hidden = !dialog._known.length;
+      q('existing').replaceChildren(new Option('Nouvelle séquence', ''), ...dialog._known.map(s => {
+        const total = s.segments.reduce((n, x) => n + x.frames, 0), done = s.segments.reduce((n, x) => n + x.rendered, 0);
+        const date = new Date(s.created).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
+        return new Option(`${date} · ${s.segments.length} segment${s.segments.length > 1 ? 's' : ''} · ${s.complete ? 'complète' : `interrompue à ${Math.floor(done / total * 100)} %`}`, s.sequence);
+      }));
+      q('existing').value = keep;
+    };
     q('relay-go').addEventListener('click', () => relayDepthVideo(dialog));
     dialog.addEventListener('close', () => { if (aiSequenceRun) aiSequenceRun.stop = true; });
     dialog._refresh = refresh;
@@ -2472,10 +2647,18 @@ window.startProjectViewer = () => {
   async function renderAiSequence(dialog) {
     const q = sel => dialog.querySelector(`[data-seq="${sel}"]`);
     if (aiSequenceRun) { aiSequenceRun.stop = true; q('go').textContent = '⏳ Arrêt…'; return; }
-    const segments = dialog._chosen || [], o = dialog._settings;
+    const resume = dialog._resume;
+    const segments = resume ? resume.segments : dialog._chosen || [];
+    const o = resume ? { ...resume, livingPeople: resume.livingPeople !== false, livingEnvironment: resume.livingEnvironment !== false } : dialog._settings;
     if (!segments.length || !o.passes.length) { q('status').textContent = 'Choisissez au moins un segment et une passe.'; return; }
     const run = aiSequenceRun = { stop: false };
-    const sequence = `seq-${new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').toLowerCase()}`;
+    let finished = false;
+    const sequence = resume ? resume.sequence : FilmExport.sequenceId();
+    const saveManifest = complete => postJson('api/save-sequence-manifest', { sequence, manifest: {
+      complete, signature: filmSignature(), totalSeconds: o.totalSeconds, fps: o.fps, width: o.width, height: o.height, passes: o.passes, segments,
+      pace: o.totalSeconds >= 65 ? 'contemplatif' : 'cinema', livingPeople: o.livingPeople, livingEnvironment: o.livingEnvironment
+    } });
+    const wind = houseScene._windTime;
     const total = segments.reduce((n, s) => n + s.frames, 0);
     let done = 0;
     q('go').textContent = '⏹ Arrêter';
@@ -2483,46 +2666,42 @@ window.startProjectViewer = () => {
       await assetsReady;
       if (currentMode === 'walk') setMode('scroll');
       hidePhotoOverlay();
+      await saveManifest(false);
       const frameDt = 1 / Math.max(1, o.fps || 24);
       for (const segment of segments) {
         const far = segment.aerial ? 60 : 10; // profondeur contrastée : une pièce fait 3 à 6 m
         for (let k = 0; k < segment.frames; k++) {
+          if (resume && k < segment.rendered) { done++; continue; }
           if (run.stop) throw new Error('arrêtée à votre demande');
+          if (houseScene.contextLost) throw new Error('la carte graphique s’est interrompue');
+          const progress = AiSequence.frameProgress(segment, k);
           const frame = AiSequence.captureFrame(
             { hs: houseScene, studio, tour: scrollTour },
-            AiSequence.frameProgress(segment, k),
-            { width: o.width, height: o.height, passes: o.passes, far, frameDt, dwell: true }
+            progress,
+            { width: o.width, height: o.height, passes: o.passes, far, frameDt, dwell: true, time: progress * o.totalSeconds }
           );
           for (const pass of o.passes) {
-            const response = await fetch(projectApi('api/save-sequence-frame'), { method: 'POST', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ sequence, segment: segment.index, pass, frame: k + 1, data: frame[pass] }) });
-            if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `HTTP ${response.status}`);
+            await postJson('api/save-sequence-frame', { sequence, segment: segment.index, pass, frame: k + 1, data: frame[pass] });
           }
           done++;
           q('status').textContent = `Segment ${segment.index} · image ${k + 1}/${segment.frames} · ${Math.round(done / total * 100)} %`;
-          await new Promise(requestAnimationFrame); // l'interface reste réactive
         }
       }
-      const response = await fetch(projectApi('api/save-sequence-manifest'), { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          sequence,
-          manifest: {
-            fps: o.fps, width: o.width, height: o.height, passes: o.passes, segments,
-            pace: o.totalSeconds >= 65 ? 'contemplatif' : 'cinema',
-            livingPeople: o.livingPeople,
-            livingEnvironment: o.livingEnvironment
-          }
-        })
-      });
-      const result = await response.json();
-      if (!response.ok || !result.ok) throw new Error(result.error || `HTTP ${response.status}`);
+      const result = await saveManifest(true);
       q('status').textContent = `Séquence prête : ${total} images × ${o.passes.length} passes, dans ${result.folder} (prompts & mode d’emploi : LISEZMOI.txt).`;
+      dialog._resume = null;
       if (o.passes.includes('depth')) { dialog._sequence = sequence; showDepthRelay(dialog); }
+      finished = true;
     } catch (error) {
-      q('status').textContent = `Séquence interrompue : ${error.message}.`;
+      q('status').textContent = `Séquence interrompue : ${error.message}. Choisissez-la dans la liste « Séquence » pour la reprendre.`;
     } finally {
       aiSequenceRun = null;
+      houseScene._windTime = wind;
+      await dialog._history(finished ? sequence : '');
+      dialog._resume = null;
+      q('go').disabled = finished;
       q('go').textContent = 'Rendre la séquence';
+      dialog.querySelectorAll('.ai-seq-settings select, .ai-seq-settings input, .ai-seq-list input').forEach(input => { input.disabled = finished; });
       scrollTour.update(scrollProgress);
       houseScene.render();
     }
@@ -2538,7 +2717,7 @@ window.startProjectViewer = () => {
   }
   function paintDepthRelay(dialog, quote) {
     const list = dialog.querySelector('[data-seq="relay-list"]');
-    const states = { pending: 'en file d’attente', in_progress: 'génération en cours', completed: 'terminée', failed: 'échec' };
+    const states = { pending: 'en file d’attente', in_progress: 'génération en cours', completed: 'terminée', failed: 'échec', expired: 'expirée', cancelled: 'annulée' };
     list.replaceChildren(...quote.segments.map(s => {
       const li = document.createElement('li');
       const label = document.createElement('span');
@@ -2551,8 +2730,41 @@ window.startProjectViewer = () => {
         link.href = s.video; link.target = '_blank'; link.rel = 'noopener'; link.textContent = ' Voir la vidéo';
         info.append(link);
       }
+      if (s.status === 'pending' || s.status === 'in_progress') {
+        const cancel = document.createElement('button');
+        cancel.type = 'button'; cancel.className = 'btn-toggle btn-small'; cancel.textContent = 'Annuler';
+        cancel.setAttribute('aria-label', `Annuler la génération du segment ${s.index}`);
+        cancel.addEventListener('click', () => cancelDepthJob(dialog, s.index, cancel));
+        li.append(cancel);
+      }
       return li;
     }));
+    dialog.querySelector('[data-seq="film"]').disabled = !quote.segments.length || quote.segments.some(s => !s.video);
+  }
+  async function cancelDepthJob(dialog, index, button) {
+    const status = dialog.querySelector('[data-seq="relay-status"]');
+    button.disabled = true;
+    try {
+      const response = await fetch(depthRelayApi(dialog, `&segment=${index}`), { method: 'DELETE' });
+      const job = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(job.error || `HTTP ${response.status}`);
+      status.textContent = `Segment ${index} : ${job.error || 'annulé'}`;
+      paintDepthRelay(dialog, await depthRelayQuote(dialog));
+    } catch (error) {
+      status.textContent = `Segment ${index} : ${error.message}`;
+      button.disabled = false;
+    }
+  }
+  async function assembleAiFilm(dialog) {
+    const status = dialog.querySelector('[data-seq="relay-status"]'), button = dialog.querySelector('[data-seq="film"]');
+    button.disabled = true;
+    status.textContent = 'Assemblage du film IA…';
+    try {
+      const { item } = await postJson('api/assemble-film', { sequence: dialog._sequence, source: 'ai' });
+      await refreshGalleryMedia();
+      status.textContent = `${item.label} prêt (${item.duration} s). Disponible dans la galerie.`;
+    } catch (error) { status.textContent = `Assemblage impossible : ${error.message}.`; }
+    finally { button.disabled = false; }
   }
   async function showDepthRelay(dialog) {
     const section = dialog.querySelector('[data-seq="relay"]');
@@ -2585,19 +2797,25 @@ window.startProjectViewer = () => {
         const result = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(`segment ${s.index} : ${result.error || `HTTP ${response.status}`}`);
       }
-      const watched = [...todo, ...running].map(s => s.index);
-      while (dialog.open && watched.length) {
-        status.textContent = `${watched.length} vidéo${watched.length > 1 ? 's' : ''} en cours de génération (plusieurs minutes)…`;
+      const watched = [...todo, ...running].map(s => s.index), sequence = dialog._sequence;
+      let trouble = '';
+      while (dialog.open && watched.length && dialog._sequence === sequence) {
+        status.textContent = `${watched.length} vidéo${watched.length > 1 ? 's' : ''} en cours de génération (plusieurs minutes)…${trouble}`;
+        trouble = '';
         await new Promise(resolve => setTimeout(resolve, 10000));
+        if (dialog._sequence !== sequence) break;
         for (const index of [...watched]) {
           const response = await fetch(depthRelayApi(dialog, `&segment=${index}`));
           const job = await response.json().catch(() => ({}));
-          if (!response.ok) throw new Error(`segment ${index} : ${job.error || `HTTP ${response.status}`}`);
-          if (job.status === 'completed' || job.status === 'failed') watched.splice(watched.indexOf(index), 1);
+          // Une coupure passagère n'arrête pas le suivi des autres segments
+          if (!response.ok) { trouble = ` Segment ${index} : ${job.error || `HTTP ${response.status}`}`; continue; }
+          if (['completed', 'failed', 'expired', 'cancelled'].includes(job.status)) watched.splice(watched.indexOf(index), 1);
         }
         paintDepthRelay(dialog, await depthRelayQuote(dialog));
       }
-      status.textContent = watched.length ? 'Suivi interrompu : rouvrez la séquence pour le reprendre.' : 'Vidéos IA prêtes : seg-XX/ia-profondeur.mp4 dans le dossier de la séquence.';
+      const { segments } = await depthRelayQuote({ _sequence: sequence }), lost = segments.filter(s => s.status && !s.video && !watched.includes(s.index)).length;
+      if (dialog._sequence === sequence) status.textContent = watched.length ? 'Suivi interrompu : rouvrez la séquence pour le reprendre.'
+        : lost ? `Génération terminée, ${lost} segment${lost > 1 ? 's' : ''} sans vidéo : vous pouvez les relancer.` : 'Vidéos IA prêtes : vous pouvez assembler le film.';
     } catch (error) {
       status.textContent = `Relais interrompu : ${error.message}.`;
     } finally { button.disabled = false; }
@@ -2607,6 +2825,7 @@ window.startProjectViewer = () => {
     const dialog = aiSequenceDialog();
     dialog._refresh();
     dialog.showModal();
+    dialog._history().then(() => dialog.querySelector('[data-seq="existing"]').dispatchEvent(new Event('change')));
   });
 
   window.addEventListener('keydown', (e) => {
@@ -2778,19 +2997,37 @@ window.startProjectViewer = () => {
     return progress > elevation && (point.room || (!hasRoomSteps && point.label) || i === lastWaypoint) ? [{ progress, label: point.label || 'Vue d’ensemble' }] : [];
   })];
   guideSelect.replaceChildren(...stages.map((stage, index) => new Option(`${index + 1}. ${stage.label}`, index)));
-  const segments = stages.map(() => document.createElement('span'));
+  // Frise du parcours : une étape par pièce, un seul arrêt de tabulation, flèches pour passer de l'une à l'autre.
+  const segments = stages.map((stage, index) => {
+    const step = document.createElement('button');
+    step.type = 'button';
+    step.title = stage.label;
+    step.setAttribute('aria-label', `Étape ${index + 1} : ${stage.label}`);
+    step.addEventListener('click', () => navigateStage(index, true));
+    return step;
+  });
+  timeline.addEventListener('keydown', event => {
+    const from = segments.indexOf(document.activeElement);
+    const to = { ArrowRight: from + 1, ArrowLeft: from - 1, Home: 0, End: segments.length - 1 }[event.key];
+    if (from < 0 || to === undefined) return;
+    event.preventDefault();
+    event.stopPropagation();
+    segments[Math.max(0, Math.min(segments.length - 1, to))].focus();
+  });
   timeline.replaceChildren(...segments);
   let guidedIndex = -1;
   function syncGuidedControls() {
     let index = stages.length - 1;
     while (index && stages[index].progress > scrollProgress + 0.002) index--;
     displayRoom(index < 2 ? null : activeRoom, stages[index].label);
+    const next = stages[index + 1];
+    segments[index].style.setProperty('--fill', next ? Math.max(0, Math.min(1, (scrollProgress - stages[index].progress) / (next.progress - stages[index].progress))).toFixed(3) : 1);
     if (index === guidedIndex) return;
     guidedIndex = index;
     guideSelect.value = String(index);
-    guidedLabel.textContent = 'Parcours guidé';
+    guidedLabel.textContent = next ? `Ensuite : ${next.label}` : 'Fin du parcours';
     guidedCount.textContent = `${index + 1} / ${stages.length}`;
-    segments.forEach((segment, i) => { segment.classList.toggle('is-past', i < index); segment.classList.toggle('is-current', i === index); });
+    segments.forEach((segment, i) => { segment.classList.toggle('is-past', i < index); segment.classList.toggle('is-current', i === index); segment.tabIndex = i === index ? 0 : -1; if (i === index) segment.setAttribute('aria-current', 'step'); else segment.removeAttribute('aria-current'); });
     if (index === 0 && document.activeElement === guidedPrev) guidedNext.focus();
     guidedPrev.disabled = index === 0;
     if (index === stages.length - 1 && document.activeElement === guidedNext) guidedAction.focus();
@@ -2856,22 +3093,28 @@ window.startProjectViewer = () => {
     setMode('walk'); walkController.clearMovement();
     climb = {elapsed:0,lastStep:-1};
     stairsButton.dataset.progress='0.00';
-    guidedAnnouncement.textContent=`Montée vers l’étage : 16 marches${{ return: ', deux volées et un palier', quarter: ', quart tournant avec palier', winder: ', quart tournant balancé', helical: ' en hélice autour du poteau', straight: ' d’une seule volée' }[houseScene.stairType] || ''}.`;
+    guidedAnnouncement.textContent=`Montée vers l’étage : ${houseScene.stairSteps} marches${{ return: ', deux volées et un palier', quarter: ', quart tournant avec palier', winder: ', quart tournant balancé', helical: ' en hélice autour du poteau', straight: ' d’une seule volée' }[houseScene.stairType] || ''}.`;
   };
   function advanceStair(dt) {
     const pts=houseScene.stairPath, end=pts.length-1;
     climb.elapsed+=dt;
     const t=motion.matches?end:Math.min(end,climb.elapsed*3.6), i=Math.min(end-1,Math.floor(t)), f=t-i;
     stairsButton.dataset.progress=(t/end).toFixed(2);
-    const step=Math.min(16,Math.ceil(t/end*16));
-    if(step!==climb.lastStep){climb.lastStep=step;guidedAnnouncement.textContent=`Montée de l’escalier : marche ${step} sur 16${step===8&&['return','quarter'].includes(houseScene.stairType)?' · palier':''}.`;}
+    const count=houseScene.stairSteps, step=Math.min(count,Math.ceil(t/end*count));
+    if(step!==climb.lastStep){climb.lastStep=step;guidedAnnouncement.textContent=`Montée de l’escalier : marche ${step} sur ${count}${step===count/2&&['return','quarter'].includes(houseScene.stairType)?' · palier':''}.`;}
     const a=pts[i], b=pts[i+1], camera=houseScene.camera;
     camera.position.lerpVectors(a,b,f);
     camera.position.y=1.59+a.y+(b.y-a.y)*f*f*(3-2*f);
     const heading=Math.atan2(a.x-b.x,a.z-b.z);
     const diff=Math.atan2(Math.sin(heading-walkController.yaw),Math.cos(heading-walkController.yaw));
     walkController.yaw+=diff*(1-Math.exp(-dt*9)); walkController.pitch=-.13; walkController.updateCameraRotation();
-    if(t===end){walkController.start(pts[end],1);walkController.yaw=-Math.PI/2;walkController.updateCameraRotation();climb=null;guidedAnnouncement.textContent='Arrivée au palier de l’étage.';}
+    if(t===end){walkController.start(pts[end],houseScene.stairLevel);walkController.yaw=-Math.PI/2;walkController.updateCameraRotation();climb=null;guidedAnnouncement.textContent='Arrivée au palier de l’étage.';}
+  }
+  /** Œil à hauteur d'homme dans la maison, quel que soit l'étage. */
+  function eyeIndoors() {
+    const eye = houseScene.camera.position, level = LevelHeights.levelAt(HOUSE_DATA.config, eye.y);
+    return eye.y - LevelHeights.floorElevation(HOUSE_DATA.config, level) < 2.7
+      && (level === 0 || HOUSE_DATA.rooms.some(r => (Number(r.level) || 0) === level && roomContains(r, eye.x, eye.z)));
   }
   let slowTime = 0;
   function animate() {
@@ -2881,6 +3124,7 @@ window.startProjectViewer = () => {
     const dt = Math.min(0.1, (now - lastFrame) / 1000);
     lastFrame = now;
     if (!inVisit() && !tourRecording) return;
+    if (tourRecording?.offline || aiSequenceRun) return; // l'export pose lui-même chaque image
 
     // Garde-fou 60 FPS : repli automatique en qualité normale si < 45 FPS pendant 3 s (onglet visible)
     if (!tourRecording && !houseScene.ecoMode && houseScene.quality === 'high' && now > 5000 && document.visibilityState === 'visible' && document.hasFocus()) {
@@ -2899,7 +3143,9 @@ window.startProjectViewer = () => {
     }
 
     if (currentMode === 'walk') {
+      cameraBlend.restore(houseScene.camera);
       if(climb) advanceStair(dt); else walkController.update();
+      cameraBlend.apply(houseScene.camera, dt);
     } else if (!tourRecording && !pinnedView) {
       if (cinemaAutoPlay) {
         const paceDur = currentTourDuration();
@@ -2922,10 +3168,13 @@ window.startProjectViewer = () => {
       } else if (!motion.matches) {
         scrollTour.update(targetScrollProgress, { dt, smooth: true });
       }
+      cameraBlend.apply(houseScene.camera, dt);
     }
 
     // Plafonds seulement à hauteur d'homme : intérieur réaliste, maquette ouverte vue d'en haut
-    houseScene.setCeilingsVisible(pinnedView?.ceilings ?? (houseScene.camera.position.y < 2.7 && houseScene.elevationProgress >= 0.99));
+    houseScene.setCeilingsVisible(pinnedView?.ceilings ?? (eyeIndoors() && houseScene.elevationProgress >= 0.99));
+    // Entrer dans une pièce referme la vue éclatée : les étages reprennent leur place sous les pieds du visiteur
+    if (houseScene.explodedTarget && !pinnedView && (currentMode === 'walk' || (activeRoom && activeRoom !== explodedFrom))) toggleExploded();
 
     if (!radarPanel.hidden) minimap.update(activeRoom ? activeRoom.id : null);
     houseScene.render(dt);

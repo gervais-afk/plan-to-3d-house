@@ -20,7 +20,7 @@ const ScriptManifest = (() => {
       ...js(['icons', 'motion', 'levelHeights', 'facadeElements', 'siteVrd', 'houseDataCore', 'data', 'projectLoader']),
       'assets/vendor/pdf.min.js',
       // Métré, estimation et exports
-      ...js(['costEstimate', 'estimateDecisionSupport', 'xlsxExport', 'devisPdf', 'promoterAnalysis', 'habitability']),
+      ...js(['quantityLots', 'costEstimate', 'cabinetPrices', 'calculatorBridge', 'estimateDecisionSupport', 'xlsxExport', 'devisPdf', 'promoterAnalysis', 'habitability']),
       // Modules stratégiques
       ...js(['vectorization', 'dxfImport', 'ifcImport', 'structuralAnalysis', 'bimExport', 'bioclimaticAudit', 'bioclimaticAnalysis',
         'smartAnnotations', 'realtimeCollaboration', 'versionComparison', 'sketchRecognition', 'variantGenerator',
@@ -31,23 +31,23 @@ const ScriptManifest = (() => {
         'apsGenerator', 'apdDossier', 'variantComparator']),
       // Vue 3D temps réel et mobilier
       'assets/vendor/three/three.min.js',
-      ...js(['furniture2d', 'doorGeometry', 'architectCopilot', 'autoFurnish', 'editorLive3d', 'confirmDialog', 'editorGeometry', 'editorTour', 'editorDiagnostic', 'editorExport', 'editorSave', 'editorHistory', 'editorLoad', 'editorSpatial', 'editorDraw', 'editorPanelProject', 'editorPanelInspect', 'editorPanelLibrary', 'editorInput']),
+      ...js(['furniture2d', 'doorGeometry', 'architectCopilot', 'autoFurnish', 'editorLive3d', 'planGeometry', 'buildShowModel', 'buildShow', 'confirmDialog', 'editorGeometry', 'editorTour', 'editorDiagnostic', 'editorLoad', 'editorExport', 'editorSave', 'editorHistory', 'editorSpatial', 'editorDraw', 'editorPanelProject', 'editorPanelInspect', 'editorPanelLibrary', 'editorInput']),
       // Éditeur puis ses extensions (elles s'appuient sur window.EditorAPI)
-      ...js(['editor', 'planCleanup', 'aiTopology', 'planProposalReview', 'editorAI', 'editorEstimate', 'editorStudioTools',
+      ...js(['editor', 'planCleanup', 'aiTopology', 'planCorrection', 'planProposalReview', 'editorAI', 'editorEstimate', 'editorStudioTools',
         'editorAdvanced', 'editorPremium'])
     ],
     // Chargés en `defer` après l'analyse de la page.
     editorDeferred: js(['commandPalette', 'assistantActions', 'assistantMarkdown', 'assistantVoice', 'assistantFlows', 'assistantPipeline', 'assistantCatalog', 'aiAssistant']),
 
-    visitCommon: js(['motion', 'levelHeights', 'facadeElements', 'siteVrd', 'houseDataCore', 'viewOrder', 'deliverableGate', 'plateOverlay', 'costEstimate', 'xlsxExport', 'devisPdf',
+    visitCommon: js(['motion', 'levelHeights', 'facadeElements', 'siteVrd', 'houseDataCore', 'viewOrder', 'deliverableGate', 'plateOverlay', 'quantityLots', 'costEstimate', 'xlsxExport', 'devisPdf',
       'technicalDrawings', 'variantComparator', 'pdfIdentity', 'deliverableChecklist', 'apdDossier', 'meetingMode', 'bioclimaticAudit',
       'validationPvPdf', 'confirmDialog', 'sharePack']),
     cover: js(['coverImage', 'home']),
     three: ['assets/vendor/three/three.min.js'],
     // Facultatifs : la visite reste utilisable si l'un d'eux manque.
     threeExtras: ['GLTFLoader.js', 'RGBELoader.js', 'RoomEnvironment.js'].map(name => `assets/vendor/three/${name}`),
-    viewer: js(['icons', 'data', 'projectLoader', 'doorGeometry', 'scene', 'variantState', 'solarStudy', 'realism', 'assets', 'presentationPlan',
-      'renderStudio', 'aiSequence', 'scrollTour', 'walkController', 'minimap', 'clientFinishes', 'solarOptions', 'clientTools',
+    viewer: js(['icons', 'data', 'projectLoader', 'doorGeometry', 'planGeometry', 'scene', 'variantState', 'solarStudy', 'realism', 'assets', 'presentationPlan',
+      'renderStudio', 'aiSequence', 'filmExport', 'scrollTour', 'walkController', 'minimap', 'clientFinishes', 'solarOptions', 'clientTools',
       'clientVariants', 'clientDecisions', 'clientFeedback', 'woodGrain', 'clientBrochure', 'sheetClassifier', 'planBook', 'aiPrompt',
       'fidelityCheck', 'gateReviewUI', 'aiStudioSuite', 'app', 'presentMode'])
   };
@@ -66,7 +66,10 @@ const ScriptManifest = (() => {
     'js/motion.js': ['Icons'],
     'js/deliverableGate.js': ['FidelityCheck'],
     'js/pdfIdentity.js': ['WoodGrain'],
-    'js/planBook.js': ['AiPrompt', 'FidelityCheck', 'DeliverableGate', 'THREE'],
+    // Le devis se charge avec les métrés ; la charte des PDF n'est lue qu'au moment d'exporter
+    'js/devisPdf.js': ['PdfIdentity'],
+    'js/technicalDrawings.js': ['PdfIdentity'],
+    'js/planBook.js': ['FidelityCheck', 'DeliverableGate', 'THREE'],
     'js/presentationPlan.js': ['RenderStudio'],
     'js/clientBrochurePremium.js': ['AiPrompt', 'DeliverableGate'],
     'js/clientBrochure.js': ['AiPrompt'],

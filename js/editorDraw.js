@@ -414,13 +414,13 @@ const EditorDraw = (() => {
       draw();
     }
 
-    function focusWorldPoint(x, z, targetScale = 95) {
+    function focusWorldPoint(x, z, targetScale = 95, coveredRight = 0) {
       if (!Number.isFinite(x) || !Number.isFinite(z)) return;
       const rect = canvas.getBoundingClientRect();
       const scale = Math.max(S.view.scale, Number(targetScale) || 95);
       S.view.scale = Math.min(240, Math.max(12, scale));
-      S.view.x = rect.width / 2 - x * S.view.scale;
-      S.view.y = rect.height / 2 - z * S.view.scale;
+      S.view.ox = (rect.width - coveredRight) / 2 - x * S.view.scale;
+      S.view.oy = rect.height / 2 - z * S.view.scale;
       S.reviewFocus = { x, z };
       draw();
     }
@@ -468,6 +468,21 @@ const EditorDraw = (() => {
         ctx.moveTo(a.x, a.y);
         ctx.lineTo(b.x, b.y);
         ctx.stroke();
+        const L = Math.hypot(w.to[0] - w.from[0], w.to[1] - w.from[1]) || 1;
+        (w.openings || []).forEach(o => {
+          const at = t => [a.x + (b.x - a.x) * t / L, a.y + (b.y - a.y) * t / L];
+          const width = ctx.lineWidth;
+          ctx.lineCap = 'butt';
+          [['#ffffff', width], [(COLORS[o.color] || COLORS.green).stroke, Math.max(2, width * 0.35)]].forEach(([color, w2]) => {
+            ctx.strokeStyle = color;
+            ctx.lineWidth = w2;
+            ctx.beginPath();
+            ctx.moveTo(...at(o.at - o.w / 2));
+            ctx.lineTo(...at(o.at + o.w / 2));
+            ctx.stroke();
+          });
+          ctx.lineWidth = width;
+        });
       });
       ctx.globalAlpha = 1;
       (ov.markers || []).forEach(m => {

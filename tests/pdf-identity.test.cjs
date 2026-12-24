@@ -163,7 +163,7 @@ test('PdfIdentity.drawCartouche : masque toute case vide, resserre la hauteur et
   assert.equal(spyFull.placedImages[0].fmt, 'PNG');
 });
 
-test('APS : palette agence (#1d2620 / #b78a3c / #f4f2eb), cartouche resserré, pas de date inventée', async () => {
+test('APS : palette agence (#1d2620 / #b78a3c / #f4f2eb), identification sans invention, pas de date inventée', async () => {
   const spy = spyJsPDF();
   const data = `data:image/jpeg;base64,${fs.readFileSync('projects/residence-verandas/generated/images/perspective-01.jpg').toString('base64')}`;
   await APSGenerator.generateAPS(verandas, null, null, {
@@ -177,12 +177,11 @@ test('APS : palette agence (#1d2620 / #b78a3c / #f4f2eb), cartouche resserré, p
   assert.ok(spy.fills.has('#f4f2eb'), 'papier lin agence manquant');
   assert.ok(!spy.fills.has('#e94560'), 'ancien accent corail #e94560 encore présent');
   assert.ok(!spy.fills.has('#1a1a2e'), 'ancien marine #1a1a2e encore présent');
-  assert.ok(all.includes('CARTOUCHE'));
   assert.ok(all.includes('APS-00'));
-  assert.ok(all.includes('PROJET'));
-  assert.ok(all.includes('DOCUMENT'));
-  assert.ok(!all.includes('MAÎTRE D\'OUVRAGE'), 'champ client vide masqué du cartouche');
-  assert.ok(!all.includes('AGENCE / MAÎTRE D\'ŒUVRE'), 'champ agence vide masqué du cartouche');
+  assert.ok(all.includes('AVANT-PROJET SOMMAIRE'));
+  const cover = all.slice(0, all.indexOf('Identification'));
+  assert.ok(!/MAÎTRE D[’']OUVRAGE|MAÎTRE D[’']ŒUVRE/.test(cover), 'champs vides masqués de la couverture');
+  assert.equal(spy.written.filter(line => line === 'À compléter').length, 5, 'à l’intérieur, un champ inconnu reste à compléter : client, lieu, maître d’œuvre, phase, date');
   assert.ok(all.includes('Perspective de l\'architecte'));
   const content = APSGenerator.buildContent(verandas);
   assert.equal(content.date, '', 'aucune date d’émission inventée quand non fournie');
@@ -247,7 +246,7 @@ test('PlanBook : info() sans valeurs inventées, couverture A3 conservée + cart
   );
   const a3Text = spyA3.written.join('\n');
   assert.ok(spyA3.fills.has('#1d2620'), 'panneau vert nuit A3 conservé');
-  assert.ok(a3Text.includes('CARTOUCHE'));
+  assert.ok(a3Text.includes('CAHIER DE PLANS'));
   assert.ok(a3Text.includes('PL-00'));
   assert.ok(!a3Text.includes('INDICE'), 'aucune case INDICE vide sur la couverture A3');
   assert.ok(!a3Text.includes('PHASE'), 'aucune case PHASE vide sur la couverture A3');
@@ -262,11 +261,10 @@ test('PlanBook : info() sans valeurs inventées, couverture A3 conservée + cart
     cabinet: { name: 'Atelier Kama', architect: 'L. Kama', logoData: TINY_PNG }
   });
   const catText = spyCat.written.join('\n');
-  assert.ok(spyCat.fills.has('#f4f2eb'), 'cartel lin du catalogue conservé');
-  assert.ok(spyCat.fills.has('#202a23'), 'cartouche commun agence présent sur le catalogue');
-  assert.ok(catText.includes('CARTOUCHE'));
+  assert.ok(spyCat.fills.has('#1d2620'), 'même couverture vert nuit que les autres livrables');
+  assert.ok(catText.includes('CATALOGUE'));
   assert.ok(catText.includes('CAT-00'));
-  assert.ok(catText.includes('AGENCE / MAÎTRE D\'ŒUVRE'));
+  assert.match(catText, /MAÎTRE D[’']ŒUVRE/);
   assert.ok(catText.includes('Atelier Kama — L. Kama'));
   assert.ok(catText.includes('Perspective de l\'architecte'));
   assert.ok(!catText.includes(String(new Date().getFullYear())), 'aucune année inventée par new Date()');

@@ -4,6 +4,58 @@
  * avec ralentissement contemplatif dans chaque pièce (room-dwell) et amortissement exponentiel.
  */
 
+/**
+ * Raccord sans saut entre deux façons de piloter la caméra (parcours guidé, visite libre, vue figée).
+ * Le mode actif continue de calculer sa pose ; pendant le raccord, l'image part de la pose affichée au
+ * moment du changement et rejoint cette pose, même si elle bouge encore.
+ */
+class CameraBlend {
+  constructor() {
+    this.active = false;
+    this._from = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), fov: 45 };
+    this._goal = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), fov: 45 };
+  }
+
+  begin(camera) {
+    this._read(camera, this._from);
+    this.active = true;
+    this._hasGoal = false;
+    this._elapsed = 0;
+  }
+
+  cancel() { this.active = false; }
+
+  /** Rend à la caméra sa vraie pose avant que le mode actif ne la fasse avancer (la marche est incrémentale). */
+  restore(camera) {
+    if (this.active && this._hasGoal) this._write(camera, this._goal);
+  }
+
+  apply(camera, dt) {
+    if (!this.active) return;
+    this._read(camera, this._goal);
+    // Durée selon la distance au premier cadre : bref dans une pièce, plus ample depuis la vue aérienne.
+    if (!this._hasGoal) this._duration = Math.max(0.7, Math.min(1.8, 0.6 + this._from.pos.distanceTo(this._goal.pos) * 0.07));
+    this._hasGoal = true;
+    this._elapsed += Math.min(0.1, Math.max(0, dt));
+    const u = this._elapsed / this._duration;
+    if (u >= 1) { this.active = false; return; }
+    const k = u * u * u * (u * (6 * u - 15) + 10); // vitesse et accélération nulles aux deux bouts
+    camera.position.lerpVectors(this._from.pos, this._goal.pos, k);
+    camera.quaternion.copy(this._from.quat).slerp(this._goal.quat, k);
+    camera.fov = this._from.fov + (this._goal.fov - this._from.fov) * k;
+    camera.updateProjectionMatrix();
+  }
+
+  _read(camera, pose) { pose.pos.copy(camera.position); pose.quat.copy(camera.quaternion); pose.fov = camera.fov; }
+  _write(camera, pose) {
+    camera.position.copy(pose.pos); camera.quaternion.copy(pose.quat);
+    camera.fov = pose.fov; camera.updateProjectionMatrix();
+  }
+}
+
+/** Avance du regard dans le sens du parcours : durée anticipée (s) et plafond (part du trajet). */
+const LOOK_AHEAD = { seconds: 0.45, max: 0.02 };
+
 class ScrollTour {
   constructor(sceneController, onRoomChangeCallback) {
     this.houseScene = sceneController;
@@ -25,6 +77,8 @@ class ScrollTour {
     this._smoothLook = new THREE.Vector3();
     this._smoothFov = 45;
     this._hasSmooth = false;
+    this._speed = 0; // vitesse lissée le long de la spline, en part du trajet par seconde
+    this._lastP = 0;
 
     this.initCurves();
   }
@@ -148,7 +202,13 @@ class ScrollTour {
 
     if (smooth && dt > 0 && this._hasSmooth) {
       const lambda = this.getPaceConfig().damping;
-      const alpha = 1 - Math.exp(-lambda * dt);
+      // Un onglet resté en arrière-plan rend un dt énorme : borné, la caméra reprend au lieu de sauter.
+      const step = Math.min(dt, 0.1);
+      const alpha = 1 - Math.exp(-lambda * step);
+      // Le regard précède le corps dans les virages ; à l'arrêt l'avance s'annule et la pose finale reste exacte.
+      this._speed += ((p - this._lastP) / step - this._speed) * alpha;
+      const lead = Math.max(-LOOK_AHEAD.max, Math.min(LOOK_AHEAD.max, this._speed * LOOK_AHEAD.seconds));
+      if (Math.abs(lead) > 1e-5) this.lookCurve.getPoint(Math.max(0, Math.min(1, p + lead)), look);
       this._smoothPos.lerp(pos, alpha);
       this._smoothLook.lerp(look, alpha);
       this._smoothFov += (fov - this._smoothFov) * alpha;
@@ -157,7 +217,9 @@ class ScrollTour {
       this._smoothLook.copy(look);
       this._smoothFov = fov;
       this._hasSmooth = true;
+      this._speed = 0;
     }
+    this._lastP = p;
 
     this.houseScene.camera.position.copy(this._smoothPos);
     this.houseScene.camera.lookAt(this._smoothLook);
@@ -210,3 +272,4 @@ class ScrollTour {
 }
 
 window.ScrollTour = ScrollTour;
+window.CameraBlend = CameraBlend;

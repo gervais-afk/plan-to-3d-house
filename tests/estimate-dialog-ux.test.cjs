@@ -69,7 +69,8 @@ test('Le delta de scénario est un bloc lisible, coloré par état et contenu vi
 });
 
 test('Le montant du bordereau garde FCFA avec le chiffre et le menu export s’ancre dans le viewport', () => {
-  assert.match(estimateJs, /<strong class="tabular">\$\{fmt\(item\.cost\)\}<\/strong>/);
+  assert.match(estimateJs, /h\('strong', \{ class: 'tabular' \}, fmt\(item\.cost\)\)/);
+  assert.doesNotMatch(estimateJs, /innerHTML/);
   assert.match(editorCss, /\.ed-est-materials li > strong\.tabular\s*\{[^}]*white-space:\s*nowrap/s);
   assert.match(editorCss, /\.ed-menu-right \.ed-menu-panel\s*\{[^}]*position:\s*fixed/s);
   assert.match(editorCss, /inset-inline:\s*12px/);

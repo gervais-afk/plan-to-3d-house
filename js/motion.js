@@ -40,6 +40,27 @@ const Motion = (() => {
       replay(element, 't-pop');
     });
   }
-  return { swap, success, error, pop };
+  const counters = new WeakMap();
+  /**
+   * Fait défiler un nombre jusqu'à sa nouvelle valeur. Repart de la valeur affichée et annule l'animation
+   * précédente ; immédiat en mouvement réduit, onglet caché ou premier affichage.
+   */
+  function count(element, value, format = String) {
+    if (!element) return;
+    const state = counters.get(element) || { shown: null, frame: 0 };
+    counters.set(element, state);
+    cancelAnimationFrame(state.frame);
+    const put = shown => { state.shown = shown; element.textContent = format(shown); };
+    const from = state.shown;
+    if (from === null || from === value || document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches) { put(value); return; }
+    const start = performance.now(), duration = 440; // --dur-4
+    const step = now => {
+      const t = Math.min(1, Math.max(0, (now - start) / duration));
+      put(t < 1 ? from + (value - from) * (1 - (1 - t) ** 3) : value);
+      if (t < 1) state.frame = requestAnimationFrame(step);
+    };
+    state.frame = requestAnimationFrame(step);
+  }
+  return { swap, success, error, pop, count };
 })();
 window.Motion = Motion;

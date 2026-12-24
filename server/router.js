@@ -1,6 +1,7 @@
 // Table des routes de l'API. L'ordre compte : la première route qui correspond traite la requête.
 // Chaque route : `method` (facultatif), puis `path` (égalité), `prefix` (début) ou `pattern` (expression régulière).
 const { readBody, sendJson } = require('./http');
+const { log } = require('./log');
 const { presentationApi, clientFeedback, clientDecisions } = require('./routes/client');
 const { listProjects, cabinetApi, cabinetLogoApi, cabinetMercurialeApi, saveProject, projectDraftApi, compareProjectsApi,
   planchesApi, revisionsApi, variantsApi } = require('./routes/projects');
@@ -12,7 +13,8 @@ const { documentSafetyApi } = require('./routes/documents');
 const { saveRender, galleryFlags, saveGenerated, galleryMedia, listPanoramas, savePanorama } = require('./routes/gallery');
 const { renderProjectVideo, saveVideo, saveSequenceFrame, saveSequenceManifest } = require('./routes/projectVideo');
 const { videoQuote, submitVideo, videoStatus } = require('./routes/aiVideo');
-const { depthVideoQuote, submitDepthVideo, depthVideoStatus } = require('./routes/depthVideo');
+const { listSequences, assembleFilm } = require('./routes/film');
+const { depthVideoQuote, submitDepthVideo, depthVideoStatus, cancelDepthVideo } = require('./routes/depthVideo');
 
 const projectRoute = name => new RegExp(`^/api/projects/[^/]+/${name}$`);
 
@@ -55,11 +57,14 @@ const routes = [
   { method: 'POST', path: '/api/render-video', handle: c => renderProjectVideo(c.req, c.res, c.url) },
   { method: 'POST', path: '/api/save-sequence-frame', handle: c => saveSequenceFrame(c.req, c.res, c.url) },
   { method: 'POST', path: '/api/save-sequence-manifest', handle: c => saveSequenceManifest(c.req, c.res, c.url) },
+  { method: 'GET', path: '/api/sequences', handle: c => listSequences(c.res, c.url) },
+  { method: 'POST', path: '/api/assemble-film', handle: c => readBody(c.req, c.res, 4 * 1024, body => assembleFilm(c.res, c.url, body)) },
   // Relais vidéo vers vidéo guidé par la profondeur (fal.ai) : devis, envoi d'un segment, suivi.
   { method: 'GET', path: '/api/sequence-depth-video/quote', handle: c => depthVideoQuote(c.res, c.url) },
   { method: 'POST', path: '/api/sequence-depth-video', handle: c => readBody(c.req, c.res, 4 * 1024, body =>
     submitDepthVideo(c.req, c.res, c.url, body).catch(error => sendJson(c.res, 502, { error: error.message }))) },
   { method: 'GET', path: '/api/sequence-depth-video', handle: c => depthVideoStatus(c.res, c.url).catch(error => sendJson(c.res, 502, { error: error.message })) },
+  { method: 'DELETE', path: '/api/sequence-depth-video', handle: c => cancelDepthVideo(c.res, c.url).catch(error => sendJson(c.res, 502, { error: error.message })) },
   { method: 'GET', path: '/api/gallery/media', handle: c => galleryMedia(c.res, c.url, c.access) },
 
   // Projets : /api/projects/<slug>/…
@@ -89,7 +94,13 @@ function matches(route, method, urlPath) {
 function dispatch(context) {
   const route = routes.find(r => matches(r, context.req.method, context.urlPath));
   if (!route) return false;
-  route.handle(context);
+  // Une erreur imprévue, immédiate ou différée, répond 500 au lieu d'arrêter tout l'atelier.
+  const failed = error => {
+    log('error', 'route', { path: context.urlPath, message: error?.message, stack: error?.stack });
+    if (context.res.headersSent) context.res.destroy();
+    else sendJson(context.res, 500, { error: 'Le serveur n’a pas pu terminer la demande.' });
+  };
+  try { Promise.resolve(route.handle(context)).catch(failed); } catch (error) { failed(error); }
   return true;
 }
 

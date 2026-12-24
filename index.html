@@ -52,6 +52,7 @@
   </aside>
   <button id="comparison-divider" type="button" role="separator" tabindex="0" aria-label="Redimensionner les vues Plan 2D source et Maquette 3D" aria-orientation="vertical" aria-valuemin="30" aria-valuemax="70" aria-valuenow="50" hidden><span aria-hidden="true">↔</span></button>
   <p id="viewer-error" class="viewer-error" role="alert" hidden>La vue 3D ne peut pas démarrer. Vérifiez la connexion et la prise en charge de WebGL, puis <a href="">réessayez</a>.</p>
+  <p id="viewer-paused" class="viewer-error" role="status" hidden>La carte graphique a interrompu l’affichage 3D. Reprise en cours… <span hidden>Si rien ne revient, <a href="">rechargez la visite</a>.</span></p>
   <noscript><p class="viewer-error">Activez JavaScript pour ouvrir la visite 3D.</p></noscript>
 
   <!-- Fondu IA facultatif à l'arrêt sur une pièce photoréalisée -->
@@ -191,7 +192,7 @@
               <span id="client-pdf-status" role="status"></span>
               <div class="book-tools">
                 <button type="button" id="book-open" class="btn-toggle btn-small"><svg class="i" aria-hidden="true"><use href="#i-book"></use></svg> Composer le cahier A3</button>
-                <button type="button" id="catalog-pdf" class="btn-toggle btn-small"><svg class="i" aria-hidden="true"><use href="#i-gallery"></use></svg> Catalogue des intérieurs (PDF)</button>
+                <button type="button" id="catalog-pdf" class="btn-toggle btn-small"><svg class="i" aria-hidden="true"><use href="#i-gallery"></use></svg> Catalogue d’images (PDF)</button>
                 <span id="book-status" role="status"></span>
               </div>
             </fieldset>
@@ -310,7 +311,7 @@
         <div class="dock-context">
           <div class="dock-meta"><span class="guided-kicker" id="guided-step">Parcours guidé</span><span id="guided-count">—</span></div>
           <div class="room-meta-row"><h2 id="hud-room-name" class="room-name">Plan d’architecte 2D</h2><span id="hud-room-surface" class="room-surface"></span></div>
-          <div id="guided-timeline" class="guided-timeline" aria-hidden="true"></div>
+          <div id="guided-timeline" class="guided-timeline" role="group" aria-label="Étapes de la visite"></div>
           <p id="hud-room-desc" class="sr-only"></p>
           <span class="sr-only">Élévation <span id="hud-elevation-percent">0%</span> · HSP <span id="hud-wall-height">—</span></span>
           <span id="guided-announcement" class="sr-only" role="status"></span>
@@ -321,7 +322,7 @@
           <button type="button" id="guided-next" class="btn-toggle dock-arrow" aria-label="Étape suivante">→</button>
         </div>
         <button type="button" id="guided-action" class="btn-toggle guided-next">Démarrer la visite</button>
-        <details id="cockpit-tools" hidden><summary>Atlas de visite</summary><div><button type="button" data-atlas="plans">Cahier de plans</button><button type="button" data-atlas="photos">Perspectives HD</button><button type="button" data-atlas="estimate">Estimation &amp; devis</button><button type="button" data-atlas="renders">Studio de rendus IA</button></div><section id="atlas-estimate" hidden aria-labelledby="atlas-estimate-title"><h3 id="atlas-estimate-title">Métré &amp; estimation indicative</h3><label>Standing <select id="atlas-standing"><option value="moyen">Moyen standing</option><option value="haut">Haut standing</option></select></label><div id="atlas-estimate-data" aria-live="polite"></div><button type="button" id="atlas-bqe">Télécharger le BQE · CSV</button><button type="button" id="atlas-bqe-xlsx">Télécharger le BQE · Excel (.xlsx)</button><button type="button" id="atlas-bqe-pdf">Télécharger le devis estimatif · PDF</button><small>Ordres de grandeur indicatifs au Cameroun, en FCFA ; prix à confirmer auprès des entreprises. Ce document n’est pas un devis contractuel.</small></section></details>
+        <details id="cockpit-tools" hidden><summary>Atlas de visite</summary><div><button type="button" data-atlas="plans">Cahier de plans</button><button type="button" data-atlas="photos">Perspectives HD</button><button type="button" data-atlas="estimate">Estimation &amp; devis</button><button type="button" data-atlas="renders">Studio de rendus IA</button></div><section id="atlas-estimate" hidden aria-labelledby="atlas-estimate-title"><h3 id="atlas-estimate-title">Métré &amp; estimation indicative</h3><label>Standing <select id="atlas-standing"><option value="moyen">Moyen standing</option><option value="haut">Haut standing</option></select></label><div id="atlas-estimate-data" aria-live="polite"></div><button type="button" id="atlas-bqe">Télécharger le BQE · CSV</button><button type="button" id="atlas-bqe-xlsx">Télécharger le BQE · Excel (.xlsx)</button><button type="button" id="atlas-bqe-pdf">Télécharger le devis client · PDF</button><button type="button" id="atlas-metre-pdf">Télécharger le métré entreprises · PDF</button><small>Ordres de grandeur indicatifs au Cameroun, en FCFA ; prix à confirmer auprès des entreprises. Ce document n’est pas un devis contractuel.</small></section></details>
         <div class="dock-shortcuts">
           <button type="button" class="btn-toggle" id="take-stairs" hidden>Prendre l’escalier</button>
           <select id="visit-level" class="btn-toggle" aria-label="Niveau de la maquette" hidden><option value="all">Vue d’ensemble</option><option value="0">Rez-de-chaussée</option><option value="1">Étage</option></select>
@@ -393,7 +394,7 @@
       </section>
       <section class="book-block" aria-labelledby="book-images-title">
         <h3 id="book-images-title"><span>2</span> Images d’ambiance <small id="book-images-count"></small></h3>
-        <p class="book-note">Cliquez une image pour l’ajouter au cahier ou l’en retirer. Sans sélection, les quatre premières vues sont reprises.</p>
+        <p class="book-note">Cliquez une image pour l’ajouter au cahier ou l’en retirer. Sans sélection, jusqu’à quatre vues de la maquette 3D sont reprises.</p>
         <div id="book-images" class="book-images" role="group" aria-labelledby="book-images-title"></div>
       </section>
       <section class="book-block" aria-labelledby="book-annex-title">
