@@ -31,7 +31,7 @@ const ScriptManifest = (() => {
         'apsGenerator', 'apdDossier', 'variantComparator']),
       // Vue 3D temps réel et mobilier
       'assets/vendor/three/three.min.js',
-      ...js(['furniture2d', 'doorGeometry', 'architectCopilot', 'autoFurnish', 'editorLive3d', 'confirmDialog', 'editorGeometry', 'editorTour', 'editorDiagnostic', 'editorLoad', 'editorExport', 'editorSave', 'editorHistory', 'editorSpatial', 'editorDraw', 'editorPanelProject', 'editorPanelInspect', 'editorPanelLibrary', 'editorInput']),
+      ...js(['furniture2d', 'doorGeometry', 'architectCopilot', 'autoFurnish', 'editorLive3d', 'planGeometry', 'buildShowModel', 'buildShow', 'confirmDialog', 'editorGeometry', 'editorTour', 'editorDiagnostic', 'editorLoad', 'editorExport', 'editorSave', 'editorHistory', 'editorSpatial', 'editorDraw', 'editorPanelProject', 'editorPanelInspect', 'editorPanelLibrary', 'editorInput']),
       // Éditeur puis ses extensions (elles s'appuient sur window.EditorAPI)
       ...js(['editor', 'planCleanup', 'aiTopology', 'planCorrection', 'planProposalReview', 'editorAI', 'editorEstimate', 'editorStudioTools',
         'editorAdvanced', 'editorPremium'])

@@ -716,6 +716,17 @@
     }
     await downloadEstimatePdf('exportPDF', 'Devis client PDF');
   }
+  /** Plein écran : la maison se construit pendant que le budget monte (js/buildShow.js). */
+  function presentToClient() {
+    const e = C.estimate(project(), E.S.p.estimate);
+    if (!(e.reference > 0)) { E.toast('Tracez d’abord des pièces pour présenter le budget.', true); return; }
+    const tax = typeof PdfIdentity === 'undefined' ? null : PdfIdentity.vatAmounts(e);
+    BuildShow.open({ project: { ...project(), exterior: E.S.p.exterior }, estimate: e, tax, name: E.S.p.meta?.name || 'Projet' });
+  }
+  if ($('est-present')) {
+    if (window.Icons) Icons.label($('est-present'), 'present', 'Présenter au client');
+    $('est-present').onclick = presentToClient;
+  }
   if ($('est-devis-pdf')) $('est-devis-pdf').onclick = () => { void downloadClientQuote(); };
   if ($('est-metre-pdf')) $('est-metre-pdf').onclick = () => { void downloadEstimatePdf('exportMetrePDF', 'Métré entreprises PDF'); };
   if ($('est-promoter-pdf')) $('est-promoter-pdf').onclick = () => { void downloadPromoterPdf(); };
