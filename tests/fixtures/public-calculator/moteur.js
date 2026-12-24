@@ -85,6 +85,8 @@
     land: { peripherie: 'peri', centre: 'central' }
   };
 
+  var MAX_NIV = 4;
+
   function own(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
   function cityById(id) { for (var i = 0; i < CITIES.length; i++) if (CITIES[i].id === id) return CITIES[i]; return CITIES[0]; }
   function standingOf(profile, id) { var s = PROFILES[profile].standings; for (var i = 0; i < s.length; i++) if (s[i].id === id) return s[i]; return null; }
@@ -111,6 +113,9 @@
     if (S <= 400) return [12, 16];
     return [16, 22];
   }
+  /* Niveaux hors sol : 1 = plain-pied … 4 = R+3. Le sous-sol n'a pas de prix ici : il est à chiffrer après étude du sol. */
+  function normalizeNiv(v) { var n = Math.round(Number(v)); return n >= 1 ? Math.min(MAX_NIV, n) : 1; }
+  function levelsLabel(st) { return (st.niv > 1 ? 'R+' + (st.niv - 1) : 'plain-pied') + (st.ss ? ' avec sous-sol' : ''); }
   function toEUR(xaf) { return Math.round((Number(xaf) || 0) / EUR_PARITY_XAF); }
 
   /* roofMode : 'incluse' (défaut) = la toiture est un repère déjà compris dans le prix au m²,
@@ -156,6 +161,6 @@
     EUR_PARITY_XAF: EUR_PARITY_XAF, LEAD_MIN_AREA: LEAD_MIN_AREA, LEAD_MAX_AREA: LEAD_MAX_AREA,
     PROFILES: PROFILES, CITIES: CITIES, ROOFS: ROOFS, LANDS: LANDS, ALIASES: ALIASES,
     cityById: cityById, standingOf: standingOf, normalizeId: normalizeId, unitPrice: unitPrice,
-    durationOf: durationOf, toEUR: toEUR, compute: compute, leadAccepted: leadAccepted, fmt: fmt
+    durationOf: durationOf, normalizeNiv: normalizeNiv, levelsLabel: levelsLabel, toEUR: toEUR, compute: compute, leadAccepted: leadAccepted, fmt: fmt
   };
 });

@@ -88,7 +88,7 @@ test('Toiture : repère déjà compris dans le prix au m², jamais ajouté au to
 test('Lien d’un prospect : bornes, valeurs inconnues et réglages enregistrables', () => {
   const r = Bridge.parseLink(`Bonjour, voici mon estimation ${linkOf(state({ standing: 'tres', city: 'buea', roof: 'prelaque', land: 'central', larea: 500 }))} merci`);
   assert.deepEqual([r.settings.standing, r.settings.city, r.settings.roofType, r.settings.landZone, r.settings.plotArea], ['tres-haut', 'buea', 'prelaquee', 'centre', 500]);
-  assert.deepEqual(r.surfaces, { habitable: 110, annexes: 15, levels: 1 });
+  assert.deepEqual(r.surfaces, { habitable: 110, annexes: 15, levels: 1, basement: false });
   assert.ok(estimateSettingsValid(C.settings(r.settings)));
   const odd = Bridge.parseLink('https://x.test/?profile=lefisk&hab=9e9&city=__proto__&standing=zzz&tva=1');
   assert.equal(odd.surfaces.habitable, 2000);
@@ -98,6 +98,22 @@ test('Lien d’un prospect : bornes, valeurs inconnues et réglages enregistrabl
   assert.throws(() => Bridge.parseLink('?profile=toString&hab=10'), /inconnue/);
   const back = Bridge.parseLink(Bridge.buildLink(C.settings(r.settings), r.surfaces));
   assert.deepEqual(back.settings, r.settings);
+});
+
+test('Étages et sous-sol : même total des deux côtés, sous-sol signalé et jamais chiffré', () => {
+  for (const niv of [1, 2, 3, 4]) {
+    const st = state({ hab: 320, niv });
+    near(Public.compute(st).total, studioCentral(st), `niveaux ${niv}`);
+    const link = `${linkOf(st)}&ss=1`, r = Bridge.parseLink(link);
+    assert.deepEqual([r.surfaces.levels, r.surfaces.basement], [niv, true]);
+    assert.match(r.warnings.join(' '), /sous-sol/);
+    assert.deepEqual(Bridge.parseLink(Bridge.buildLink(C.settings(r.settings), r.surfaces)).surfaces, r.surfaces);
+    assert.equal(Public.compute({ ...st, ss: true }).total, Public.compute(st).total);
+  }
+  assert.deepEqual([null, '', 'abc', '-3', '9', '3'].map(Public.normalizeNiv), [1, 1, 1, 1, 4, 3]);
+  assert.deepEqual([null, '', 'abc', '-3', '9', '3'].map(niv => Bridge.parseLink(`?profile=lefisk&hab=100&niv=${niv}`).surfaces.levels), [1, 1, 1, 1, 4, 3]);
+  assert.equal(Public.levelsLabel({ niv: 3, ss: true }), 'R+2 avec sous-sol');
+  assert.equal(Public.levelsLabel({ niv: 1, ss: false }), 'plain-pied');
 });
 
 test('Le serveur accepte les réglages complets de l’estimation et refuse les clés inconnues', () => {

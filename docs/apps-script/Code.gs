@@ -11,7 +11,7 @@
  * Tests : tests/apps-script-leads.test.cjs
  */
 const NOTIFY_EMAIL = ''; // adresse qui reçoit les alertes ; vide = aucun e-mail
-const MAX_PER_HOUR = 20;
+const MAX_PER_HOUR = 30;
 const MAX_EMAILS_PER_DAY = 30;
 const EXPECTED_SOURCE = 'archicam-calculateur-fcfa-v2';
 const SITES = ['https://calculateur.archicam-ai.com/', 'https://archicam-calculateur.netlify.app/'];
@@ -121,7 +121,7 @@ function lireDemande(data) {
     standing: texte(p.standing, 20),
     hab: nombre(p.hab, 1e6),
     ann: nombre(p.ann, 1e6),
-    niveaux: Number(p.niv) === 2 ? 'R+1' : 'Plain-pied',
+    niveaux: (['Plain-pied', 'R+1', 'R+2', 'R+3'][Number(p.niv) - 1] || 'Plain-pied') + (p.ss === true ? ' + sous-sol (à chiffrer)' : ''),
     tva: p.tva === true ? 'Oui (19,25 %)' : 'Non',
     total: nombre(est.total, 1e12),
     low: nombre(est.low, 1e12),

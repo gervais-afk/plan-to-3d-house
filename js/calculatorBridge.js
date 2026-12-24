@@ -43,7 +43,10 @@ const CalculatorBridge = (() => {
     return Number.isFinite(n) ? Math.min(max, Math.max(0, n)) : 0;
   };
 
-  /** @returns {{ settings: object, surfaces: {habitable:number, annexes:number, levels:number}, warnings: string[] }} */
+  /** Niveaux hors sol : 1 = plain-pied … 4 = R+3, le maximum du calculateur public. */
+  const levelCount = raw => Math.min(4, Math.max(1, Math.round(Number(raw)) || 1));
+
+  /** @returns {{ settings: object, surfaces: {habitable:number, annexes:number, levels:number, basement:boolean}, warnings: string[] }} */
   function parseLink(link) {
     const text = String(link || '').trim();
     const start = text.indexOf('?');
@@ -71,7 +74,9 @@ const CalculatorBridge = (() => {
     const vat = q.get('tva') === '1';
     settings.vat = vat && Boolean(C.PROFILES[profile].ht);
     if (vat && !settings.vat) warnings.push('Le prospect a ajouté la TVA à une référence que l’atelier ne traite pas comme un prix HT : elle n’est pas reprise.');
-    return { settings, warnings, surfaces: { habitable: bounded(q.get('hab'), 2000), annexes: bounded(q.get('ann'), 1000), levels: q.get('niv') === '2' ? 2 : 1 } };
+    const basement = q.get('ss') === '1';
+    if (basement) warnings.push('Le prospect prévoit un sous-sol : il n’est compris ni dans ses surfaces ni dans son prix, à chiffrer après étude du sol.');
+    return { settings, warnings, surfaces: { habitable: bounded(q.get('hab'), 2000), annexes: bounded(q.get('ann'), 1000), levels: levelCount(q.get('niv')), basement } };
   }
 
   function buildLink(input, surfaces = {}) {
@@ -79,8 +84,9 @@ const CalculatorBridge = (() => {
     const q = new URLSearchParams({
       profile: s.profile, city: toPublic('city', s.city),
       hab: Math.round(bounded(surfaces.habitable, 2000)), ann: Math.round(bounded(surfaces.annexes, 1000)),
-      standing: toPublic('standing', s.standing, s.profile), niv: surfaces.levels >= 2 ? 2 : 1, roof: toPublic('roof', s.roofType)
+      standing: toPublic('standing', s.standing, s.profile), niv: levelCount(surfaces.levels), roof: toPublic('roof', s.roofType)
     });
+    if (surfaces.basement) q.set('ss', '1');
     if (s.studies) q.set('studies', '1');
     if (s.exterior) q.set('ext', '1');
     if (s.land && s.plotArea > 0) { q.set('land', toPublic('land', s.landZone)); q.set('larea', Math.round(Math.min(s.plotArea, 100000))); }
