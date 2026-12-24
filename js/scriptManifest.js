@@ -34,7 +34,7 @@ const ScriptManifest = (() => {
       ...js(['furniture2d', 'doorGeometry', 'architectCopilot', 'autoFurnish', 'editorLive3d', 'planGeometry', 'buildShowModel', 'buildShow', 'confirmDialog', 'editorGeometry', 'editorTour', 'editorDiagnostic', 'editorLoad', 'editorExport', 'editorSave', 'editorHistory', 'editorSpatial', 'editorDraw', 'editorPanelProject', 'editorPanelInspect', 'editorPanelLibrary', 'editorInput']),
       // Éditeur puis ses extensions (elles s'appuient sur window.EditorAPI)
       ...js(['editor', 'planCleanup', 'aiTopology', 'planCorrection', 'planProposalReview', 'editorAI', 'editorEstimate', 'editorStudioTools',
-        'editorAdvanced', 'editorPremium'])
+        'editorAdvanced', 'editorArchicad', 'editorPremium'])
     ],
     // Chargés en `defer` après l'analyse de la page.
     editorDeferred: js(['commandPalette', 'assistantActions', 'assistantMarkdown', 'assistantVoice', 'assistantFlows', 'assistantPipeline', 'assistantCatalog', 'aiAssistant']),

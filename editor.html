@@ -72,6 +72,9 @@
             <button id="btn-tech-drawings" type="button" title="Plan de toiture et coupes 2D vectoriels générés depuis la maquette">Coupes 2D &amp; Toiture (maquette)</button>
             <button id="btn-annotations" type="button" title="Remarques épinglées 2D / 3D reliées au portail client">Annotations client (2D / 3D)</button>
             <button id="btn-estimate" type="button" title="Métré et estimation indicative en FCFA">Estimation FCFA</button>
+            <hr data-archicad hidden>
+            <button id="btn-archicad-send" type="button" data-archicad hidden title="Construire la maison dans le fichier ouvert dans Archicad, sur cet ordinateur">Envoyer vers Archicad</button>
+            <button id="btn-archicad-control" type="button" data-archicad hidden title="Chercher les défauts de la maquette ouverte dans Archicad et mesurer ses quantités">Contrôler la maquette</button>
             <hr>
             <button id="btn-sublimate" type="button" title="Photoréaliser par IA (OpenRouter) les vues enregistrées dans la visite 3D"><svg class="i" aria-hidden="true"><use href="#i-sparkle"></use></svg> Sublimer avec l’IA</button>
             <button id="btn-advanced" type="button" title="Outils avancés : export BIM, analyse structurelle, bioclimatique…"><svg class="i" aria-hidden="true"><use href="#i-sparkle"></use></svg> Outils avancés</button>
@@ -456,6 +459,17 @@
 
     <div class="ed-dialog-actions">
       <button id="adv-close" type="button" class="ed-primary">Fermer</button>
+    </div>
+  </dialog>
+
+  <dialog id="dlg-archicad" class="ed-dialog ed-archicad" aria-labelledby="dlg-archicad-title">
+    <h3 id="dlg-archicad-title">Archicad</h3>
+    <p id="archicad-status" class="ed-note" role="status"></p>
+    <div id="archicad-body" class="ed-archicad-body"></div>
+    <div id="archicad-cabinet-row" class="ed-field" hidden><label for="archicad-cabinet">Habitudes du cabinet</label><select id="archicad-cabinet"></select></div>
+    <div class="ed-dialog-actions">
+      <button id="archicad-close" type="button">Fermer</button>
+      <button id="archicad-go" type="button" class="ed-primary" hidden></button>
     </div>
   </dialog>
 
@@ -874,6 +888,7 @@
   <script src="js/editorEstimate.js"></script>
   <script src="js/editorStudioTools.js"></script>
   <script src="js/editorAdvanced.js"></script>
+  <script src="js/editorArchicad.js"></script>
   <script src="js/editorPremium.js"></script>
   <script src="js/commandPalette.js" defer></script>
   <script src="js/assistantActions.js" defer></script>
