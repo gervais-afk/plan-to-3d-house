@@ -389,6 +389,9 @@ function buildAssistantProjectContext(slug, liveContext, isClientMode) {
       if (ls.area) bits.push(`${String(ls.area).slice(0, 20)} habitables`);
       if (bits.length) lines.push(`État temps réel de l’éditeur : ${bits.join(', ')}.`);
     }
+    if (!isClientMode && typeof liveContext.planGraph === 'string' && liveContext.planGraph.trim()) {
+      lines.push(`Liaisons calculées depuis le plan (faits sûrs, à préférer à toute supposition) : ${liveContext.planGraph.replace(/\s+/g, ' ').trim().slice(0, 2400)}.`);
+    }
   }
 
   return { text: lines.join('\n'), projectName, stats, structured };

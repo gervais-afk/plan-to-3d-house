@@ -578,6 +578,9 @@ button:disabled { opacity: .6; cursor: default; }
 .ed-est-check[data-state="alert"] { border-color: var(--warning); }
 .ed-est-check[data-state="alert"] strong { color: var(--warning); }
 .ed-est-check[data-state="proche"] strong { color: var(--success); }
+#est-precheck { flex: 0 0 auto; max-height: 30vh; overflow-y: auto; }
+#est-precheck summary { cursor: pointer; }
+#est-precheck ul { margin: 6px 0; padding-left: 18px; line-height: 1.7; }
 
 /* Prix du cabinet : une ligne par poste, provenance repliée */
 .ed-price-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: var(--space-2) 0; }

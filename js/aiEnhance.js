@@ -354,7 +354,8 @@ const AIEnhance = (() => {
     const AP = typeof AiPrompt !== 'undefined' ? AiPrompt
       : (typeof module !== 'undefined' && typeof require === 'function' ? require('./aiPrompt.js') : null);
     const room = item.exterior ? null
-      : (project?.rooms || []).find(r => r.id === item.name || slugify(r.name) === item.name) || null;
+      : (typeof roomById === 'function' && roomById(project?.rooms || [], item.name))
+        || (project?.rooms || []).find(r => r.id === item.name || slugify(r.name) === item.name) || null;
     if (!AP) return { prompt: PHOTOREAL_PROMPT, tags: null, room };
     const kind = extra.kind || (item.exterior ? 'exterior' : 'interior');
     const { prompt, tags } = AP.build({

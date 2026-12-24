@@ -374,6 +374,17 @@ const AssistantCatalog = (() => {
           return false;
         }
       },
+      see_on_plan: {
+        defaultLabel: 'Voir sur le plan',
+        run: (_slug, param) => {
+          const [level, x, z] = String(param || '').split(',').map(Number);
+          const editor = globalThis.EditorAPI;
+          if (![level, x, z].every(Number.isFinite) || !editor?.focusWorldPoint) return false;
+          editor.switchLevel(level);
+          editor.focusWorldPoint(x, z);
+          return true;
+        }
+      },
       editor_undo: {
         defaultLabel: 'Annuler la dernière action (Ctrl+Z)',
         run: (slug) => triggerEditorButton('btn-undo', 'editor_undo', slug)
