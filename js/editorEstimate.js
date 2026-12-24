@@ -629,8 +629,11 @@
     Motion.success(status, `Réglages repris. Prospect : ${num.format(parsed.surfaces.habitable)} m² habitables et ${num.format(parsed.surfaces.annexes)} m² d’annexes ; plan : ${num.format(q.habitable)} et ${num.format(q.annexes)} m². ${parsed.warnings.join(' ')}`.trim());
   }
   async function copyPublicLink() {
-    const q = C.quantities(project());
-    const link = CalculatorBridge.buildLink(current(), { habitable: q.habitable, annexes: q.annexes, levels: q.levels });
+    // Le calculateur public ne chiffre pas le sous-sol : seules les surfaces hors sol partent dans le lien.
+    const p = project(), above = item => (Number(item?.level) || 0) >= 0;
+    const rooms = Array.isArray(p.rooms) ? p.rooms : [], walls = Array.isArray(p.walls) ? p.walls : [];
+    const q = C.quantities({ ...p, rooms: rooms.filter(above), walls: walls.filter(above) });
+    const link = CalculatorBridge.buildLink(current(), { habitable: q.habitable, annexes: q.annexes, levels: q.levels, basement: !rooms.every(above) });
     try { await navigator.clipboard.writeText(link); Motion.success($('est-link-status'), 'Lien du calculateur public copié. Il contient les surfaces et les options de cette estimation.'); }
     catch { $('est-link').value = link; $('est-link').select(); Motion.swap($('est-link-status'), 'Copie automatique indisponible : le lien est sélectionné, copiez-le.'); }
   }

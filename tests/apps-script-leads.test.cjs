@@ -144,15 +144,15 @@ test('testerAlerte envoie un e-mail sans écrire dans la feuille, et montre l\'e
   assert.throws(() => google({ mailFails: true }).testerAlerte(), /mail/);
 });
 
-test('Plafonds : 20 demandes par heure et 30 e-mails par jour', () => {
+test('Plafonds : 30 demandes par heure et 30 e-mails par jour', () => {
   const g = google();
   const envoi = i => g.post(demande({ contact: `client${i}@exemple.cm` }));
-  for (let i = 0; i < 20; i++) assert.equal(envoi(i).ok, true);
-  assert.equal(envoi(20).error, 'rate_limit');
+  for (let i = 0; i < 30; i++) assert.equal(envoi(i).ok, true);
+  assert.equal(envoi(30).error, 'rate_limit');
   assert.equal(g.mails[0].replyTo, 'client0@exemple.cm');
-  for (let i = 21; i < 41; i++) { for (const k of g.cache.keys()) if (k.startsWith('h_')) g.cache.delete(k); assert.equal(envoi(i).ok, true); }
+  for (let i = 31; i < 51; i++) { for (const k of g.cache.keys()) if (k.startsWith('h_')) g.cache.delete(k); assert.equal(envoi(i).ok, true); }
   assert.equal(g.mails.length, 30);
-  assert.equal(g.rows.length, 41);
+  assert.equal(g.rows.length, 51);
 });
 
 test('Surfaces : même règle que la page ; demandes invalides refusées', () => {
@@ -162,4 +162,15 @@ test('Surfaces : même règle que la page ; demandes invalides refusées', () =>
   assert.equal(google().post(demande({}, { source: 'autre' })).error, 'source');
   for (const b of ['', '{', 'x'.repeat(4001)]) assert.equal(google().post(b).error, 'payload');
   assert.equal(google().post('null').error, 'source');
+});
+
+test('Niveaux : R+2, R+3 et sous-sol écrits dans la feuille et dans l’alerte', () => {
+  const niveaux = p => { const g = google(), x = demande(); Object.assign(x.params, p); assert.equal(g.post(x).ok, true); return { cellule: g.rows[1][8], mail: g.mails[0].body }; };
+  assert.equal(niveaux({}).cellule, 'Plain-pied');
+  assert.equal(niveaux({ niv: 2 }).cellule, 'R+1');
+  assert.equal(niveaux({ niv: 3 }).cellule, 'R+2');
+  const r = niveaux({ niv: 4, ss: true });
+  assert.equal(r.cellule, 'R+3 + sous-sol (à chiffrer)');
+  assert.match(r.mail, /R\+3 \+ sous-sol \(à chiffrer\)/);
+  for (const niv of ['=A1', 12, null, 'length']) assert.equal(niveaux({ niv }).cellule, 'Plain-pied');
 });
