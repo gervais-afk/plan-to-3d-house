@@ -145,3 +145,28 @@ test('Documents remis au client ou aux entreprises : aucun prix interne du cabin
   });
   assert.match(fs.readFileSync(path.join(__dirname, '../js/planBook.js'), 'utf8'), /isPriced\(m\) && !m\.internal/);
 });
+
+test('Alerte d’écart : poste par poste contre prix au m²', () => {
+  const base = CostEstimate.estimate(villa, villa.estimate), internal = base.materials.filter(m => m.internal);
+  const works = base.lots.slice(0, 2), envelope = key => works.reduce((sum, lot) => sum + lot[key], 0);
+  const known = base.coverage.total;
+  // Répartit un montant visé sur les postes à tarifer, pour placer le total où l'on veut.
+  const check = (target, skip = 0, labour = 'comprise') => {
+    const list = internal.slice(skip), each = (target - known) / list.length;
+    const items = Object.fromEntries(list.map(m => [m.priceId, sheet({ price: each / m.quantity, unit: m.unit, labour })]));
+    return withCabinet({ prices: {}, items }, () => CostEstimate.crossCheck(CostEstimate.estimate(villa, villa.estimate)));
+  };
+  assert.deepEqual([envelope('low'), envelope('high')].map(Math.round), [CostEstimate.crossCheck(base).low, CostEstimate.crossCheck(base).high].map(Math.round));
+  assert.equal(CostEstimate.crossCheck(base).state, 'incomplet', 'peu de prix : l’écart est normal');
+  assert.equal(CostEstimate.crossCheck(base).alert, false);
+  assert.equal(check(envelope('mid')).state, 'proche');
+  assert.equal(check(envelope('mid')).alert, false);
+  assert.equal(check(envelope('low') * 0.7).state, 'bas');
+  assert.equal(check(envelope('high') * 1.4).state, 'haut');
+  assert.equal(check(envelope('high') * 1.4, 3).state, 'haut', 'trop haut même incomplet');
+  assert.equal(check(envelope('mid'), 3).state, 'serre');
+  assert.equal(check(envelope('mid')).withoutLabour, base.coverage.pricedCount, 'repères publics : main-d’œuvre non indiquée');
+  const { largest } = check(envelope('high') * 1.4);
+  assert.ok(largest.length === 3 && largest[0].cost >= largest[1].cost);
+  assert.equal(CostEstimate.crossCheck(CostEstimate.estimate({}, {})).state, 'vide');
+});

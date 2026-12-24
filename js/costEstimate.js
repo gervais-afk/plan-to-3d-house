@@ -746,6 +746,28 @@ const CostEstimate = (() => {
     };
   }
 
+  /**
+   * Compare les deux calculs des mêmes travaux : poste par poste et au m² (hors imprévus et permis).
+   * « Proche » veut dire dans la fourchette au m², déjà affichée : aucun autre seuil. Tant que des postes
+   * n'ont pas de prix, un total trop bas est normal ; un total déjà trop haut ne l'est jamais.
+   * État : vide, incomplet, serre (dans la fourchette alors qu'il manque des prix), proche, bas, haut.
+   */
+  function crossCheck(result) {
+    const works = result.lots.filter(lot => lot.id === 'gros-oeuvre' || lot.id === 'finitions');
+    const sum = key => works.reduce((total, lot) => total + lot[key], 0);
+    const low = sum('low'), mid = sum('mid'), high = sum('high');
+    const { total, pricedCount, missingCount } = result.coverage;
+    const priced = result.materials.filter(isPriced);
+    const state = !(mid > 0) || !pricedCount ? 'vide' : total > high ? 'haut'
+      : total < low ? (missingCount ? 'incomplet' : 'bas') : missingCount ? 'serre' : 'proche';
+    return {
+      state, alert: ['haut', 'bas', 'serre'].includes(state), total, low, mid, high, missingCount, pricedCount,
+      gapPct: mid > 0 ? (total - mid) / mid * 100 : 0,
+      withoutLabour: priced.filter(item => item.labour !== 'comprise').length,
+      largest: [...priced].sort((a, b) => b.cost - a.cost).slice(0, 3)
+    };
+  }
+
   function estimate(project, input) {
     const s = projectSettings(project, input);
     const q = quantities(project);
@@ -783,13 +805,13 @@ const CostEstimate = (() => {
       const priceOrigin = origin(unitPrice, key, fallback, sourced);
       const sheet = priceOrigin === 'cabinet' && validatedPrice(merc, key, unit);
       return { id, priceId: key, lot: QL.LOTS[lot], label, rule, quantity, unit, unitPrice, cost: quantity * unitPrice, priceOrigin,
-        source: sheet ? priceSource(sheet) : ORIGIN_SOURCE[priceOrigin] || source, sourced: sourced || priceOrigin === 'cabinet' };
+        source: sheet ? priceSource(sheet) : ORIGIN_SOURCE[priceOrigin] || source, labour: sheet?.labour || '', sourced: sourced || priceOrigin === 'cabinet' };
     };
     // Poste sans prix publié : chiffré si le cabinet a validé un prix, sinon quantité seule, exclue de tout total.
     const unpriced = item => {
       const priceId = item.priceId || item.id, sheet = validatedPrice(merc, priceId, item.unit);
       const base = { ...item, priceId, lot: QL.LOTS[item.lot], internal: true };
-      return sheet ? { ...base, unitPrice: sheet.price, cost: item.quantity * sheet.price, priceOrigin: 'cabinet', source: priceSource(sheet), sourced: true }
+      return sheet ? { ...base, unitPrice: sheet.price, cost: item.quantity * sheet.price, priceOrigin: 'cabinet', source: priceSource(sheet), labour: sheet.labour || '', sourced: true }
         : { ...base, unitPrice: null, cost: null, priceOrigin: PRICE_MISSING, source: 'Prix à compléter', sourced: false };
     };
     const BLOCKS = {
@@ -1069,7 +1091,7 @@ const CostEstimate = (() => {
     };
   }
 
-  return { STRUCTURE_DEFAULTS, STRUCTURE_WARNINGS, structureSettings, structuralGeometry, reinforcedConcrete, steelKgPerMeter, PROFILES, STANDINGS, CITIES, TILES, ROOFS, LAND, VAT, DEFAULTS, SOURCES, EUR_PARITY_XAF, setCabinetMercuriale, getCabinetMercuriale, priceSource, storedSettings, settings, defaultRoofType, projectSettings, quantities, isExterior, isPriced, PRICE_MISSING, priceRange, buildPhases, estimate, roomArea, roomAreaNet, deduplicateWallLengths, computeStairwellExclusion, formatXAF, toEUR, formatEUR, formatXAFWithEUR, bordereauCSV, sanityChecks };
+  return { STRUCTURE_DEFAULTS, STRUCTURE_WARNINGS, structureSettings, structuralGeometry, reinforcedConcrete, steelKgPerMeter, PROFILES, STANDINGS, CITIES, TILES, ROOFS, LAND, VAT, DEFAULTS, SOURCES, EUR_PARITY_XAF, setCabinetMercuriale, getCabinetMercuriale, priceSource, storedSettings, settings, defaultRoofType, projectSettings, quantities, isExterior, isPriced, PRICE_MISSING, priceRange, buildPhases, estimate, crossCheck, roomArea, roomAreaNet, deduplicateWallLengths, computeStairwellExclusion, formatXAF, toEUR, formatEUR, formatXAFWithEUR, bordereauCSV, sanityChecks };
 })();
 
 if (typeof module !== 'undefined') module.exports = CostEstimate;

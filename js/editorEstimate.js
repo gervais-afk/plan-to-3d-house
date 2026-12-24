@@ -132,7 +132,38 @@
       ['low', e.total.low, fmt], ['high', e.total.high, fmt], ['eurLow', e.total.low, C.formatEUR], ['eurHigh', e.total.high, C.formatEUR]]) {
       if (window.Motion?.count) Motion.count(kpis[key], value, format); else kpis[key].textContent = format(value);
     }
-    announce(`Enveloppe travaux : ${fmt(e.total.low)} à ${fmt(e.total.high)}, soit ${C.formatEUR(e.total.low)} à ${C.formatEUR(e.total.high)}.`);
+    const check = C.crossCheck(e);
+    announce(`${check.alert ? `Attention : ${crossCheckText(check).title}. ` : ''}Enveloppe travaux : ${fmt(e.total.low)} à ${fmt(e.total.high)}, soit ${C.formatEUR(e.total.low)} à ${C.formatEUR(e.total.high)}.`);
+  }
+
+  /** Phrases de la comparaison entre le total poste par poste et le prix au m² (CostEstimate.crossCheck). */
+  function crossCheckText(check) {
+    const plural = (n, word) => `${n} ${word}${n > 1 ? 's' : ''}`;
+    const figures = `Poste par poste : ${fmt(check.total)}. Au m² : ${fmt(check.low)} à ${fmt(check.high)}, hors imprévus et permis.`;
+    const missing = `${plural(check.missingCount, 'poste')} sans prix validé`;
+    const labour = check.withoutLabour ? ` La main-d’œuvre n’est pas indiquée comme comprise dans ${plural(check.withoutLabour, 'prix')}.`.replace('prixs', 'prix') : '';
+    const largest = `Vérifiez d’abord les plus gros montants : ${check.largest.map(item => `${item.label} (${fmt(item.cost)})`).join(' ; ')}.`;
+    switch (check.state) {
+      case 'haut': return { title: 'Le total poste par poste dépasse le prix au m²', figures,
+        advice: `Un prix est peut-être faux, ou le prix au m² trop bas pour cette maison. ${largest}${check.missingCount ? ` Il reste pourtant ${missing}.` : ''}` };
+      case 'bas': return { title: 'Le total poste par poste est trop bas', figures,
+        advice: `Un poste ou la main-d’œuvre manque sûrement.${labour} Installation de chantier, fouilles et armatures des dalles ne sont pas comptées.` };
+      case 'serre': return { title: 'Le prix au m² risque d’être dépassé', figures,
+        advice: `Le total poste par poste atteint déjà la fourchette au m², alors qu’il reste ${missing}. ${largest}` };
+      case 'proche': return { title: 'Les deux calculs concordent', figures, advice: `Le total poste par poste est dans la fourchette au m².${labour}` };
+      case 'incomplet': return { title: 'Comparaison à compléter', figures, advice: `Il reste ${missing} : l’écart est normal pour l’instant.` };
+      default: return { title: 'Comparaison impossible', figures: '', advice: 'Aucun poste n’a encore de prix.' };
+    }
+  }
+  const crossCheckBox = check => {
+    const text = crossCheckText(check);
+    return h('div', { class: 'ed-est-check', 'data-state': check.alert ? 'alert' : check.state }, h('strong', null, text.title), h('p', null, [text.figures, text.advice].filter(Boolean).join(' ')));
+  };
+  /** L'alerte reste visible dans tous les onglets ; sans anomalie, le résultat n'apparaît qu'au bordereau. */
+  function renderCrossCheck(e) {
+    const host = $('est-check'), check = e.reference > 0 ? C.crossCheck(e) : null;
+    host.hidden = !check?.alert;
+    host.replaceChildren(...(check?.alert ? [crossCheckBox(check)] : []));
   }
 
   function appendTextElement(parent, tag, text, className) {
@@ -221,6 +252,7 @@
     const q = e.quantities;
     const m2 = value => `${num.format(value)} m²`;
     renderSummary(e);
+    renderCrossCheck(e);
     renderDecisionSupport(plan, settings);
 
     const worksHost = $('est-result'), phasesHost = $('est-phases-result');
@@ -265,6 +297,8 @@
           pair('Total des postes chiffrés', fmt(e.coverage.total)),
           pair('Postes sans prix, exclus du total', String(e.coverage.missingCount)),
           pair('Écart avec l’enveloppe (valeur centrale)', fmt(e.coverage.gap.mid))),
+        h('h4', null, 'Contrôle : poste par poste ou au m² ?'),
+        crossCheckBox(C.crossCheck(e)),
         ...renderConfidence(e),
         note('Le bordereau est déjà compris dans l’enveloppe travaux : il ne s’ajoute pas au total. L’enveloppe est un prix au m² calculé à part ; l’écart recouvre les postes sans prix, la main-d’œuvre, les imprévus et le permis.'),
         note('Sources : ', C.SOURCES.flatMap((s, i) => [i ? ' · ' : null,
@@ -671,7 +705,18 @@
   $('est-reset').onclick = () => { E.commit(); store(C.projectSettings(project(), {})); E.refreshPanel(); fill(current()); render(); E.toast('Valeurs par défaut rétablies'); };
   $('est-csv').onclick = downloadCSV;
   if ($('est-xlsx')) $('est-xlsx').onclick = () => { void downloadXLSX(); };
-  if ($('est-devis-pdf')) $('est-devis-pdf').onclick = () => { void downloadEstimatePdf('exportPDF', 'Devis client PDF'); };
+  /** Dernier contrôle avant l'envoi au client : l'écart est rappelé, la décision reste au cabinet. */
+  async function downloadClientQuote() {
+    const e = C.estimate(project(), E.S.p.estimate), check = C.crossCheck(e);
+    if (e.reference > 0 && check.alert) {
+      const text = crossCheckText(check);
+      const ok = await ConfirmDialog.ask({ eyebrow: 'CONTRÔLE DU DEVIS', title: text.title, message: text.figures, detail: text.advice,
+        confirmLabel: 'Télécharger quand même', cancelLabel: 'Vérifier d’abord' });
+      if (!ok) return;
+    }
+    await downloadEstimatePdf('exportPDF', 'Devis client PDF');
+  }
+  if ($('est-devis-pdf')) $('est-devis-pdf').onclick = () => { void downloadClientQuote(); };
   if ($('est-metre-pdf')) $('est-metre-pdf').onclick = () => { void downloadEstimatePdf('exportMetrePDF', 'Métré entreprises PDF'); };
   if ($('est-promoter-pdf')) $('est-promoter-pdf').onclick = () => { void downloadPromoterPdf(); };
   if ($('est-link-import')) $('est-link-import').onclick = importPublicLink;
