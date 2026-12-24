@@ -2,7 +2,7 @@
  * Tests UI/UX/IHM — Finition éditoriale :
  *  - Modale de confirmation éditoriale (js/confirmDialog.js) + disparition de confirm() natif
  *  - Zéro emoji décoratif dans les pages HTML et modules UI actifs
- *  - Fenêtre Estimation structurée en 3 onglets + bandeau récapitulatif + barre d'état métriques
+ *  - Fenêtre Estimation structurée en 4 onglets + bandeau récapitulatif + barre d'état métriques
  *  - Sélecteur Clair / Sombre / Auto (js/themeToggle.js) + jetons :root[data-scheme="dark"]
  *  - Minimap 3D alignée sur la palette éditoriale (zéro teal/Tailwind)
  *  - Indicateur « Confort tropical » sur accueil.html
@@ -63,11 +63,11 @@ test('Zéro emoji décoratif dans les pages HTML et les modules UI actifs', () =
   }
 });
 
-test('Fenêtre Estimation structurée en 3 onglets accessibles + bandeau récapitulatif + métriques barre d’état', () => {
+test('Fenêtre Estimation structurée en 4 onglets accessibles + bandeau récapitulatif + métriques barre d’état', () => {
   const editorHtml = read('editor.html');
   assert.match(editorHtml, /id="est-summary-strip"/);
   assert.match(editorHtml, /role="tablist"[^>]*aria-label="Sections de l’estimation"/);
-  for (const id of ['est-tab-works', 'est-tab-phases', 'est-tab-promoter', 'est-panel-works', 'est-panel-phases', 'est-panel-promoter', 'est-phases-result', 'ed-status-metrics']) {
+  for (const id of ['est-tab-works', 'est-tab-phases', 'est-tab-prices', 'est-tab-promoter', 'est-panel-prices', 'est-panel-works', 'est-panel-phases', 'est-panel-promoter', 'est-phases-result', 'ed-status-metrics']) {
     assert.ok(editorHtml.includes(`id="${id}"`), `élément manquant dans editor.html : #${id}`);
   }
 

@@ -24,45 +24,17 @@
     ...Object.fromEntries(['walls', 'rooms', 'canopies', 'columns', 'stairwells', 'furniture'].map(key => [key, E.allLevelItems(key)])) });
   const current = () => C.projectSettings(project(), E.S.p.estimate);
 
-  function fillMercuriale() {
-    const merc = C.getCabinetMercuriale ? C.getCabinetMercuriale() : { prices: {} };
-    document.querySelectorAll('[data-merc]').forEach(el => {
-      const k = el.dataset.merc;
-      el.value = merc.prices && merc.prices[k] != null ? String(merc.prices[k]) : '';
-    });
-  }
+  // Tarifs du cabinet : lus une fois à l'ouverture de l'éditeur, puis après chaque enregistrement.
   async function loadCabinetMercuriale() {
     try {
       const r = await fetch('api/cabinet/mercuriale', { cache: 'no-store' });
       if (!r.ok) return;
-      const data = await r.json();
-      if (C.setCabinetMercuriale) C.setCabinetMercuriale(data);
-      fillMercuriale();
+      C.setCabinetMercuriale(await r.json());
+      if (dialog.open) { fill(current()); render(); }
     } catch { /* mode hors ligne */ }
   }
-  async function saveCabinetMercuriale(reset = false) {
-    const st = $('merc-status');
-    const body = reset ? { reset: true } : { prices: {} };
-    if (!reset) {
-      document.querySelectorAll('[data-merc]').forEach(el => {
-        const v = parseFloat(String(el.value).replace(',', '.'));
-        if (Number.isFinite(v) && v >= 0) body.prices[el.dataset.merc] = Math.round(v);
-      });
-    }
-    try {
-      const r = await fetch('api/cabinet/mercuriale', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      const data = await r.json();
-      if (!r.ok) throw new Error(data.error || 'Enregistrement impossible');
-      if (C.setCabinetMercuriale) C.setCabinetMercuriale(data);
-      fillMercuriale();
-      fill(current());
-      render();
-      if (st) st.textContent = reset ? 'Repères publics rétablis.' : 'Mercuriale du cabinet enregistrée.';
-      E.toast(reset ? 'Mercuriale réinitialisée' : 'Mercuriale cabinet enregistrée pour tous les projets');
-    } catch (err) {
-      if (st) st.textContent = err.message;
-    }
-  }
+  /** Un prix égal au tarif courant n'est pas figé dans le projet : il suit la liste du cabinet. */
+  const store = settings => { E.S.p.estimate = C.storedSettings(project(), settings); };
 
   function standingLabel(profile, standing) {
     if (standing.low) return `${standing.label} — ${num.format(standing.low)} à ${num.format(standing.high)} FCFA/m²`;
@@ -393,6 +365,7 @@
   const tabPanels = {
     works: $('est-panel-works'),
     phases: $('est-panel-phases'),
+    prices: $('est-panel-prices'),
     promoter: $('est-panel-promoter')
   };
 
@@ -409,6 +382,7 @@
 
   function setEstTab(name) {
     const target = tabPanels[name] ? name : 'works';
+    if (target === 'prices') renderPrices();
     tabButtons.forEach((btn) => {
       const active = btn.dataset.estTab === target;
       btn.setAttribute('aria-selected', active ? 'true' : 'false');
@@ -482,6 +456,129 @@
       note(`Une seule hypothèse varie à la fois. Marge médiane de départ : ${fmt(s.base.margin)}.${s.skipped.length ? ` Non testé : ${s.skipped.map(x => `${x.label.toLowerCase()} (${x.reason})`).join(', ')}.` : ''}`)];
   }
 
+  // --- Prix du cabinet (js/cabinetPrices.js) ---------------------------------------------------
+  // Saisies non enregistrées, par poste : elles restent en mémoire si l'on change d'onglet ou ferme la fenêtre.
+  const drafts = new Map();
+  const P = CabinetPrices;
+  const STATES = { none: 'Sans prix', 'a-valider': 'À valider', valide: 'Validé' };
+  const priceRows = () => P.rows(C.estimate(project(), E.S.p.estimate), C.getCabinetMercuriale())
+    .map(row => (drafts.has(row.id) ? { ...row, item: drafts.get(row.id) } : row));
+
+  function updatePriceCount() {
+    const n = P.count(priceRows());
+    $('price-count').textContent = `${n.valide} validé${n.valide > 1 ? 's' : ''} · ${n['a-valider']} à valider · ${n.none} sans prix${drafts.size ? ` — ${drafts.size} modification${drafts.size > 1 ? 's' : ''} non enregistrée${drafts.size > 1 ? 's' : ''}` : ''}`;
+    $('price-save').disabled = !drafts.size;
+  }
+
+  function priceRow(row) {
+    const saved = row.item || { price: null, status: 'a-valider', source: '', date: '', city: current().city, labour: '' };
+    const field = (name, label, control) => { control.dataset.priceField = name; control.id = `price-${name}-${row.id}`; return h('div', { class: 'ed-price-field' }, h('label', { for: control.id }, label), control); };
+    const select = (value, entries) => { const el = h('select'); options(el, entries); el.value = value; return el; };
+    const price = h('input', { type: 'number', min: 1, step: 'any', inputmode: 'numeric', placeholder: row.reference ? `repère ${num.format(row.reference)}` : 'à compléter' });
+    const source = h('input', { type: 'text', maxlength: 120, placeholder: 'Fournisseur, devis, facture…' }), date = h('input', { type: 'date' });
+    price.value = saved.price ?? ''; source.value = saved.source; date.value = saved.date;
+    const status = select(saved.status, [['a-valider', STATES['a-valider']], ['valide', STATES.valide]]);
+    const cities = Object.entries(C.CITIES).filter(([id, c]) => !c.legacy || id === saved.city).map(([id, c]) => [id, c.label]);
+    const badge = h('span', { class: 'ed-price-state' });
+    const error = h('p', { class: 'ed-note warn', id: `price-error-${row.id}`, hidden: '' });
+    const details = h('details', { class: 'ed-price-details' }, h('summary', null, 'Source, date et ville'),
+      h('div', { class: 'ed-price-fields' }, field('source', 'Source', source), field('date', 'Date du prix', date),
+        field('city', 'Ville', select(saved.city, [['', 'Non précisée'], ...cities])),
+        field('labour', 'Main-d’œuvre', select(saved.labour, [['', 'Non précisée'], ['sans', 'Non comprise'], ['comprise', 'Comprise']]))));
+    const element = h('div', { class: 'ed-price-row', role: 'group', 'aria-label': row.label },
+      h('div', { class: 'ed-price-name', title: row.rule }, h('strong', null, row.label), badge,
+        h('small', null, row.quantity ? `${num.format(row.quantity)} ${row.unit} dans ce projet` : 'Pas utilisé dans ce projet')),
+      field('price', `Prix (FCFA / ${row.unit === 'u' ? 'pièce' : row.unit})`, price), field('status', 'Statut', status), details, error);
+    element.dataset.priceId = row.id;
+    const paint = item => { const state = P.stateOf({ item }); badge.textContent = state === 'none' && row.reference ? 'Repère public utilisé' : STATES[state]; badge.dataset.state = state; };
+    paint(row.item);
+    element.addEventListener('input', () => {
+      const item = { unit: row.unit, label: row.label };
+      element.querySelectorAll('[data-price-field]').forEach(input => { item[input.dataset.priceField] = input.value; });
+      item.price = item.price.trim() === '' ? null : Math.round(Number(item.price));
+      drafts.set(row.id, item);
+      const problem = item.price !== null && P.problem(item);
+      // Valider sans source ouvre les champs qui manquent, sans déplacer le curseur.
+      if (problem && item.status === 'valide' && item.price > 0) details.open = true;
+      showPriceProblem(element, problem);
+      paint(item);
+      updatePriceCount();
+    });
+    return element;
+  }
+  function showPriceProblem(element, problem) {
+    const error = element.querySelector('.warn');
+    error.hidden = !problem;
+    error.textContent = problem || '';
+    for (const input of element.querySelectorAll('[data-price-field]')) {
+      const wrong = problem && input.dataset.priceField === (/source/.test(problem) ? 'source' : /date/.test(problem) ? 'date' : 'price');
+      if (wrong) { input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', error.id); }
+      else { input.removeAttribute('aria-invalid'); input.removeAttribute('aria-describedby'); }
+    }
+  }
+
+  function renderPrices() {
+    const wanted = $('price-filter').value, list = priceRows().filter(row => wanted === 'all' || P.stateOf(row) === wanted);
+    $('price-list').replaceChildren(...(list.length ? [...new Set(list.map(row => row.group))].flatMap(group =>
+      [h('h4', null, group), ...list.filter(row => row.group === group).map(priceRow)]) : [note('Aucun poste dans cette catégorie.')]));
+    updatePriceCount();
+  }
+
+  /** Remplit les seuls postes vides ; rien n'entre dans un calcul avant validation. */
+  function suggestPrices() {
+    let added = 0;
+    for (const row of priceRows()) {
+      const item = P.stateOf(row) === 'none' && P.suggestion(row.id, row.unit);
+      if (item) { drafts.set(row.id, { ...item, label: row.label }); added++; }
+    }
+    renderPrices();
+    $('price-status').textContent = added
+      ? `${added} prix proposés « à valider » : ce sont des estimations non vérifiées, hors main-d’œuvre. Contrôlez-les, puis enregistrez.`
+      : 'Aucune proposition pour les postes restés sans prix.';
+  }
+
+  async function savePrices() {
+    const status = $('price-status'), items = {};
+    for (const row of priceRows()) {
+      if (!row.item || row.item.price === null) continue; // case vidée : le prix est retiré
+      const problem = drafts.has(row.id) && P.problem(row.item);
+      if (problem) {
+        $('price-filter').value = 'all';
+        renderPrices();
+        const element = [...$('price-list').children].find(el => el.dataset.priceId === row.id);
+        element.querySelector('details').open = true;
+        showPriceProblem(element, problem);
+        element.querySelector('[aria-invalid]').focus();
+        status.textContent = `Rien n’est enregistré. ${row.label} : ${problem}`;
+        return;
+      }
+      // Ancien tarif sans fiche : il reste un tarif, sans provenance inventée.
+      if (row.item.status === 'valide' && !row.item.source) continue;
+      items[row.id] = { ...row.item, label: row.label };
+    }
+    // Les anciens tarifs non modifiés sont renvoyés tels quels ; les fiches complètent ou remplacent les autres.
+    const prices = Object.fromEntries(Object.entries(C.getCabinetMercuriale().prices).filter(([id]) => !drafts.has(id)));
+    const button = $('price-save');
+    button.disabled = true;
+    try {
+      const { city } = C.getCabinetMercuriale();
+      const r = await fetch('api/cabinet/mercuriale', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...(city ? { city } : {}), prices, items }) });
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.error || 'Enregistrement impossible.');
+      if (!data.items) throw new Error('Le serveur est une ancienne version : redémarrez ArchiCam Studio, puis enregistrez à nouveau.');
+      C.setCabinetMercuriale(data);
+      drafts.clear();
+      fill(current());
+      render();
+      renderPrices();
+      status.textContent = 'Prix enregistrés pour tous les projets du cabinet.';
+      E.toast('Prix du cabinet enregistrés');
+    } catch (error) {
+      status.textContent = error.message;
+      button.disabled = false;
+    }
+  }
+
   // --- Pont avec le calculateur public ---------------------------------------------------------
   function importPublicLink() {
     const status = $('est-link-status'), input = $('est-link');
@@ -490,7 +587,7 @@
     catch (error) { input.setAttribute('aria-invalid', 'true'); Motion.error(status, error.message, input); input.focus(); return; }
     input.removeAttribute('aria-invalid');
     E.commit();
-    E.S.p.estimate = C.settings({ ...current(), ...parsed.settings });
+    store({ ...current(), ...parsed.settings });
     E.refreshPanel();
     fill(current());
     render();
@@ -508,7 +605,7 @@
     const next = read();
     if (JSON.stringify(next) !== JSON.stringify(current()) || !E.S.p.estimate) {
       E.commit();
-      E.S.p.estimate = next;
+      store(next);
       E.refreshPanel();
     }
     fill(next);
@@ -571,7 +668,7 @@
     $('est-promoter-form').addEventListener('input', () => renderPromoter());
     $('est-promoter-form').addEventListener('change', () => renderPromoter());
   }
-  $('est-reset').onclick = () => { E.commit(); E.S.p.estimate = C.projectSettings(project(), {}); E.refreshPanel(); fill(current()); render(); E.toast('Valeurs par défaut rétablies'); };
+  $('est-reset').onclick = () => { E.commit(); store(C.projectSettings(project(), {})); E.refreshPanel(); fill(current()); render(); E.toast('Valeurs par défaut rétablies'); };
   $('est-csv').onclick = downloadCSV;
   if ($('est-xlsx')) $('est-xlsx').onclick = () => { void downloadXLSX(); };
   if ($('est-devis-pdf')) $('est-devis-pdf').onclick = () => { void downloadEstimatePdf('exportPDF', 'Devis client PDF'); };
@@ -580,8 +677,9 @@
   if ($('est-link-import')) $('est-link-import').onclick = importPublicLink;
   if ($('est-link-copy')) $('est-link-copy').onclick = () => { void copyPublicLink(); };
   $('est-close').onclick = () => dialog.close();
-  if ($('merc-save')) $('merc-save').onclick = () => { void saveCabinetMercuriale(false); };
-  if ($('merc-reset')) $('merc-reset').onclick = () => { void saveCabinetMercuriale(true); };
+  $('price-filter').onchange = renderPrices;
+  $('price-suggest').onclick = suggestPrices;
+  $('price-save').onclick = () => { void savePrices(); };
   void loadCabinetMercuriale();
-  $('btn-estimate').onclick = () => { fillMercuriale(); fill(current()); render(); dialog.showModal(); };
+  $('btn-estimate').onclick = () => { fill(current()); render(); if (!tabPanels.prices.hidden) renderPrices(); dialog.showModal(); };
 })();

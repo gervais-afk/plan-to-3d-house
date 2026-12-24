@@ -36,8 +36,8 @@ Règles identiques à l'APS et au catalogue : **aucune mention légale n'est inv
 
 `estimate().materials` porte tous les postes : achats chiffrés (`costEstimate.js`) et postes métrés sans prix (`quantityLots.js`). Chacun a un `lot`, une `rule` (règle de calcul) et une quantité.
 
-- **Aucun prix inventé.** Sans prix sourcé dans le projet : `unitPrice` et `cost` valent `null`, `priceOrigin` vaut `a-completer`. Le poste est affiché « prix à compléter » dans les outils du cabinet (éditeur, Excel, CSV), avec une case vide dans le métré, et n'entre dans aucun total. Tester avec `CostEstimate.isPriced(poste)`, jamais avec `cost > 0`.
-- **Compléter un prix** : dans l'export Excel, saisir le prix unitaire dans la case « à compléter » ; le montant, les sous-totaux et l'écart se calculent. La saisie dans l'éditeur n'existe pas encore pour ces postes.
+- **Aucun prix inventé.** Sans prix publié ni prix validé par le cabinet : `unitPrice` et `cost` valent `null`, `priceOrigin` vaut `a-completer`. Le poste est affiché « prix à compléter » dans les outils du cabinet (éditeur, Excel, CSV), avec une case vide dans le métré, et n'entre dans aucun total. Tester avec `CostEstimate.isPriced(poste)`, jamais avec `cost > 0`.
+- **Compléter un prix** : onglet *Prix du cabinet* (voir ci-dessous), pour tous les projets ; ou, pour un seul envoi, dans la case « à compléter » de l'export Excel.
 - **Couverture** (`estimate().coverage`) : total chiffré, nombre de postes sans prix, écart bas / central / haut avec l'enveloppe, ouvrages non quantifiables. L'enveloppe au m² est un calcul distinct, jamais ajusté sur le bordereau.
 - **Murs** : le *rôle* (façade ou cloison) vient de `wall.type` ; le *parpaing* vient de l'épaisseur réelle (20 à partir de 20 cm, 15 à partir de 12,5 cm, sinon 10). Une façade de 15 cm reste donc un mur extérieur. L'épaisseur ne décide du rôle que si le type manque.
 - **Équipements** : les sanitaires sont ceux placés dans le plan ; l'électricité se limite à une base (un point lumineux par pièce, surface à équiper) tant qu'il n'y a pas de plan électrique.
@@ -62,6 +62,17 @@ await DevisPdf.exportPDF(project, estimate, { cabinet, save: false });
 await DevisPdf.exportMetrePDF(project, estimate, { cabinet, save: false });
 DevisPdf.buildModel(project, estimate, { cabinet }); // modèle testable sans PDF
 ```
+
+## Prix du cabinet (`js/cabinetPrices.js`)
+
+Onglet *Prix du cabinet* de la fenêtre *Estimation FCFA* de l'éditeur : une ligne par poste du projet ouvert, puis les autres tarifs. Les prix valent pour tous les projets et sont enregistrés dans `.cabinet/mercuriale.json` (ignoré par Git, à sauvegarder à part), sous `items` : `{ price, unit, status, source, date, city, labour, label }`.
+
+- **`valide`** : exige une source et une date (écran et serveur). Lui seul chiffre le bordereau, et seulement si l'unité est celle du poste.
+- **`a-valider`** : gardé, affiché, jamais compté. Un tarif qui a un repère public (parpaing, béton…) garde alors ce repère.
+- **Propositions d'Archi Cam AI** : estimations internes non vérifiées, hors main-d'œuvre ; elles remplissent les seuls postes vides, « à valider ».
+- **Enveloppe** : les prix du bordereau ne la modifient pas. Exception : clôture, portail, pavés, fosse et puisard changent les extérieurs du budget global quand la parcelle est dessinée.
+- **Prix du projet** : un prix saisi dans *Phasage & Achats* passe devant celui du cabinet. Un prix égal au tarif courant n'est pas figé dans le projet.
+- **Confidentialité** : ces prix figurent dans l'éditeur, l'Excel et le CSV du cabinet ; jamais dans le devis client, le métré ou le cahier de plans (`internal: true`). La visite 3D et la page d'accueil ne les chargent pas encore.
 
 ## Règles communes avec le calculateur public
 

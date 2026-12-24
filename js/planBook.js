@@ -1412,9 +1412,11 @@ const PlanBook = (() => {
       ['Maçonnerie nette', `${fr.format(q.extArea + q.intArea)} m²`], ['Portes · fenêtres et baies', `${q.doors} · ${q.windows + q.bays}`]
     ], content.y + 4);
     // Repère partiel : le second œuvre est chiffré dans l'enveloppe, le détail des quantités est dans le métré.
+    // Les prix que le cabinet a complétés poste par poste restent internes : ils ne sortent pas dans le cahier.
+    const purchases = e.materials.filter(m => CostEstimate.isPriced(m) && !m.internal);
     block('Repère d’achats partiel, déjà compris dans l’enveloppe', [
-      ...e.materials.filter(CostEstimate.isPriced).map(m => [m.label, `${fr.format(m.quantity)} ${m.unit} · ${fmt(m.cost)}`]),
-      ['Total de ce repère partiel', fmt(e.coverage.total)]
+      ...purchases.map(m => [m.label, `${fr.format(m.quantity)} ${m.unit} · ${fmt(m.cost)}`]),
+      ['Total de ce repère partiel', fmt(purchases.reduce((sum, m) => sum + m.cost, 0))]
     ], next);
   }
 

@@ -169,6 +169,46 @@ function sanitizeMercuriale(input) {
   return { prices, ...(city ? { city } : {}) };
 }
 
+const ITEM_ID = /^[a-z][a-zA-Z0-9.-]{0,79}$/;
+const ITEM_UNITS = new Set(['u', 'm²', 'm³', 'ml', 'barre', 'ens.']);
+const ITEM_LIMIT = 400;
+const invalidItem = (id, reason) => Object.assign(new Error(`Prix « ${id} » : ${reason}`), { status: 422 });
+const isoDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
+  && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+
+/** Fiche d'un prix du cabinet : montant, unité, statut et provenance. Un prix validé a toujours une source et une date. */
+function sanitizeItem(id, item) {
+  if (!ITEM_ID.test(id)) throw invalidItem(String(id).slice(0, 80), 'identifiant invalide.');
+  if (!item || typeof item !== 'object' || Array.isArray(item)) throw invalidItem(id, 'fiche invalide.');
+  const [min, max] = Object.hasOwn(MERCURIALE_FIELDS, id) ? MERCURIALE_FIELDS[id] : [0, 5e7];
+  const price = Math.round(Number(item.price));
+  if (typeof item.price !== 'number' || !Number.isFinite(price) || price <= min || price > max) throw invalidItem(id, 'montant invalide.');
+  if (!ITEM_UNITS.has(item.unit)) throw invalidItem(id, 'unité invalide.');
+  if (!['valide', 'a-valider'].includes(item.status)) throw invalidItem(id, 'statut invalide.');
+  const text = (key, limit) => {
+    const value = item[key] ?? '';
+    if (typeof value !== 'string' || value.length > limit) throw invalidItem(id, `${key === 'label' ? 'libellé' : 'source'} invalide.`);
+    return value.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
+  };
+  const source = text('source', 120), label = text('label', 160);
+  if (item.date && !isoDate(item.date)) throw invalidItem(id, 'date invalide.');
+  if (item.city && !(typeof item.city === 'string' && /^[a-z0-9-]{2,32}$/.test(item.city))) throw invalidItem(id, 'ville invalide.');
+  if (item.labour && !['sans', 'comprise'].includes(item.labour)) throw invalidItem(id, 'main-d’œuvre invalide.');
+  if (item.status === 'valide' && (!source || !item.date)) throw invalidItem(id, 'indiquez la source et la date avant de valider.');
+  return { price, unit: item.unit, status: item.status, source, date: item.date || '', city: item.city || '', labour: item.labour || '', label };
+}
+
+function sanitizeItems(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw Object.assign(new Error('Liste de prix invalide.'), { status: 422 });
+  const entries = Object.entries(input);
+  if (entries.length > ITEM_LIMIT) throw Object.assign(new Error(`Liste de prix trop longue (${ITEM_LIMIT} au maximum).`), { status: 422 });
+  return Object.fromEntries(entries.map(([id, item]) => [id, sanitizeItem(id, item)]));
+}
+
+/** Relecture tolérante : une fiche abîmée à la main n'efface pas les autres. */
+const readableItems = input => Object.fromEntries(Object.entries(input && typeof input === 'object' && !Array.isArray(input) ? input : {})
+  .flatMap(([id, item]) => { try { return [[id, sanitizeItem(id, item)]]; } catch { return []; } }));
+
 function readMercuriale(root) {
   const file = paths(root).mercuriale;
   try {
@@ -176,28 +216,39 @@ function readMercuriale(root) {
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
       const clean = sanitizeMercuriale({ ...(raw.prices || raw), ...(raw.city ? { city: raw.city } : {}) });
       return {
-        custom: Object.keys(clean.prices).length > 0 || Boolean(clean.city),
+        custom: Object.keys(clean.prices).length > 0 || Boolean(clean.city) || Object.keys(raw.items || {}).length > 0,
         updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : null,
         city: clean.city || null,
-        prices: clean.prices
+        prices: clean.prices,
+        items: readableItems(raw.items)
       };
     }
   } catch { /* aucune mercuriale enregistrée */ }
-  return { custom: false, updatedAt: null, city: null, prices: {} };
+  return { custom: false, updatedAt: null, city: null, prices: {}, items: {} };
 }
 
 function saveMercuriale(root, input) {
   const file = paths(root).mercuriale;
   if (input && input.reset === true) {
     fs.rmSync(file, { force: true });
-    return { custom: false, updatedAt: null, city: null, prices: {} };
+    return { custom: false, updatedAt: null, city: null, prices: {}, items: {} };
   }
   const src = input?.prices && typeof input.prices === 'object' ? { ...input.prices, ...(input.city ? { city: input.city } : {}) } : input;
   const clean = sanitizeMercuriale(src);
+  // Sans `items`, les fiches enregistrées sont gardées, sauf celles que les nouveaux tarifs contredisent.
+  const items = input?.items !== undefined ? sanitizeItems(input.items)
+    : Object.fromEntries(Object.entries(readMercuriale(root).items).filter(([id, item]) =>
+      !Object.hasOwn(MERCURIALE_FIELDS, id) || (item.status === 'valide' ? clean.prices[id] === item.price : clean.prices[id] === undefined)));
+  // La fiche fait foi : son prix n'est un tarif du cabinet qu'une fois validé.
+  for (const [id, item] of Object.entries(items)) {
+    if (!Object.hasOwn(MERCURIALE_FIELDS, id)) continue;
+    if (item.status === 'valide') clean.prices[id] = item.price; else delete clean.prices[id];
+  }
   const payload = {
     updatedAt: new Date().toISOString(),
     ...(clean.city ? { city: clean.city } : {}),
-    prices: clean.prices
+    prices: clean.prices,
+    ...(Object.keys(items).length ? { items } : {})
   };
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${randomUUID()}.tmp`;

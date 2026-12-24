@@ -571,6 +571,32 @@ button:disabled { opacity: .6; cursor: default; }
 .ed-est-chart .dot { fill: var(--accent-ink); stroke: var(--surface); stroke-width: 2; }
 .ed-est-details summary { min-height: var(--target); display: flex; align-items: center; cursor: pointer; font-size: 12px; font-weight: 600; }
 
+/* Prix du cabinet : une ligne par poste, provenance repliée */
+.ed-price-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: var(--space-2) 0; }
+.ed-price-tools > * { min-height: var(--target); }
+.ed-price-tools label { min-height: 0; font-size: 12px; font-weight: 600; }
+.ed-price-tools .ed-primary { margin-left: auto; }
+.ed-price-row { display: grid; grid-template-columns: minmax(0, 1fr) 150px 120px; gap: 4px var(--space-2); align-items: end; padding: var(--space-2) 0 0; border-bottom: 1px solid var(--line); }
+.ed-price-name { align-self: center; min-width: 0; font-size: 12px; overflow-wrap: anywhere; }
+.ed-price-name strong { margin-right: 6px; }
+.ed-price-name small { display: block; margin-top: 2px; color: var(--muted); }
+.ed-price-state { font-size: 11px; font-weight: 700; color: var(--muted); white-space: nowrap; }
+.ed-price-state[data-state="valide"] { color: var(--success); }
+.ed-price-state[data-state="a-valider"] { color: var(--warning); }
+.ed-price-field { display: grid; gap: 2px; min-width: 0; }
+.ed-price-field label { font-size: 11px; color: var(--ink-2); }
+.ed-price-field :is(input, select) { width: 100%; min-width: 0; min-height: var(--target); }
+.ed-price-field [aria-invalid="true"] { border-color: var(--danger); }
+.ed-price-details, .ed-price-row > .ed-note { grid-column: 1 / -1; margin: 0; }
+.ed-price-details summary { padding: 12px 0; font-size: 12px; line-height: 20px; cursor: pointer; }
+.ed-price-fields { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: var(--space-2); padding-bottom: var(--space-1); }
+@media (max-width: 640px) {
+  .ed-price-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ed-price-name { grid-column: 1 / -1; }
+  .ed-price-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ed-price-tools .ed-primary { margin-left: 0; }
+}
+
 /* Vérifications d'habitabilité (js/habitability.js) */
 .ed-checks { margin-top: var(--space-3); border-top: 1px solid var(--line); padding-top: var(--space-2); }
 .ed-checks h4 { margin: 0 0 var(--space-2); font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--accent-ink); }

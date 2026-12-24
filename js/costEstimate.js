@@ -302,18 +302,43 @@ const CostEstimate = (() => {
   function setCabinetMercuriale(mercuriale) {
     if (!mercuriale || typeof mercuriale !== 'object') { cabinetMercuriale = null; return null; }
     const prices = mercuriale.prices && typeof mercuriale.prices === 'object' ? mercuriale.prices : mercuriale;
-    cabinetMercuriale = { city: mercuriale.city || null, prices: { ...prices } };
+    cabinetMercuriale = { city: mercuriale.city || null, prices: { ...prices }, items: { ...(mercuriale.items || {}) } };
     return getCabinetMercuriale();
   }
   function getCabinetMercuriale() {
-    return cabinetMercuriale ? { city: cabinetMercuriale.city, prices: { ...cabinetMercuriale.prices } } : { city: null, prices: {} };
+    return cabinetMercuriale ? { city: cabinetMercuriale.city, prices: { ...cabinetMercuriale.prices }, items: { ...cabinetMercuriale.items } } : { city: null, prices: {}, items: {} };
   }
   function effectiveMercuriale(input) {
-    const base = cabinetMercuriale || { city: null, prices: {} };
+    const base = cabinetMercuriale || { city: null, prices: {}, items: {} };
     const extra = input?.mercuriale && typeof input.mercuriale === 'object' ? input.mercuriale : null;
     if (!extra) return base;
     const ep = extra.prices && typeof extra.prices === 'object' ? extra.prices : extra;
-    return { city: extra.city || base.city, prices: { ...base.prices, ...ep } };
+    return { city: extra.city || base.city, prices: { ...base.prices, ...ep }, items: base.items };
+  }
+  /** Fiche validée par le cabinet pour ce poste, dans la même unité. « À valider » n'entre jamais dans un calcul. */
+  function validatedPrice(merc, id, unit) {
+    const item = Object.hasOwn(merc.items || {}, id) ? merc.items[id] : null;
+    return item?.status === 'valide' && item.unit === unit && item.price > 0 ? item : null;
+  }
+  const LABOUR = { sans: 'sans main-d’œuvre', comprise: 'main-d’œuvre comprise' };
+  /** Provenance lisible : « Cabinet : devis Quifeurou, 12/12/2026, Douala, main-d’œuvre comprise ». */
+  const priceSource = item => `Cabinet : ${[item.source, item.date?.split('-').reverse().join('/'), CITIES[item.city]?.label, LABOUR[item.labour]].filter(Boolean).join(', ')}`;
+  const PRICE_SETTINGS = ['blockPrice15', 'blockPrice20'], STRUCTURE_PRICES = ['concretePrice', 'ha12Price', 'ha10Price', 'stirrupPrice'];
+  /** Réglages à enregistrer : un prix égal au tarif courant n'est pas figé dans le projet, il suivra la liste du cabinet. */
+  function storedSettings(project, input) {
+    const s = settings(input), base = projectSettings(project, {});
+    const out = { ...s, structure: { ...s.structure } };
+    PRICE_SETTINGS.forEach(key => { if (out[key] === base[key]) delete out[key]; });
+    STRUCTURE_PRICES.forEach(key => { if (out.structure[key] === base.structure[key]) delete out.structure[key]; });
+    return out;
+  }
+  /** Anciens projets : le repère public y est écrit d'office ; ce n'est pas un choix, le tarif du cabinet passe devant. */
+  function withoutPublicDefaults(input, prices) {
+    if (!input || typeof input !== 'object') return input;
+    const out = { ...input, structure: { ...(input.structure || {}) } };
+    PRICE_SETTINGS.forEach(key => { if (prices[key] != null && out[key] === DEFAULTS[key]) delete out[key]; });
+    STRUCTURE_PRICES.forEach(key => { if (prices[key] != null && out.structure[key] === STRUCTURE_DEFAULTS[key]) delete out.structure[key]; });
+    return out;
   }
 
   /** Couverture déduite du modèle : une toiture en pente dessinée n'est pas une dalle. */
@@ -325,6 +350,7 @@ const CostEstimate = (() => {
   function projectSettings(project, input = project?.estimate) {
     const merc = effectiveMercuriale(input);
     const mp = merc.prices || {};
+    input = withoutPublicDefaults(input, mp);
     const mergedStructure = {
       ...(mp.concretePrice != null ? { concretePrice: mp.concretePrice } : {}),
       ...(mp.ha12Price != null ? { ha12Price: mp.ha12Price } : {}),
@@ -755,11 +781,17 @@ const CostEstimate = (() => {
     const ORIGIN_SOURCE = { cabinet: 'Mercuriale cabinet', saisi: 'Prix saisi dans le projet' };
     const row = (lot, rule, id, label, quantity, unit, unitPrice, source, sourced, key, fallback) => {
       const priceOrigin = origin(unitPrice, key, fallback, sourced);
-      return { id, lot: QL.LOTS[lot], label, rule, quantity, unit, unitPrice, cost: quantity * unitPrice, priceOrigin,
-        source: ORIGIN_SOURCE[priceOrigin] || source, sourced: sourced || priceOrigin === 'cabinet' };
+      const sheet = priceOrigin === 'cabinet' && validatedPrice(merc, key, unit);
+      return { id, priceId: key, lot: QL.LOTS[lot], label, rule, quantity, unit, unitPrice, cost: quantity * unitPrice, priceOrigin,
+        source: sheet ? priceSource(sheet) : ORIGIN_SOURCE[priceOrigin] || source, sourced: sourced || priceOrigin === 'cabinet' };
     };
-    // Poste sans prix sourcé : quantité affichée, montant absent, exclu de tout total.
-    const unpriced = item => ({ ...item, lot: QL.LOTS[item.lot], unitPrice: null, cost: null, priceOrigin: PRICE_MISSING, source: 'Prix à compléter', sourced: false });
+    // Poste sans prix publié : chiffré si le cabinet a validé un prix, sinon quantité seule, exclue de tout total.
+    const unpriced = item => {
+      const priceId = item.priceId || item.id, sheet = validatedPrice(merc, priceId, item.unit);
+      const base = { ...item, priceId, lot: QL.LOTS[item.lot], internal: true };
+      return sheet ? { ...base, unitPrice: sheet.price, cost: item.quantity * sheet.price, priceOrigin: 'cabinet', source: priceSource(sheet), sourced: true }
+        : { ...base, unitPrice: null, cost: null, priceOrigin: PRICE_MISSING, source: 'Prix à compléter', sourced: false };
+    };
     const BLOCKS = {
       20: ['Parpaings creux de 20', s.blockPrice20, SPEC, true, 'blockPrice20', DEFAULTS.blockPrice20],
       15: ['Parpaings de 15', s.blockPrice15, 'Bativel', true, 'blockPrice15', DEFAULTS.blockPrice15],
@@ -776,7 +808,7 @@ const CostEstimate = (() => {
       const [name, ...price] = BLOCKS[block];
       const label = `${role === 'ext' ? 'Murs extérieurs' : 'Cloisons'} de ${(Math.round(thick * 1000) / 10).toLocaleString('fr-FR')} cm — ${name.toLowerCase()}`;
       const item = price.length ? row('maconnerie', blockRule, id, label, blocks(area), 'u', ...price)
-        : unpriced({ id, lot: 'maconnerie', label, quantity: blocks(area), unit: 'u', rule: blockRule });
+        : unpriced({ id, priceId: `parpaing-${block}`, lot: 'maconnerie', label, quantity: blocks(area), unit: 'u', rule: blockRule });
       return { ...item, wall: role };
     });
     // Auvent ou véranda couvert en pente sous le dernier niveau : la surface du dernier niveau ne le compte pas.
@@ -1037,7 +1069,7 @@ const CostEstimate = (() => {
     };
   }
 
-  return { STRUCTURE_DEFAULTS, STRUCTURE_WARNINGS, structureSettings, structuralGeometry, reinforcedConcrete, steelKgPerMeter, PROFILES, STANDINGS, CITIES, TILES, ROOFS, LAND, VAT, DEFAULTS, SOURCES, EUR_PARITY_XAF, setCabinetMercuriale, getCabinetMercuriale, settings, defaultRoofType, projectSettings, quantities, isExterior, isPriced, PRICE_MISSING, priceRange, buildPhases, estimate, roomArea, roomAreaNet, deduplicateWallLengths, computeStairwellExclusion, formatXAF, toEUR, formatEUR, formatXAFWithEUR, bordereauCSV, sanityChecks };
+  return { STRUCTURE_DEFAULTS, STRUCTURE_WARNINGS, structureSettings, structuralGeometry, reinforcedConcrete, steelKgPerMeter, PROFILES, STANDINGS, CITIES, TILES, ROOFS, LAND, VAT, DEFAULTS, SOURCES, EUR_PARITY_XAF, setCabinetMercuriale, getCabinetMercuriale, priceSource, storedSettings, settings, defaultRoofType, projectSettings, quantities, isExterior, isPriced, PRICE_MISSING, priceRange, buildPhases, estimate, roomArea, roomAreaNet, deduplicateWallLengths, computeStairwellExclusion, formatXAF, toEUR, formatEUR, formatXAFWithEUR, bordereauCSV, sanityChecks };
 })();
 
 if (typeof module !== 'undefined') module.exports = CostEstimate;

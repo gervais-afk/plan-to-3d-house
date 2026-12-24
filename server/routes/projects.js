@@ -51,7 +51,7 @@ function cabinetMercurialeApi(req, res) {
   }
   if (req.method === 'GET') return sendJson(res, 200, cabinetStore.readMercuriale(ROOT));
   if (req.method !== 'POST') return sendJson(res, 405, { error: 'Méthode non autorisée.' });
-  return readBody(req, res, 64 * 1024, body => {
+  return readBody(req, res, 256 * 1024, body => {
     try { return sendJson(res, 200, cabinetStore.saveMercuriale(ROOT, body)); }
     catch (error) { return sendJson(res, error.status || 500, { error: error.status ? error.message : 'Enregistrement de la mercuriale impossible.' }); }
   });

@@ -61,3 +61,87 @@ test('CostEstimate applique la mercuriale du cabinet sur bordereau, BA/HA et VRD
     CostEstimate.setCabinetMercuriale(null);
   }
 });
+
+const CabinetPrices = require('../js/cabinetPrices.js');
+const sheet = extra => ({ price: 3000, unit: 'm²', status: 'valide', source: 'Devis Test', date: '2026-12-20', city: 'douala', labour: 'comprise', label: 'Enduit', ...extra });
+const withCabinet = (mercuriale, run) => { CostEstimate.setCabinetMercuriale(mercuriale); try { return run(); } finally { CostEstimate.setCabinetMercuriale(null); } };
+const inTmp = run => { const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'archicam-prix-')); try { run(tmp); } finally { fs.rmSync(tmp, { recursive: true, force: true }); } };
+
+test('Prix du cabinet : enregistrés avec leur provenance, un prix validé exige une source et une date', () => inTmp(tmp => {
+  const saved = cabinetStore.saveMercuriale(tmp, { prices: {}, items: { 'enduit-interieur': sheet(), blockPrice20: sheet({ price: 480, unit: 'u' }), blockPrice15: sheet({ price: 390, unit: 'u', status: 'a-valider' }) } });
+  assert.deepEqual(saved.items['enduit-interieur'], sheet());
+  assert.deepEqual(saved.prices, { blockPrice20: 480 }, 'un prix à valider n’est pas un tarif');
+  for (const [bad, reason] of [[{ source: '' }, /source/], [{ date: '' }, /date/], [{ date: '2026-02-31' }, /date/], [{ price: 0 }, /montant/], [{ price: '12' }, /montant/], [{ unit: 'kg' }, /unité/], [{ status: 'ok' }, /statut/]]) {
+    assert.throws(() => cabinetStore.saveMercuriale(tmp, { prices: {}, items: { plinthes: sheet(bad) } }), reason);
+  }
+  assert.throws(() => cabinetStore.saveMercuriale(tmp, { items: JSON.parse('{"__proto__":{"price":1}}') }), /identifiant/);
+  assert.deepEqual(cabinetStore.readMercuriale(tmp), saved, 'un refus ne modifie rien');
+  // Ancien format d'envoi : les fiches restent, sauf le tarif contredit.
+  const old = cabinetStore.saveMercuriale(tmp, { prices: { blockPrice20: 500 } });
+  assert.deepEqual(Object.keys(old.items).sort(), ['blockPrice15', 'enduit-interieur']);
+  assert.deepEqual(old.prices, { blockPrice20: 500 });
+}));
+
+test('Prix du cabinet : une fiche abîmée n’efface pas les autres', () => inTmp(tmp => {
+  fs.mkdirSync(path.join(tmp, '.cabinet'));
+  fs.writeFileSync(path.join(tmp, '.cabinet', 'mercuriale.json'), JSON.stringify({ prices: { blockPrice20: 480 }, items: { plinthes: { price: 'x' }, dallage: sheet() } }));
+  const read = cabinetStore.readMercuriale(tmp);
+  assert.deepEqual(Object.keys(read.items), ['dallage']);
+  assert.equal(read.prices.blockPrice20, 480);
+}));
+
+test('Calculateur : seul un prix validé, dans la bonne unité, chiffre un poste ; l’enveloppe ne bouge pas', () => {
+  const base = CostEstimate.estimate(villa, villa.estimate), find = (e, id) => e.materials.find(m => m.id === id);
+  assert.equal(find(base, 'enduit-interieur').cost, null);
+  withCabinet({ prices: {}, items: { 'enduit-interieur': sheet(), 'enduit-facade': sheet({ status: 'a-valider' }), plinthes: sheet() } }, () => {
+    const e = CostEstimate.estimate(villa, villa.estimate), done = find(e, 'enduit-interieur');
+    assert.equal(done.cost, done.quantity * 3000);
+    assert.equal(done.source, 'Cabinet : Devis Test, 20/12/2026, Douala, main-d’œuvre comprise');
+    assert.equal(find(e, 'enduit-facade').cost, null, 'à valider');
+    assert.equal(find(e, 'plinthes').cost, null, 'm² au lieu de ml');
+    assert.equal(e.coverage.pricedCount, base.coverage.pricedCount + 1);
+    assert.ok(Math.abs(e.coverage.total - base.coverage.total - done.cost) < 0.01);
+    for (const key of ['total', 'overall', 'lots', 'phases']) assert.deepEqual(e[key], base[key], key);
+  });
+});
+
+test('Calculateur : le tarif du cabinet s’applique aux projets déjà enregistrés, pas à un prix saisi exprès', () => {
+  const stored = CostEstimate.settings({}); // repères publics figés par les anciennes versions
+  withCabinet({ prices: { blockPrice20: 480, concretePrice: 90000 } }, () => {
+    assert.equal(CostEstimate.projectSettings(villa, stored).blockPrice20, 480);
+    assert.equal(CostEstimate.projectSettings(villa, stored).structure.concretePrice, 90000);
+    assert.equal(CostEstimate.projectSettings(villa, { ...stored, blockPrice20: 450 }).blockPrice20, 450);
+    const saved = CostEstimate.storedSettings(villa, CostEstimate.projectSettings(villa, { ...stored, blockPrice15: 400 }));
+    assert.equal(saved.blockPrice20, undefined, 'le tarif courant n’est pas figé');
+    assert.equal(saved.structure.concretePrice, undefined);
+    assert.equal(saved.blockPrice15, 400);
+    assert.ok(require('../server/context.js').estimateSettingsValid(saved));
+  });
+});
+
+test('Liste des prix : tous les postes du projet une fois, propositions jamais validées', () => {
+  const estimate = CostEstimate.estimate(villa, villa.estimate), rows = CabinetPrices.rows(estimate, { prices: { blockPrice20: 480 }, items: { ancien: sheet({ label: 'Poste ancien' }) } });
+  const ids = rows.map(r => r.id);
+  assert.equal(new Set(ids).size, ids.length);
+  estimate.materials.forEach(m => assert.ok(ids.includes(m.priceId), m.label));
+  Object.keys(cabinetStore.MERCURIALE_FIELDS).forEach(key => assert.ok(ids.includes(key), key));
+  assert.equal(rows.find(r => r.id === 'ancien').label, 'Poste ancien');
+  assert.equal(rows.find(r => r.id === 'blockPrice20').item.price, 480);
+  const proposed = rows.map(r => CabinetPrices.suggestion(r.id, r.unit)).filter(Boolean);
+  assert.ok(proposed.length > 5);
+  proposed.forEach(p => { assert.equal(p.status, 'a-valider'); assert.match(p.source, /non vérifiée/); });
+  assert.equal(CabinetPrices.suggestion('dallage', 'm³'), null);
+  assert.match(CabinetPrices.problem(sheet({ source: ' ' })), /source/);
+  assert.equal(CabinetPrices.problem(sheet()), null);
+});
+
+test('Documents remis au client ou aux entreprises : aucun prix interne du cabinet', async () => {
+  const items = Object.fromEntries(CostEstimate.estimate(villa, villa.estimate).materials.filter(m => m.internal).map(m => [m.priceId, sheet({ price: 7777, unit: m.unit })]));
+  await withCabinet({ prices: {}, items }, () => {
+    const e = CostEstimate.estimate(villa, villa.estimate);
+    assert.ok(e.materials.every(m => CostEstimate.isPriced(m)));
+    const DevisPdf = require('../js/devisPdf.js');
+    assert.doesNotMatch(JSON.stringify(DevisPdf.buildMetreModel ? DevisPdf.buildMetreModel(villa, e, {}) : DevisPdf.buildModel(villa, e, {})), /7777|Devis Test/);
+  });
+  assert.match(fs.readFileSync(path.join(__dirname, '../js/planBook.js'), 'utf8'), /isPriced\(m\) && !m\.internal/);
+});

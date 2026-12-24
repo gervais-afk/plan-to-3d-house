@@ -20,7 +20,7 @@ const ScriptManifest = (() => {
       ...js(['icons', 'motion', 'levelHeights', 'facadeElements', 'siteVrd', 'houseDataCore', 'data', 'projectLoader']),
       'assets/vendor/pdf.min.js',
       // Métré, estimation et exports
-      ...js(['quantityLots', 'costEstimate', 'calculatorBridge', 'estimateDecisionSupport', 'xlsxExport', 'devisPdf', 'promoterAnalysis', 'habitability']),
+      ...js(['quantityLots', 'costEstimate', 'cabinetPrices', 'calculatorBridge', 'estimateDecisionSupport', 'xlsxExport', 'devisPdf', 'promoterAnalysis', 'habitability']),
       // Modules stratégiques
       ...js(['vectorization', 'dxfImport', 'ifcImport', 'structuralAnalysis', 'bimExport', 'bioclimaticAudit', 'bioclimaticAnalysis',
         'smartAnnotations', 'realtimeCollaboration', 'versionComparison', 'sketchRecognition', 'variantGenerator',

@@ -244,6 +244,7 @@
     <div class="ed-est-tabs" role="tablist" aria-label="Sections de l’estimation">
       <button type="button" role="tab" id="est-tab-works" data-est-tab="works" aria-controls="est-panel-works" aria-selected="true">Métré &amp; Travaux</button>
       <button type="button" role="tab" id="est-tab-phases" data-est-tab="phases" aria-controls="est-panel-phases" aria-selected="false" tabindex="-1">Phasage &amp; Achats</button>
+      <button type="button" role="tab" id="est-tab-prices" data-est-tab="prices" aria-controls="est-panel-prices" aria-selected="false" tabindex="-1">Prix du cabinet</button>
       <button type="button" role="tab" id="est-tab-promoter" data-est-tab="promoter" aria-controls="est-panel-promoter" aria-selected="false" tabindex="-1">Bilan Promoteur &amp; EUR</button>
     </div>
     <div class="ed-est-body">
@@ -297,23 +298,23 @@
           <fieldset class="ed-est-group"><legend>Trésorerie de chantier</legend>
             <div class="ed-field"><label for="est-duration">Durée du chantier (mois)</label><input id="est-duration" type="number" min="2" max="60" step="1" inputmode="numeric" placeholder="selon la surface"></div>
           </fieldset>
-          <fieldset class="ed-est-group" id="est-mercuriale-box"><legend>Mercuriale personnalisée du cabinet (.cabinet/)</legend>
-            <div class="ed-field"><label for="merc-blockPrice20">Agglo 20 (FCFA/u)</label><input id="merc-blockPrice20" data-merc="blockPrice20" type="number" min="0" step="5" placeholder="425"></div>
-            <div class="ed-field"><label for="merc-blockPrice15">Agglo 15 (FCFA/u)</label><input id="merc-blockPrice15" data-merc="blockPrice15" type="number" min="0" step="5" placeholder="365"></div>
-            <div class="ed-field"><label for="merc-concretePrice">Béton 350 kg (FCFA/m³)</label><input id="merc-concretePrice" data-merc="concretePrice" type="number" min="0" step="1000" placeholder="75000"></div>
-            <div class="ed-field"><label for="merc-ha12Price">Barre HA12 / 12 m (FCFA)</label><input id="merc-ha12Price" data-merc="ha12Price" type="number" min="0" step="100" placeholder="7800"></div>
-            <div class="ed-field"><label for="merc-fenceWallPrice">Clôture enduite (FCFA/m²)</label><input id="merc-fenceWallPrice" data-merc="fenceWallPrice" type="number" min="0" step="500" placeholder="18500"></div>
-            <div class="ed-field"><label for="merc-pavingPrice">Pavés posés (FCFA/m²)</label><input id="merc-pavingPrice" data-merc="pavingPrice" type="number" min="0" step="500" placeholder="12500"></div>
-            <div class="ed-row" style="grid-column:1/-1;margin-top:6px;">
-              <button type="button" id="merc-save" class="ed-primary">Enregistrer pour le cabinet</button>
-              <button type="button" id="merc-reset">Réinitialiser repères</button>
-              <span id="merc-status" class="ed-note" role="status"></span>
-            </div>
-          </fieldset>
         </div>
         <div id="est-phases-result"></div>
       </section>
     </form>
+
+    <section id="est-panel-prices" class="ed-est-panel" role="tabpanel" aria-labelledby="est-tab-prices" hidden>
+      <p class="ed-note">Vos prix, communs à tous les projets. Seul un prix <strong>validé</strong> entre dans le bordereau, avec sa source et sa date ; un prix « à valider » n’entre dans aucun total. L’enveloppe des travaux au m² n’en dépend pas.</p>
+      <div class="ed-price-tools">
+        <label for="price-filter">Afficher</label>
+        <select id="price-filter"><option value="all">Tous les postes</option><option value="none">Sans prix</option><option value="a-valider">À valider</option><option value="valide">Validés</option></select>
+        <button type="button" id="price-suggest">Proposer les prix d’Archi Cam AI</button>
+        <button type="button" id="price-save" class="ed-primary">Enregistrer les prix</button>
+      </div>
+      <p id="price-count" class="ed-note"></p>
+      <p id="price-status" class="ed-note" role="status"></p>
+      <div id="price-list"></div>
+    </section>
 
     <section id="est-panel-promoter" class="ed-est-panel" role="tabpanel" aria-labelledby="est-tab-promoter" hidden>
       <div id="est-promoter-box" class="ed-est-group">
@@ -801,6 +802,7 @@
   <script src="assets/vendor/pdf.min.js"></script>
   <script src="js/quantityLots.js"></script>
   <script src="js/costEstimate.js"></script>
+  <script src="js/cabinetPrices.js"></script>
   <script src="js/calculatorBridge.js"></script>
   <script src="js/estimateDecisionSupport.js"></script>
   <script src="js/xlsxExport.js"></script>
