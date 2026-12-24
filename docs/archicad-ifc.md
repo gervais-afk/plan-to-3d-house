@@ -1,5 +1,7 @@
 # Export IFC vers Archicad : contrôle automatique et essai réel
 
+> **Deux chemins vers Archicad.** Ce document décrit l'**export IFC**, utilisable par tout cabinet. Sur un poste où Archicad 30, l'extension Tapir et le pont ArchiCam sont installés, l'éditeur propose aussi l'envoi direct : voir la section 4.
+
 L’atelier exporte la maquette en **IFC2X3** (`BIMExport.exportToIFC`, `js/bimExport.js`) : niveaux, murs percés, portes, fenêtres, dalles avec trémies, pièces, poteaux et toitures. Repère : X = x du plan, Y = −z, Z = altitude. Escaliers et mobilier ne sont pas exportés.
 
 ## 1. Contrôle automatique (sur ce poste, sans Archicad)
@@ -47,3 +49,21 @@ Un `.tpl` est un fichier binaire propre à Archicad : il ne peut être produit q
 3. Pour chaque projet : nouveau projet depuis ce gabarit, puis **Fichier → Interopérabilité → Fusionner** le `.ifc` exporté : les éléments arrivent dans les calques et vues déjà préparés.
 
 Livrer le `.ifc` accompagné de ce `.tpl` donne au cabinet destinataire un dossier prêt à mettre en page. Le gabarit se versionne à part (hors de ce dépôt, il dépend de la version d’Archicad).
+
+## 4. Envoi direct et contrôle depuis l’éditeur
+
+Menu **Exporter & Livrables** :
+
+| Bouton | Ce qu’il fait |
+|---|---|
+| **Envoyer vers Archicad** | enregistre le plan si besoin, montre le fichier de destination, puis construit la maison dans le projet ouvert dans Archicad. Un nouvel envoi remplace la maquette du précédent ; ce que l’architecte a dessiné lui-même est conservé. |
+| **Contrôler la maquette** | relit la maquette ouverte dans Archicad, sans la modifier : éléments en double ou qui se recouvrent, éléments sans appui, écarts de volume à l’export IFC, pièces sans accès, éléments sans article, et quantités mesurées par Archicad. |
+
+Conditions : l’atelier et Archicad tournent sur le **même ordinateur**, Archicad est ouvert sur un projet avec l’extension **Tapir**, et le dossier du pont (`ArchiCam-BIM-Bridge`, hors de ce dépôt) est à côté de celui de l’atelier. Sinon les boutons restent masqués ou la fenêtre dit quoi faire.
+
+| Variable | Rôle | Défaut |
+|---|---|---|
+| `ARCHICAM_PONT_ARCHICAD` | dossier du pont | `../ArchiCam-BIM-Bridge` |
+| `ARCHICAD_PORT` | port local d’Archicad | `19723` |
+
+Garde-fous (`server/routes/archicad.js`) : une seule action à la fois ; requêtes de ce poste uniquement, et de l’architecte seul si le portail privé est actif ; envoi refusé si le fichier ouvert a changé depuis la confirmation ; contrôle refusé si Archicad contient un autre projet ; avertissement si le plan a changé depuis le dernier envoi. Le contrôle porte sur la géométrie : il ne dimensionne rien et ne remplace ni l’architecte ni l’ingénieur.

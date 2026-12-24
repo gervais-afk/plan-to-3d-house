@@ -14,6 +14,7 @@ const { saveRender, galleryFlags, saveGenerated, galleryMedia, listPanoramas, sa
 const { renderProjectVideo, saveVideo, saveSequenceFrame, saveSequenceManifest } = require('./routes/projectVideo');
 const { videoQuote, submitVideo, videoStatus } = require('./routes/aiVideo');
 const { listSequences, assembleFilm } = require('./routes/film');
+const { archicadPresence, archicadApi } = require('./routes/archicad');
 const { depthVideoQuote, submitDepthVideo, depthVideoStatus, cancelDepthVideo } = require('./routes/depthVideo');
 
 const projectRoute = name => new RegExp(`^/api/projects/[^/]+/${name}$`);
@@ -78,6 +79,9 @@ const routes = [
   { pattern: projectRoute('style-bible'), handle: c => styleBibleApi(c.req, c.res, c.urlPath, c.access) },
   { pattern: projectRoute('assistant-history'), handle: c => assistantHistoryApi(c.req, c.res, c.urlPath, c.access) },
   { pattern: projectRoute('generate-ab-variants'), handle: c => generateAbVariantsApi(c.req, c.res, c.urlPath, c.access) },
+  // Pont Archicad (poste local uniquement)
+  { method: 'GET', path: '/api/archicad', handle: c => archicadPresence(c.req, c.res, c.access) },
+  { pattern: projectRoute('archicad'), handle: c => archicadApi(c.req, c.res, c.urlPath, c.access) },
   { method: 'GET', path: '/api/projects/compare', handle: c => compareProjectsApi(c.req, c.res, c.url, c.access) },
   { method: 'GET', path: '/api/projects', handle: c => listProjects(c.res, c.access.only) },
   { method: 'POST', path: '/api/save-project', handle: c => saveProject(c.req, c.res) }

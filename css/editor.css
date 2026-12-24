@@ -1759,3 +1759,14 @@ button:disabled { opacity: .6; cursor: default; }
   .show-steps small { display: none; }
 }
 @media (max-height: 620px) and (min-width: 900px) { .show .show-title { font-size: var(--text-2xl); } .show .show-label { margin-top: var(--space-3); } }
+
+/* Pont Archicad : envoi et contrôle de la maquette */
+.ed-archicad { width: min(560px, calc(100vw - 24px)); overflow-y: auto; }
+.ed-archicad [hidden], [data-archicad][hidden] { display: none; }
+.ed-archicad-body p { margin: 0 0 8px; font-size: 13px; line-height: 1.5; }
+.ed-archicad-list { margin: 0 0 10px; padding-left: 18px; font-size: 13px; line-height: 1.6; }
+.ed-archicad-see { padding: 1px 8px; font-size: 12px; }
+.ed-archicad-table { width: 100%; margin: 10px 0; border-collapse: collapse; font-size: 13px; }
+.ed-archicad-table caption { padding-bottom: 6px; text-align: left; font-weight: 600; }
+.ed-archicad-table th, .ed-archicad-table td { padding: 5px 0; border-top: 1px solid var(--rule); font-weight: 400; text-align: left; }
+.ed-archicad-table td { text-align: right; font-variant-numeric: tabular-nums; }
