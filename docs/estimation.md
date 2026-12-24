@@ -97,7 +97,7 @@ Onglet *Prix du cabinet* de la fenêtre *Estimation FCFA* de l'éditeur : une li
 
 ## Feuille des demandes (Google Sheets)
 
-`docs/apps-script/celluleSure.js` contient la fonction à coller dans le projet Apps Script pour qu'une saisie de visiteur ne devienne jamais une formule. Colonnes P (lien WhatsApp) et Q (statut de relance) exclues ; protections anti-spam existantes inchangées.
+`docs/apps-script/Code.gs` est le script complet qui reçoit les demandes dans Google Sheets (colonnes A à O ; P, lien WhatsApp, et Q, statut de relance, ne sont jamais touchées). Aucune saisie de visiteur ne devient une formule, seul un lien du calculateur est gardé, et un doublon n'est retenu qu'après l'écriture. L'adresse `NOTIFY_EMAIL` est à renseigner avant de coller. Mise à jour : Déployer > Gérer les déploiements > Nouvelle version, pour garder la même adresse `/exec`. Tests : `tests/apps-script-leads.test.cjs`.
 
 ## Avant-métré Béton armé & HA
 
