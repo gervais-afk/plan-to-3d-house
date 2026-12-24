@@ -45,11 +45,11 @@
   },
   "residence-verandas : étage 1 avec fantôme du RDC": {
     "calls": 2720,
-    "sha256": "7c98a375583b824b8d80ca21af3bf6ce548c826eb17bac741eeecfbd182ed0e5"
+    "sha256": "4f1d300b8a30a05bb13710ae00a2e64bdcb5193e4f840647d6e2a43d1d85abaa"
   },
   "residence-verandas : étage 1 sans fantôme": {
     "calls": 2580,
-    "sha256": "04b3ca919fc5749326b1fa4a6e262d5891a2132440b40db200f602a82d665865"
+    "sha256": "c5e39b60761d2487e62b1f7bce92945222cd0cc609095bff41d6eb1147e8a1f4"
   },
   "maison-croquis : vue par défaut": {
     "calls": 1440,

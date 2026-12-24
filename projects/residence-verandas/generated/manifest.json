@@ -10,7 +10,7 @@
       "notes": "Capture issue de la maquette Three.js ; vue de référence, et non photographie ni rendu IA.",
       "room": "living",
       "catalog": false,
-      "book": true,
+      "book": false,
       "cover": false
     },
     {
@@ -18,7 +18,7 @@
       "type": "image",
       "file": "projects/residence-verandas/generated/renders/vue-sejour.jpg",
       "label": "Séjour",
-      "notes": "Capture de la maquette Three.js, avec plafonds et luminaires (4 décembre 2026).",
+      "notes": "Capture de la maquette Three.js, avec plafonds et luminaires (24 décembre 2026, sols en carrelage).",
       "room": "r12",
       "generator": "Three.js",
       "kind": "Vue 3D",
@@ -30,7 +30,7 @@
       "type": "image",
       "file": "projects/residence-verandas/generated/renders/vue-sejour-ouvert.jpg",
       "label": "Séjour ouvert",
-      "notes": "Capture de la maquette Three.js, avec plafonds et luminaires (4 décembre 2026).",
+      "notes": "Capture de la maquette Three.js, avec plafonds et luminaires (24 décembre 2026, sols en carrelage).",
       "room": "r12",
       "generator": "Three.js",
       "kind": "Vue 3D",
@@ -54,7 +54,7 @@
       "type": "image",
       "file": "projects/residence-verandas/generated/renders/vue-sejour-etage.jpg",
       "label": "Séjour étage",
-      "notes": "Capture de la maquette Three.js, avec plafonds et luminaires (4 décembre 2026).",
+      "notes": "Capture de la maquette Three.js, avec plafonds et luminaires (24 décembre 2026, sols en carrelage).",
       "room": "r15",
       "generator": "Three.js",
       "kind": "Vue 3D",
@@ -66,7 +66,7 @@
       "type": "image",
       "file": "projects/residence-verandas/generated/renders/vue-chambre-parents.jpg",
       "label": "Chambre parents",
-      "notes": "Capture de la maquette Three.js, avec plafonds et luminaires (4 décembre 2026).",
+      "notes": "Capture de la maquette Three.js, avec plafonds et luminaires (24 décembre 2026, sols en carrelage).",
       "room": "r16",
       "generator": "Three.js",
       "kind": "Vue 3D",
@@ -470,8 +470,8 @@
         },
         "aspect": 1.008
       },
-      "catalog": true,
-      "book": true,
+      "catalog": false,
+      "book": false,
       "cover": false
     },
     {
