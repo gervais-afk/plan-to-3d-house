@@ -177,14 +177,40 @@ function prolongerRelance(sheet, ligne) {
   }
 }
 
+/** Nombre d'alertes du jour. Gardé dans les propriétés du script : le cache de Google s'arrête à 6 heures. */
+function compterAlertes(ajout) {
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const jour = new Date().toISOString().slice(0, 10);
+    const compteur = (props.getProperty('emails_du_jour') || '').split('|');
+    const total = (compteur[0] === jour ? Number(compteur[1]) || 0 : 0) + ajout;
+    if (ajout) props.setProperty('emails_du_jour', jour + '|' + total);
+    return total;
+  } catch (err) {
+    // Un compteur en panne ne doit pas bloquer l'alerte ; le plafond horaire limite déjà les envois.
+    console.error('Compteur d\'alertes indisponible : ' + err);
+    return 0;
+  }
+}
+
+/**
+ * À lancer à la main depuis l'éditeur (menu des fonctions > testerAlerte > Exécuter) : envoie un e-mail d'essai
+ * sans rien écrire dans la feuille. Google demande ici l'autorisation si elle manque, et affiche l'erreur exacte.
+ */
+function testerAlerte() {
+  if (!NOTIFY_EMAIL) throw new Error('NOTIFY_EMAIL est vide.');
+  console.log('E-mails encore permis aujourd\'hui par Google : ' + MailApp.getRemainingDailyQuota());
+  console.log('Alertes déjà comptées aujourd\'hui : ' + compterAlertes(0));
+  MailApp.sendEmail({
+    to: NOTIFY_EMAIL,
+    subject: 'Test des alertes du calculateur FCFA',
+    body: 'Si vous lisez ce message, les alertes de nouvelles demandes fonctionnent.'
+  });
+  console.log('E-mail d\'essai remis à Google.');
+}
+
 function prevenir(d) {
-  if (!NOTIFY_EMAIL) return;
-  // Compteur dans les propriétés du script : le cache de Google ne garde rien plus de 6 heures.
-  const props = PropertiesService.getScriptProperties();
-  const jour = new Date().toISOString().slice(0, 10);
-  const compteur = (props.getProperty('emails_du_jour') || '').split('|');
-  const envoyes = compteur[0] === jour ? Number(compteur[1]) || 0 : 0;
-  if (envoyes >= MAX_EMAILS_PER_DAY) return;
+  if (!NOTIFY_EMAIL || compterAlertes(0) >= MAX_EMAILS_PER_DAY) return;
 
   const fcfa = function (n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' FCFA'; };
   const tel = numeroWhatsApp(d.contact);
@@ -207,5 +233,5 @@ function prevenir(d) {
   // Si le prospect a laissé un e-mail, « Répondre » lui écrit directement.
   if (/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]{2,}$/.test(d.contact)) message.replyTo = d.contact;
   MailApp.sendEmail(message);
-  props.setProperty('emails_du_jour', jour + '|' + (envoyes + 1));
+  compterAlertes(1);
 }

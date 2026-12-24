@@ -9,7 +9,7 @@ const code = fs.readFileSync(path.join(__dirname, '../docs/apps-script/Code.gs')
   .replace("const NOTIFY_EMAIL = '';", "const NOTIFY_EMAIL = 'cabinet@exemple.cm';");
 
 // Faux services Google : aucune demande ne quitte la machine.
-function google({ sheetFails = 0, mailFails = false, prefilled = 0, copyFails = false } = {}) {
+function google({ sheetFails = 0, mailFails = false, prefilled = 0, copyFails = false, propsFail = false } = {}) {
   const g = { rows: [], mails: [], cache: new Map(), props: new Map(), locked: false, sheetFails, mailFails };
   g.lien = new Map(); // colonne P : ligne → formule
   g.menu = new Map(); // colonne Q : ligne → liste déroulante
@@ -30,23 +30,24 @@ function google({ sheetFails = 0, mailFails = false, prefilled = 0, copyFails = 
     }
   };
   const context = vm.createContext({
-    console: { error() {} },
+    console: { error() {}, log() {} },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: t => ({ setMimeType: () => t }) },
     LockService: { getScriptLock: () => ({ tryLock: () => (g.locked = true), releaseLock: () => { g.locked = false; } }) },
     CacheService: { getScriptCache: () => ({
       get: k => g.cache.get(k) ?? null,
       put: (k, v, s) => { assert.ok(s <= 21600 && k.length <= 250); g.cache.set(k, v); }
     }) },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: k => g.props.get(k) ?? null, setProperty: (k, v) => g.props.set(k, v) }) },
+    PropertiesService: { getScriptProperties: () => propsFail ? (() => { throw new Error('autorisation'); })() : ({ getProperty: k => g.props.get(k) ?? null, setProperty: (k, v) => g.props.set(k, v) }) },
     Utilities: {
       DigestAlgorithm: { SHA_256: 1 }, Charset: { UTF_8: 1 },
       computeDigest: (_, t) => crypto.createHash('sha256').update(t).digest(),
       base64EncodeWebSafe: b => Buffer.from(b).toString('base64url')
     },
     SpreadsheetApp: { CopyPasteType: { PASTE_FORMULA: 'formule', PASTE_DATA_VALIDATION: 'menu' }, getActiveSpreadsheet: () => ({ getSheets: () => [sheet] }), flush() {} },
-    MailApp: { sendEmail: m => { assert.equal(g.locked, false); if (g.mailFails) throw new Error('mail'); g.mails.push(m); } }
+    MailApp: { getRemainingDailyQuota: () => 100, sendEmail: m => { assert.equal(g.locked, false); if (g.mailFails) throw new Error('mail'); g.mails.push(m); } }
   });
   vm.runInContext(code, context);
+  g.testerAlerte = () => context.testerAlerte();
   g.post = body => JSON.parse(context.doPost({ postData: { contents: typeof body === 'string' ? body : JSON.stringify(body) } }));
   return g;
 }
@@ -127,6 +128,20 @@ test('Un e-mail en échec ne déclare pas la demande perdue', () => {
   const g = google({ mailFails: true });
   assert.deepEqual(g.post(demande()), { ok: true });
   assert.equal(g.rows.length, 2);
+});
+
+test('Un compteur en panne ne bloque pas l\'alerte', () => {
+  const g = google({ propsFail: true });
+  assert.deepEqual(g.post(demande()), { ok: true });
+  assert.equal(g.mails.length, 1);
+});
+
+test('testerAlerte envoie un e-mail sans écrire dans la feuille, et montre l\'erreur', () => {
+  const g = google();
+  g.testerAlerte();
+  assert.equal(g.mails[0].to, 'cabinet@exemple.cm');
+  assert.equal(g.rows.length, 0);
+  assert.throws(() => google({ mailFails: true }).testerAlerte(), /mail/);
 });
 
 test('Plafonds : 20 demandes par heure et 30 e-mails par jour', () => {
