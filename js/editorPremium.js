@@ -237,7 +237,7 @@
       // Couverture : façade photoréaliste du projet si elle existe, sinon vue 3D du studio, sinon rien.
       const [images, cabinet] = await Promise.all([projectImages(data), loadCabinet()]);
       const missing = missingNotice(data, cabinet);
-      await APSGenerator.generateAPS(data, window.studio || window.RENDER_STUDIO || null, null, { coverImage: images.facade, cabinet });
+      await APSGenerator.generateAPS(data, window.studio || window.RENDER_STUDIO || null, null, { coverImage: images.facade, interiors: images.interiors, cabinet });
       showToast(missing.message
         ? `APS généré — ${missing.message} (masqués du cartouche).`
         : 'APS généré avec succès.', 'success');
@@ -251,32 +251,35 @@
   }
 
   /**
-   * Exporter le devis estimatif PDF (BQE en FCFA), complément du classeur .xlsx
+   * Exporter le devis (client) ou le métré à chiffrer (entreprises), depuis la même estimation.
    */
-  async function exportDevisPdf() {
+  async function exportEstimatePdf(method, label) {
     const DevisPdfLib = (typeof window !== 'undefined' && window.DevisPdf) || null;
-    if (!DevisPdfLib || typeof DevisPdfLib.exportPDF !== 'function') {
+    if (!DevisPdfLib || typeof DevisPdfLib[method] !== 'function') {
       showToast('Module Devis PDF non chargé', 'error');
       return false;
     }
 
     const data = getProjectData();
     if (!data || !data.rooms?.length) {
-      showToast('Dessinez au moins une pièce avant de générer le devis', 'error');
+      showToast(`Dessinez au moins une pièce avant de générer le document (${label})`, 'error');
       return false;
     }
 
     try {
       const cabinet = await loadCabinet();
-      const out = await DevisPdfLib.exportPDF(data, null, { cabinet });
-      showToast(`Devis estimatif PDF exporté (${out.pages} page${out.pages > 1 ? 's' : ''}).`, 'success');
+      const out = await DevisPdfLib[method](data, null, { cabinet });
+      const missing = missingNotice(data, cabinet).message;
+      showToast(`${label} PDF exporté (${out.pages} page${out.pages > 1 ? 's' : ''})${missing ? ` — ${missing} (absents du document)` : ''}.`, 'success');
       return true;
     } catch (error) {
-      console.error('Erreur export devis PDF:', error);
-      showToast('Erreur lors de l’export du devis PDF : ' + error.message, 'error');
+      console.error(`Erreur export PDF (${label}) :`, error);
+      showToast(`${label} : export PDF impossible (${error.message})`, 'error');
       return false;
     }
   }
+  const exportDevisPdf = () => exportEstimatePdf('exportPDF', 'Devis client');
+  const exportMetrePdf = () => exportEstimatePdf('exportMetrePDF', 'Métré entreprises');
 
   /**
    * Exporter le dossier APD / Permis de construire (pièces PC-01 à PC-08 reliées en PDF)
@@ -485,6 +488,7 @@
     generateAPS: handleGenerateAPS,
     exportCatalog: exportPremiumPDF,
     exportDevisPdf,
+    exportMetrePdf,
     exportApdDossier
   };
 

@@ -212,7 +212,7 @@
       const a = analyze(project, { ...options, estimate: { ...est, total }, promoter: { ...cfg, ...promoter } });
       return { margin: a.sale.marginMid, deltaMargin: a.sale.marginMid - base.sale.marginMid, netYield: netYield(a), deltaYield: netYield(a) - netYield(base) };
     };
-    const costOf = prefix => (est.materials || []).filter(m => m.id.startsWith(prefix)).reduce((sum, m) => sum + m.cost, 0) * (1 + (est.settings?.contingency || 0));
+    const costOf = prefix => (est.materials || []).filter(m => m.id.startsWith(prefix)).reduce((sum, m) => sum + (m.cost || 0), 0) * (1 + (est.settings?.contingency || 0));
     const concrete = costOf('ba-'), steel = costOf('ha-');
     const candidates = [
       { id: 'beton', label: 'Prix du béton', ok: concrete > 0, reason: 'lot béton armé absent du métré', at: f => run({}, concrete * (f - 1)) },

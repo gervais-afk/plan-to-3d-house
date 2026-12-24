@@ -22,6 +22,7 @@ function fakeStudio({ plan = { meta: { name: 'Plan en cours' }, walls: [{ id: 'w
   const EditorPremiumAPI = {
     generateAPS: async () => { log.push(['APS']); return true; },
     exportDevisPdf: async () => { log.push(['devisPdf']); return true; },
+    exportMetrePdf: async () => { log.push(['metrePdf']); return true; },
     exportCatalog: async () => { log.push(['catalogue']); return true; },
     exportApdDossier: async () => { log.push(['APD']); return true; },
     ...premium
@@ -89,7 +90,7 @@ test('Chaîne complète depuis un brief : six étapes dans l’ordre, dossier cr
     assert.deepEqual(s.save, ['done', 'Dossier « villa-kribi » enregistré · Révision V2.']);
     assert.deepEqual(s.safety, ['done', 'Profil cabinet, cartouche légal et verrou Porte E validés.']);
     assert.equal(s.deliverables[0], 'done');
-    assert.match(s.deliverables[1], /^Téléchargés : APS Auto PDF, Devis & Métré \(\.xlsx\), Devis estimatif PDF, Cahier de plans A3 PDF, Catalogue Premium PDF · Enveloppe travaux : 52\s000\s000 – 61\s000\s000 FCFA$/);
+    assert.match(s.deliverables[1], /^Téléchargés : APS Auto PDF, Devis & Métré \(\.xlsx\), Devis estimatif PDF, Métré entreprises PDF, Cahier de plans A3 PDF, Catalogue Premium PDF · Enveloppe travaux : 52\s000\s000 – 61\s000\s000 FCFA$/);
 
     const calls = h.requests.filter(r => !r.path.endsWith('assistant-history')).map(r => `${r.method} ${r.path}`);
     assert.deepEqual(calls, [
@@ -111,7 +112,7 @@ test('Chaîne complète depuis un brief : six étapes dans l’ordre, dossier cr
 
     assert.deepEqual(studio.log, [
       ['loadProject', 'Villa Kribi'], ['autoFurnishRooms'],
-      ['APS'], ['xlsx', 'villa-kribi', 'villa-kribi'], ['devisPdf'], ['cahier', 'villa-kribi', true], ['catalogue']
+      ['APS'], ['xlsx', 'villa-kribi', 'villa-kribi'], ['devisPdf'], ['metrePdf'], ['cahier', 'villa-kribi', true], ['catalogue']
     ], 'dossier APD décoché par défaut');
     assert.equal(studio.EditorAPI.S.p.meta.architect, 'Atelier K', 'méta du cartouche serveur reprise');
     assert.equal(h.window.location.search, '?project=villa-kribi', 'adresse de la page mise à jour');
@@ -143,7 +144,7 @@ test('Chaîne complète sur le plan actif : corrections PMR appliquées, dossier
     assert.equal(studio.EditorAPI.S.p.meta.subtitle, 'Déjà écrit', 'la notice ne remplace pas un texte existant');
     assert.equal(studio.EditorAPI.S.p.meta.parti, 'Patio central');
     assert.equal(s.deliverables[0], 'warn');
-    assert.match(s.deliverables[1], /Téléchargés : APS Auto PDF, Devis & Métré \(\.xlsx\), Devis estimatif PDF, Dossier APD \/ Permis PDF/);
+    assert.match(s.deliverables[1], /Téléchargés : APS Auto PDF, Devis & Métré \(\.xlsx\), Devis estimatif PDF, Métré entreprises PDF, Dossier APD \/ Permis PDF/);
     assert.match(s.deliverables[1], /Alertes : Catalogue PDF : composition impossible \(plan vide ou module catalogue absent\)$/);
     assert.equal(studio.log.some(([name]) => name === 'cahier'), false, 'cahier décoché');
     assert.equal(h.requests.some(r => r.path === 'api/ai/generate-plan'), false, 'pas de génération sans brief');

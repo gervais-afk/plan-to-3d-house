@@ -192,7 +192,7 @@
               <span id="client-pdf-status" role="status"></span>
               <div class="book-tools">
                 <button type="button" id="book-open" class="btn-toggle btn-small"><svg class="i" aria-hidden="true"><use href="#i-book"></use></svg> Composer le cahier A3</button>
-                <button type="button" id="catalog-pdf" class="btn-toggle btn-small"><svg class="i" aria-hidden="true"><use href="#i-gallery"></use></svg> Catalogue des intérieurs (PDF)</button>
+                <button type="button" id="catalog-pdf" class="btn-toggle btn-small"><svg class="i" aria-hidden="true"><use href="#i-gallery"></use></svg> Catalogue d’images (PDF)</button>
                 <span id="book-status" role="status"></span>
               </div>
             </fieldset>
@@ -322,7 +322,7 @@
           <button type="button" id="guided-next" class="btn-toggle dock-arrow" aria-label="Étape suivante">→</button>
         </div>
         <button type="button" id="guided-action" class="btn-toggle guided-next">Démarrer la visite</button>
-        <details id="cockpit-tools" hidden><summary>Atlas de visite</summary><div><button type="button" data-atlas="plans">Cahier de plans</button><button type="button" data-atlas="photos">Perspectives HD</button><button type="button" data-atlas="estimate">Estimation &amp; devis</button><button type="button" data-atlas="renders">Studio de rendus IA</button></div><section id="atlas-estimate" hidden aria-labelledby="atlas-estimate-title"><h3 id="atlas-estimate-title">Métré &amp; estimation indicative</h3><label>Standing <select id="atlas-standing"><option value="moyen">Moyen standing</option><option value="haut">Haut standing</option></select></label><div id="atlas-estimate-data" aria-live="polite"></div><button type="button" id="atlas-bqe">Télécharger le BQE · CSV</button><button type="button" id="atlas-bqe-xlsx">Télécharger le BQE · Excel (.xlsx)</button><button type="button" id="atlas-bqe-pdf">Télécharger le devis estimatif · PDF</button><small>Ordres de grandeur indicatifs au Cameroun, en FCFA ; prix à confirmer auprès des entreprises. Ce document n’est pas un devis contractuel.</small></section></details>
+        <details id="cockpit-tools" hidden><summary>Atlas de visite</summary><div><button type="button" data-atlas="plans">Cahier de plans</button><button type="button" data-atlas="photos">Perspectives HD</button><button type="button" data-atlas="estimate">Estimation &amp; devis</button><button type="button" data-atlas="renders">Studio de rendus IA</button></div><section id="atlas-estimate" hidden aria-labelledby="atlas-estimate-title"><h3 id="atlas-estimate-title">Métré &amp; estimation indicative</h3><label>Standing <select id="atlas-standing"><option value="moyen">Moyen standing</option><option value="haut">Haut standing</option></select></label><div id="atlas-estimate-data" aria-live="polite"></div><button type="button" id="atlas-bqe">Télécharger le BQE · CSV</button><button type="button" id="atlas-bqe-xlsx">Télécharger le BQE · Excel (.xlsx)</button><button type="button" id="atlas-bqe-pdf">Télécharger le devis client · PDF</button><button type="button" id="atlas-metre-pdf">Télécharger le métré entreprises · PDF</button><small>Ordres de grandeur indicatifs au Cameroun, en FCFA ; prix à confirmer auprès des entreprises. Ce document n’est pas un devis contractuel.</small></section></details>
         <div class="dock-shortcuts">
           <button type="button" class="btn-toggle" id="take-stairs" hidden>Prendre l’escalier</button>
           <select id="visit-level" class="btn-toggle" aria-label="Niveau de la maquette" hidden><option value="all">Vue d’ensemble</option><option value="0">Rez-de-chaussée</option><option value="1">Étage</option></select>
@@ -394,7 +394,7 @@
       </section>
       <section class="book-block" aria-labelledby="book-images-title">
         <h3 id="book-images-title"><span>2</span> Images d’ambiance <small id="book-images-count"></small></h3>
-        <p class="book-note">Cliquez une image pour l’ajouter au cahier ou l’en retirer. Sans sélection, les quatre premières vues sont reprises.</p>
+        <p class="book-note">Cliquez une image pour l’ajouter au cahier ou l’en retirer. Sans sélection, jusqu’à quatre vues de la maquette 3D sont reprises.</p>
         <div id="book-images" class="book-images" role="group" aria-labelledby="book-images-title"></div>
       </section>
       <section class="book-block" aria-labelledby="book-annex-title">

@@ -1348,7 +1348,7 @@ window.startProjectViewer = () => {
     const quantities = result.quantities;
     const format = value => new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 }).format(value);
     estimateData.replaceChildren();
-    [['Surface habitable', `${format(quantities.habitable)} m²`], ['Annexes', `${format(quantities.annexes)} m²`], ['Toiture estimée', `${format(quantities.roofArea)} m²`], ['Budget indicatif', `${CostEstimate.formatXAF(result.total.low)} – ${CostEstimate.formatXAF(result.total.high)}`]].forEach(([label, value]) => {
+    [['Surface habitable', `${format(quantities.habitable)} m²`], ['Annexes', `${format(quantities.annexes)} m²`], ['Toiture du dernier niveau', `${format(quantities.roofArea)} m²`], ['Budget indicatif', `${CostEstimate.formatXAF(result.total.low)} – ${CostEstimate.formatXAF(result.total.high)}`]].forEach(([label, value]) => {
       const row = document.createElement('p');
       row.append(Object.assign(document.createElement('span'), { textContent: label }), Object.assign(document.createElement('strong'), { textContent: value }));
       estimateData.append(row);
@@ -1394,6 +1394,8 @@ window.startProjectViewer = () => {
       const invited=Boolean(ctx&&ctx.role&&ctx.role!=='architect');
       return !invited||Boolean(HOUSE_DATA&&HOUSE_DATA.meta&&HOUSE_DATA.meta.budgetShared===true);
     }
+    // Quantités détaillées et prix repères : documents de travail du cabinet, jamais proposés à l'invité.
+    if(invited) for(const id of ['atlas-bqe','atlas-bqe-xlsx','atlas-metre-pdf']){const btn=document.getElementById(id);if(btn)btn.hidden=true;}
     function updateAtlasEstimate(){
       if(!clientBudgetVisible()){
         estimateOutput.replaceChildren();
@@ -1406,7 +1408,7 @@ window.startProjectViewer = () => {
       const settings=CostEstimate.projectSettings(HOUSE_DATA, HOUSE_DATA.estimate);
       const result=CostEstimate.estimate(HOUSE_DATA,settings),q=result.quantities,fmt=n=>new Intl.NumberFormat('fr-FR',{maximumFractionDigits:1}).format(n);
       estimateOutput.replaceChildren();
-      const rows=[['Surface habitable',`${fmt(q.habitable)} m²`],['Annexes',`${fmt(q.annexes)} m²`],['Parpaings 15 / 20',`${fmt(result.materials.find(x=>x.id==='parpaing-15')?.quantity||0)} / ${fmt(result.materials.find(x=>x.id==='parpaing-20')?.quantity||0)} unités`],['Toiture estimée',`${fmt(q.roofArea)} m²`],['Carrelages',`${fmt(q.tiledArea)} m²`],['Budget indicatif',`${CostEstimate.formatXAF(result.total.low)} – ${CostEstimate.formatXAF(result.total.high)}`]];
+      const rows=[['Surface habitable',`${fmt(q.habitable)} m²`],['Annexes',`${fmt(q.annexes)} m²`],['Parpaings façades / cloisons',['ext','int'].map(role=>fmt(result.materials.filter(m=>m.wall===role).reduce((n,m)=>n+m.quantity,0))).join(' / ')+' unités'],['Toiture du dernier niveau',`${fmt(q.roofArea)} m²`],['Carrelages',`${fmt(q.tiledArea)} m²`],['Budget indicatif',`${CostEstimate.formatXAF(result.total.low)} – ${CostEstimate.formatXAF(result.total.high)}`]];
       if(typeof CostEstimate.formatEUR==='function'){
         rows.push(['Équivalent EUR (parité fixe 655,957)',`${CostEstimate.formatEUR(result.total.low)} – ${CostEstimate.formatEUR(result.total.high)}`]);
       }
@@ -1419,20 +1421,23 @@ window.startProjectViewer = () => {
       document.getElementById('atlas-bqe').onclick=()=>{const csv=CostEstimate.bordereauCSV(result,HOUSE_DATA.meta.name),url=URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download=`${PROJECT_SLUG}-bqe.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
       const bqeXlsxBtn=document.getElementById('atlas-bqe-xlsx');
       if(bqeXlsxBtn) bqeXlsxBtn.onclick=()=>{if(typeof XlsxExport!=='undefined') void XlsxExport.downloadXlsx(HOUSE_DATA,result,{slug:PROJECT_SLUG});};
-      const bqePdfBtn=document.getElementById('atlas-bqe-pdf');
-      if(bqePdfBtn) bqePdfBtn.onclick=async()=>{
-        // Devis estimatif PDF cartouché : même estimation que le BQE, aucune donnée envoyée au serveur.
-        const lib=window.DevisPdf||null;
-        if(!lib||typeof lib.exportPDF!=='function') return;
-        bqePdfBtn.disabled=true;
+      // Devis (client) et métré (entreprises) : même estimation que le BQE, aucune donnée envoyée au serveur.
+      const bindPdf=(id,method)=>{
+        const button=document.getElementById(id),lib=window.DevisPdf||null;
+        if(button) button.onclick=async()=>{
+        if(!lib||typeof lib[method]!=='function') return;
+        button.disabled=true;
         try{
           const cabinet=typeof PdfIdentity!=='undefined'&&typeof PdfIdentity.loadCabinetProfile==='function'
             ? await PdfIdentity.loadCabinetProfile().catch(()=>null) : null;
-          await lib.exportPDF({...HOUSE_DATA,meta:{...(HOUSE_DATA.meta||{}),slug:PROJECT_SLUG}},result,{cabinet});
+          await lib[method]({...HOUSE_DATA,meta:{...(HOUSE_DATA.meta||{}),slug:PROJECT_SLUG}},result,{cabinet});
         }finally{
-          bqePdfBtn.disabled=false;
+          button.disabled=false;
         }
+        };
       };
+      bindPdf('atlas-bqe-pdf','exportPDF');
+      bindPdf('atlas-metre-pdf','exportMetrePDF');
     }
     standing.addEventListener('change',updateAtlasEstimate);
     zone.querySelector('[data-zone="plan"]').onclick = () => browseEdition(zoneRoom.id === 'outside' ? 0 : zoneRoom.level ? 2 : 1);
@@ -1807,7 +1812,7 @@ window.startProjectViewer = () => {
     renderCompleteness();
     document.getElementById('book-images-count').textContent = chosen ? `${chosen} sélectionnée${chosen > 1 ? 's' : ''}` : 'aucune sélection';
     document.getElementById('book-summary').textContent = `Couverture et cartouche, ${sheets.length ? sheets.map(name => name.charAt(0).toLowerCase() + name.slice(1)).join(', ') : 'aucune autre planche'}`
-      + `${sheets.includes('Ambiances') ? ` (${chosen || Math.min(4, bookViews.length)} image${(chosen || Math.min(4, bookViews.length)) > 1 ? 's' : ''})` : ''}`
+      + `${sheets.includes('Ambiances') ? (chosen ? ` (${chosen} image${chosen > 1 ? 's' : ''})` : ' (vues de la maquette)') : ''}`
       + `${annexes ? `, ${annexes} planche${annexes > 1 ? 's' : ''} de l’architecte rangée${annexes > 1 ? 's' : ''} à leur place` : ''}.`;
   }
   function renderBookImages() {
@@ -1974,7 +1979,7 @@ window.startProjectViewer = () => {
           const stEl = document.getElementById('dlg-deliverables-status');
           if (docId === 'brochure') { deliverablesDlg.close(); pdfButton?.click(); return; }
           if (docId === 'catalog') { deliverablesDlg.close(); catalogButton?.click(); return; }
-          if (docId === 'book') { deliverablesDlg.close(); document.getElementById('book-pdf')?.click(); return; }
+          if (docId === 'book') { deliverablesDlg.close(); document.getElementById('book-open')?.click(); return; }
           if (docId === 'synthesis' && typeof PlanBook !== 'undefined' && typeof PlanBook.exportSynthesisBoard === 'function') {
             if (stEl) stEl.textContent = 'Export de la planche de synthèse A3…';
             await assetsReady;

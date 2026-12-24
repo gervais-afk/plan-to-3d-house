@@ -17,6 +17,7 @@
 const CostEstimate = (() => {
   const LH = typeof LevelHeights !== 'undefined' ? LevelHeights : typeof require === 'function' ? require('./levelHeights.js') : null;
   const SV = typeof SiteVrd !== 'undefined' ? SiteVrd : typeof require === 'function' ? require('./siteVrd.js') : null;
+  const QL = typeof QuantityLots !== 'undefined' ? QuantityLots : typeof require === 'function' ? require('./quantityLots.js') : null;
   const SPEC = 'Spécifications techniques Plan / 3D (2026)';
   const SOURCES = [
     { label: 'LeFisk — Construire au Cameroun : prix au m², permis de bâtir (août 2026)', url: 'https://lefisk.cm/blog/construire-au-cameroun-prix-m2-permis-batir-etapes-guide' },
@@ -141,6 +142,17 @@ const CostEstimate = (() => {
     return diameterMm ** 2 / 162;
   }
 
+  /** Mur extérieur : le type du plan décide. L'épaisseur ne sert qu'à défaut de type — un mur de façade peut faire 15 cm. */
+  const isExterior = wall => wall?.type === 'ext' || (!wall?.type && Number(wall?.thick) >= 0.2);
+  const wallThickness = wall => Number(wall?.thick) || (isExterior(wall) ? 0.25 : 0.15);
+  /** Parpaing monté dans un mur fini (enduits compris) : 20, 15 ou 10 cm. */
+  const blockSize = thick => thick >= 0.2 ? 20 : thick >= 0.125 ? 15 : 10;
+  /** Dimensions d'une ouverture, avec la hauteur usuelle quand le plan ne la donne pas. */
+  const openingSize = (op, wallHeight) => {
+    const h = Math.max(0, Number(op.h) || (op.type === 'door' ? 2.1 : op.type === 'open' ? wallHeight : 1.25));
+    return { w: Math.max(0, Number(op.w) || 0), h, fullHeight: h >= wallHeight - 0.01 };
+  };
+
   // Le graphe ne dépend que des axes, niveaux et types de murs : il est gardé par empreinte de ces seules
   // données. Le comparateur et la sensibilité recalculent le même plan plusieurs fois par saisie.
   const geometryCache = new Map();
@@ -173,7 +185,7 @@ const CostEstimate = (() => {
     const walls = (Array.isArray(project?.walls) ? project.walls : []).filter(w =>
       valid(w?.from) && valid(w?.to) && Math.hypot(...sub(w.to, w.from)) > 1e-6
     ).map(w => ({ a: w.from, d: sub(w.to, w.from), level: Number(w.level) || 0,
-      ext: w.type === 'ext' || (!w.type && Number(w.thick) >= 0.2), cuts: [0, 1] }));
+      ext: isExterior(w), cuts: [0, 1] }));
     const add = (w, t) => { if (t >= -1e-9 && t <= 1 + 1e-9) w.cuts.push(Math.max(0, Math.min(1, t))); };
     for (let i = 0; i < walls.length; i++) for (let j = i + 1; j < walls.length; j++) {
       const a = walls[i], b = walls[j];
@@ -522,7 +534,8 @@ const CostEstimate = (() => {
     const q = {
       habitable: 0, habitableNet: 0, annexes: 0, floorArea: 0, floorAreaNet: 0, levels: 0, tiledArea: 0, tiledAreaNet: 0, roofArea: 0,
       extLength: 0, extLengthNet: 0, intLength: 0, intLengthNet: 0, wallGross: 0, wallNet: 0, openingArea: 0,
-      wall20: 0, wall20Net: 0, wall15: 0, wall15Net: 0, doors: 0, windows: 0, bays: 0, passages: 0,
+      extArea: 0, intArea: 0, masonry: [], // murs regroupés par rôle, parpaing et épaisseur réelle
+      wall20: 0, wall20Net: 0, wall15: 0, wall15Net: 0, wall10: 0, wall10Net: 0, doors: 0, windows: 0, bays: 0, passages: 0,
       stairwellExclusion: 0
     };
     const levels = new Set();
@@ -570,9 +583,8 @@ const CostEstimate = (() => {
       
       let holes = 0;
       for (const op of Array.isArray(wall.openings) ? wall.openings : []) {
-        const width = Math.max(0, Number(op.w) || 0);
-        const height = Math.max(0, Number(op.h) || (op.type === 'door' ? 2.1 : op.type === 'open' ? wallHeight : 1.25));
-        holes += Math.min(width * height, gross);
+        const { w, h } = openingSize(op, wallHeight);
+        holes += Math.min(w * h, gross);
         if (op.type === 'door') q.doors++;
         else if (op.type === 'window') q.windows++;
         else if (op.type === 'bay') q.bays++;
@@ -582,23 +594,17 @@ const CostEstimate = (() => {
       const grossWithHoles = Math.max(0, gross - holes);
       const netWithHoles = Math.max(0, net - holes);
       
-      if (wall.type === 'ext') {
-        q.extLength += grossLength;
-        q.extLengthNet += netLength;
-      } else {
-        q.intLength += grossLength;
-        q.intLengthNet += netLength;
-      }
-      
-      // Un mur de 20 cm et plus est monté en parpaing de 20, une cloison en parpaing de 15.
-      // Valeurs brutes (compatibilité) et nettes (anti-surfacturation)
-      if ((Number(wall.thick) || (wall.type === 'ext' ? 0.25 : 0.15)) >= 0.2) {
-        q.wall20 += grossWithHoles; // Brut
-        q.wall20Net += netWithHoles; // Net (après déduplication)
-      } else {
-        q.wall15 += grossWithHoles; // Brut
-        q.wall15Net += netWithHoles; // Net (après déduplication)
-      }
+      // Deux questions distinctes : le RÔLE du mur (façade ou cloison) vient de son type,
+      // le PARPAING (20, 15 ou 10) vient de son épaisseur réelle.
+      const role = isExterior(wall) ? 'ext' : 'int', thick = wallThickness(wall), block = blockSize(thick);
+      q[`${role}Length`] += grossLength;
+      q[`${role}LengthNet`] += netLength;
+      q[`${role}Area`] += grossWithHoles;
+      q[`wall${block}`] += grossWithHoles; // Brut (compatibilité)
+      q[`wall${block}Net`] += netWithHoles; // Net (après déduplication)
+      let group = q.masonry.find(m => m.role === role && m.block === block && Math.abs(m.thick - thick) < 0.0005);
+      if (!group) q.masonry.push(group = { role, block, thick, area: 0 });
+      group.area += grossWithHoles;
       q.wallGross += gross;
       q.wallNet += net;
       q.openingArea += holes;
@@ -700,6 +706,20 @@ const CostEstimate = (() => {
     });
   }
 
+  const PRICE_MISSING = 'a-completer';
+  const isPriced = item => Number.isFinite(item?.cost);
+  /** Ce que le bordereau chiffre, ce qui attend un prix, et l'écart restant avec l'enveloppe au m² (jamais ajustée). */
+  function bordereauCoverage(materials, envelope) {
+    const priced = materials.filter(isPriced), missing = materials.filter(item => !isPriced(item));
+    const amount = priced.reduce((sum, item) => sum + item.cost, 0);
+    return {
+      total: amount, pricedCount: priced.length, missingCount: missing.length, missing,
+      gap: { low: envelope.low - amount, mid: envelope.mid - amount, high: envelope.high - amount },
+      sharePct: envelope.mid > 0 ? amount / envelope.mid * 100 : 0,
+      notCovered: QL.NOT_COVERED
+    };
+  }
+
   function estimate(project, input) {
     const s = projectSettings(project, input);
     const q = quantities(project);
@@ -719,9 +739,8 @@ const CostEstimate = (() => {
     const total = { low: works.low + contingency.low + permit, mid: works.mid + contingency.mid + permit, high: works.high + contingency.high + permit };
     const phases = buildPhases(works, s, q);
 
-    // Bordereau d'achats : quantités commerciales, chutes comprises (repère, déjà inclus dans le gros œuvre).
-    // Utilise les valeurs NETTES (après déduplication des jonctions et nu intérieur) pour éviter
-    // la surfacturation : on ne commande que ce qu'on pose réellement.
+    // Bordereau : achats chiffrés (quantités commerciales, chutes comprises), puis postes métrés sans prix sourcé.
+    // Les surfaces de murs sont brutes aux jonctions, ouvertures déduites.
     const blocks = area => Math.ceil(area * s.blocksPerM2 * (1 + s.blockWaste));
     const merc = effectiveMercuriale(input);
     const mp = merc.prices || {};
@@ -734,36 +753,68 @@ const CostEstimate = (() => {
     const origin = (price, key, fallback, sourced) => mp[key] != null && price === mp[key] ? 'cabinet'
       : price !== fallback ? 'saisi' : sourced ? 'reference' : 'hypothese';
     const ORIGIN_SOURCE = { cabinet: 'Mercuriale cabinet', saisi: 'Prix saisi dans le projet' };
-    const row = (id, label, quantity, unit, unitPrice, source, sourced, key, fallback) => {
+    const row = (lot, rule, id, label, quantity, unit, unitPrice, source, sourced, key, fallback) => {
       const priceOrigin = origin(unitPrice, key, fallback, sourced);
-      return { id, label, quantity, unit, unitPrice, cost: quantity * unitPrice, priceOrigin,
+      return { id, lot: QL.LOTS[lot], label, rule, quantity, unit, unitPrice, cost: quantity * unitPrice, priceOrigin,
         source: ORIGIN_SOURCE[priceOrigin] || source, sourced: sourced || priceOrigin === 'cabinet' };
     };
+    // Poste sans prix sourcé : quantité affichée, montant absent, exclu de tout total.
+    const unpriced = item => ({ ...item, lot: QL.LOTS[item.lot], unitPrice: null, cost: null, priceOrigin: PRICE_MISSING, source: 'Prix à compléter', sourced: false });
+    const BLOCKS = {
+      20: ['Parpaings creux de 20', s.blockPrice20, SPEC, true, 'blockPrice20', DEFAULTS.blockPrice20],
+      15: ['Parpaings de 15', s.blockPrice15, 'Bativel', true, 'blockPrice15', DEFAULTS.blockPrice15],
+      10: ['Parpaings de 10']
+    };
+    const blockRule = `Surface des murs, ouvertures déduites × ${s.blocksPerM2.toLocaleString('fr-FR')} parpaings par m², casse ${Math.round(s.blockWaste * 100)} % comprise.`;
+    const masonry = [...q.masonry].sort((a, b) => a.role.localeCompare(b.role) || b.block - a.block || b.thick - a.thick);
+    // Identifiants historiques pour le cas courant (façade en 20, cloison en 15) ; les autres précisent leur rôle.
+    const usual = { ext: 20, int: 15 }, seen = new Set();
+    const walls = masonry.map(({ role, block, thick, area }) => {
+      let id = `parpaing-${block}${usual[role] === block ? '' : `-${role}`}`;
+      if (seen.has(id)) id += `-${Math.round(thick * 1000)}`;
+      seen.add(id);
+      const [name, ...price] = BLOCKS[block];
+      const label = `${role === 'ext' ? 'Murs extérieurs' : 'Cloisons'} de ${(Math.round(thick * 1000) / 10).toLocaleString('fr-FR')} cm — ${name.toLowerCase()}`;
+      const item = price.length ? row('maconnerie', blockRule, id, label, blocks(area), 'u', ...price)
+        : unpriced({ id, lot: 'maconnerie', label, quantity: blocks(area), unit: 'u', rule: blockRule });
+      return { ...item, wall: role };
+    });
+    // Auvent ou véranda couvert en pente sous le dernier niveau : la surface du dernier niveau ne le compte pas.
+    const topLevel = (project?.rooms || []).reduce((max, r) => Math.max(max, Number(r?.level) || 0), 0);
+    const lowRoofArea = (project?.canopies || []).filter(c => ['hip', 'gable', 'roof'].includes(c?.type) && (Number(c.level) || 0) < topLevel)
+      .reduce((sum, c) => sum + Math.max(0, c.xMax - c.xMin) * Math.max(0, c.zMax - c.zMin) || 0, 0);
+    const lowRoof = Math.ceil(lowRoofArea * 10) / 10, lowRoofRule = 'Emprise au sol des toitures en pente dessinées sous le dernier niveau.';
     const materials = [
-      row('parpaing-20', 'Parpaings creux de 20 (murs extérieurs)', blocks(q.wall20), 'u', s.blockPrice20, SPEC, true, 'blockPrice20', DEFAULTS.blockPrice20),
-      row('parpaing-15', 'Parpaings de 15 (cloisons)', blocks(q.wall15), 'u', s.blockPrice15, 'Bativel', true, 'blockPrice15', DEFAULTS.blockPrice15),
-      row('carrelage', `${tile.label} (surface carrelée, chutes ${Math.round(s.tileWaste * 100)} %)`, Math.ceil(q.tiledArea * (1 + s.tileWaste) * 10) / 10, 'm²', tilePrice, SPEC, true, tileKey, tile.price),
-      row('couverture', `${roof.label} (surface couverte estimée)`, Math.ceil(q.roofArea * 10) / 10, 'm²', roofPrice, SPEC, true, roofKeyMap[s.roofType], roof.price)
+      ...walls,
+      row('revetements', 'Surface des pièces carrelées, chutes comprises.', 'carrelage', `${tile.label} (surface carrelée, chutes ${Math.round(s.tileWaste * 100)} %)`, Math.ceil(q.tiledArea * (1 + s.tileWaste) * 10) / 10, 'm²', tilePrice, SPEC, true, tileKey, tile.price),
+      row('couverture', 'Surface des pièces et terrasses du dernier niveau, débords de toit non compris.', 'couverture', `${roof.label} (surface couverte estimée)`, Math.ceil(q.roofArea * 10) / 10, 'm²', roofPrice, SPEC, true, roofKeyMap[s.roofType], roof.price),
+      s.roofType === 'dalle' ? unpriced({ id: 'couverture-basse', lot: 'couverture', label: 'Couverture des auvents et vérandas', quantity: lowRoof, unit: 'm²', rule: lowRoofRule })
+        : row('couverture', lowRoofRule, 'couverture-basse', `${roof.label} (auvents et vérandas)`, lowRoof, 'm²', roofPrice, SPEC, true, roofKeyMap[s.roofType], roof.price)
     ].filter(item => item.quantity > 0);
     const structure = reinforcedConcrete(project, s.structure);
     if (s.structure.enabled) {
       const concreteParts = [
-        ['semelles', 'Semelles filantes', structure.volumes.footings],
-        ['poteaux', 'Poteaux aux jonctions', structure.volumes.columns],
-        ['chainages', 'Chaînages bas et hauts', structure.volumes.beams]
+        ['semelles', 'Semelles filantes', structure.volumes.footings, 'Longueur des murs extérieurs du niveau de fondation × section de semelle.'],
+        ['poteaux', 'Poteaux aux jonctions', structure.volumes.columns, 'Un poteau par jonction de murs et par niveau × section × hauteur d’étage.'],
+        ['chainages', 'Chaînages bas et hauts', structure.volumes.beams, 'Deux chaînages sur la longueur de tous les murs, à chaque niveau.']
       ];
-      for (const [id, label, volume] of concreteParts) {
-        if (volume > 0) materials.push(row(`ba-${id}`,
+      for (const [id, label, volume, rule] of concreteParts) {
+        if (volume > 0) materials.push(row('structure', rule, `ba-${id}`,
           `BA/HA — ${label} — béton 350 kg/m³ (pertes ${Math.round(s.structure.concreteWaste * 100)} %, prévisionnel)`,
           volume * (1 + s.structure.concreteWaste), 'm³', s.structure.concretePrice, STRUCTURE_SOURCE, false, 'concretePrice', STRUCTURE_DEFAULTS.concretePrice));
       }
       for (const steel of structure.steel) {
-        if (steel.bars > 0) materials.push(row(steel.id,
+        if (steel.bars > 0) materials.push(row('structure', 'Longueur d’acier des poteaux et chaînages, chutes comprises, ÷ 12 m par barre.', steel.id,
           `BA/HA — HA ${steel.diameter}, barre de 12 m (chutes ${Math.round(s.structure.steelWaste * 100)} %, prévisionnel)`,
           steel.bars, 'barre', steel.price, STRUCTURE_SOURCE, false, STEEL_PRICE_KEYS[steel.id], STRUCTURE_DEFAULTS[STEEL_PRICE_KEYS[steel.id]]));
       }
     }
+    materials.push(...QL.build(project, { quantities: q, roomArea, openingSize, isExterior, roofType: s.roofType,
+      wallHeight: wall => LH.wallHeight(project?.config, wall.level), footingLength: structure.footingLength, footingWidth: s.structure.footingWidth }).map(unpriced));
+    const lotOrder = Object.values(QL.LOTS);
+    materials.sort((a, b) => lotOrder.indexOf(a.lot) - lotOrder.indexOf(b.lot)); // tri stable : l'ordre interne d'un lot est conservé
     materials.forEach(item => { item.count = item.quantity; }); // compatibilité avec l'ancien champ « count »
+    const coverage = bordereauCoverage(materials, total);
 
     // Budget global : postes facultatifs souvent oubliés (FUSUCOB 2026), en fourchette.
     const vrd = project?.site && SV ? SV.computeQuantities(project.site, mp) : null;
@@ -806,7 +857,7 @@ const CostEstimate = (() => {
         { id: 'permis', label: `Permis de bâtir — ${CITIES[s.city].label}`, ...fixed(permit) }
       ],
       phases,
-      total, materials, annexes, overall, structure, vrd,
+      total, materials, coverage, annexes, overall, structure, vrd,
       habitableNet, habitableNetLabel,
       excluded: overall ? 'Hors branchements ENEO et CAMWATER et honoraires de maîtrise d’œuvre.'
         : 'Hors terrain, clôture, branchements ENEO et CAMWATER, aménagements extérieurs et honoraires.'
@@ -835,10 +886,14 @@ const CostEstimate = (() => {
     const lines = [
       ['Projet', projectName],
       ['AVERTISSEMENT : Ne pas additionner le bordereau des achats détaillés avec le budget global au m²'],
+      ['DOCUMENT INTERNE : contient les prix repères du cabinet. Aux entreprises, remettre le métré PDF.'],
       [],
-      ['Poste', 'Quantité', 'Unité', 'Prix unitaire (FCFA)', 'Montant (FCFA)', 'Source']
+      ['Poste', 'Quantité', 'Unité', 'Prix unitaire (FCFA)', 'Montant (FCFA)', 'Source', 'Règle de métré', 'Lot']
     ];
-    result.materials.forEach(m => lines.push([m.label, m.quantity, m.unit === 'u' ? 'pièce' : m.unit, m.unitPrice, Math.round(m.cost), m.source]));
+    result.materials.forEach(m => lines.push([m.label, m.quantity, m.unit === 'u' ? 'pièce' : m.unit, ...(isPriced(m) ? [m.unitPrice, Math.round(m.cost)] : ['prix à compléter', '']), m.source, m.rule, m.lot]));
+    lines.push([], ['Total des postes chiffrés', '', '', '', Math.round(result.coverage.total)],
+      ['Postes sans prix, exclus du total', result.coverage.missingCount],
+      ['Écart avec l’enveloppe travaux (valeur centrale)', '', '', '', Math.round(result.coverage.gap.mid)]);
     lines.push([], ['Repère d’achat indicatif : quantités tirées du plan, chutes comprises ; prix à confirmer auprès des fournisseurs.']);
     if (result.structure?.settings.enabled) result.structure.warnings.forEach(warning => lines.push([warning]));
     return '﻿' + lines.map(line => line.map(cell).join(';')).join('\r\n');
@@ -982,7 +1037,7 @@ const CostEstimate = (() => {
     };
   }
 
-  return { STRUCTURE_DEFAULTS, STRUCTURE_WARNINGS, structureSettings, structuralGeometry, reinforcedConcrete, steelKgPerMeter, PROFILES, STANDINGS, CITIES, TILES, ROOFS, LAND, VAT, DEFAULTS, SOURCES, EUR_PARITY_XAF, setCabinetMercuriale, getCabinetMercuriale, settings, defaultRoofType, projectSettings, quantities, priceRange, buildPhases, estimate, roomArea, roomAreaNet, deduplicateWallLengths, computeStairwellExclusion, formatXAF, toEUR, formatEUR, formatXAFWithEUR, bordereauCSV, sanityChecks };
+  return { STRUCTURE_DEFAULTS, STRUCTURE_WARNINGS, structureSettings, structuralGeometry, reinforcedConcrete, steelKgPerMeter, PROFILES, STANDINGS, CITIES, TILES, ROOFS, LAND, VAT, DEFAULTS, SOURCES, EUR_PARITY_XAF, setCabinetMercuriale, getCabinetMercuriale, settings, defaultRoofType, projectSettings, quantities, isExterior, isPriced, PRICE_MISSING, priceRange, buildPhases, estimate, roomArea, roomAreaNet, deduplicateWallLengths, computeStairwellExclusion, formatXAF, toEUR, formatEUR, formatXAFWithEUR, bordereauCSV, sanityChecks };
 })();
 
 if (typeof module !== 'undefined') module.exports = CostEstimate;

@@ -19,7 +19,9 @@
   options($('est-landZone'), Object.entries(C.LAND).map(([id, z]) => [id, `${z.label} (${num.format(z.low)} à ${num.format(z.high)} FCFA/m²)`]));
 
   // Tous les niveaux, pas seulement celui affiché dans l'éditeur.
-  const project = () => ({ config: E.S.p.config, walls: E.allLevelItems('walls'), rooms: E.allLevelItems('rooms'), canopies: E.allLevelItems('canopies'), site: E.S.p.site });
+  // Tout ce que le métré lit : sans les trémies, meubles et colonnes, l'éditeur ne compterait pas les mêmes postes que la visite.
+  const project = () => ({ config: E.S.p.config, site: E.S.p.site, facade: E.S.p.facade, lights: E.S.p.lights,
+    ...Object.fromEntries(['walls', 'rooms', 'canopies', 'columns', 'stairwells', 'furniture'].map(key => [key, E.allLevelItems(key)])) });
   const current = () => C.projectSettings(project(), E.S.p.estimate);
 
   function fillMercuriale() {
@@ -264,7 +266,7 @@
         pair('Annexes (porche, terrasse…)', m2(q.annexes)),
         pair('Surface de référence', m2(e.reference)),
         pair('Murs extérieurs / cloisons', `${num.format(q.extLength)} m / ${num.format(q.intLength)} m`),
-        pair('Maçonnerie nette', m2(q.wall20 + q.wall15)),
+        pair('Maçonnerie nette', m2(q.extArea + q.intArea)),
         pair('Ouvertures', `${q.doors} portes · ${q.windows + q.bays} fenêtres et baies`)),
       h('h4', null, `Estimation des travaux (${fmt(e.rate.low)} à ${fmt(e.rate.high)}/m²)`),
       note(e.rate.label),
@@ -281,13 +283,18 @@
         table(['Étape et jalon', 'Bas', 'Haut'], (e.phases || []).map(p =>
           amountRow(h('span', null, `${p.step}. ${p.label} `, h('small', null, `(${num.format(p.sharePct)} % — ${p.milestone})`)), p.low, p.high))),
         ...renderCashflow(e),
-        h('h4', null, 'Bordereau d’achats (chutes comprises)'),
-        h('ul', { class: 'ed-est-materials' }, e.materials.map(item => h('li', null,
-          h('span', null, `${item.label} : `, h('strong', { class: 'tabular' }, `${num.format(item.quantity)} ${item.unit}`), ' × ',
-            h('span', { class: 'tabular' }, `${num.format(item.unitPrice)} FCFA`), ' ', h('small', null, `(${item.source})`)),
-          h('strong', { class: 'tabular' }, fmt(item.cost))))),
+        h('h4', null, 'Bordereau quantitatif'),
+        ...[...new Set(e.materials.map(item => item.lot))].flatMap(lot => [h('h5', { class: 'ed-est-lot' }, lot),
+          h('ul', { class: 'ed-est-materials' }, e.materials.filter(item => item.lot === lot).map(item => h('li', { title: item.rule },
+            h('span', null, `${item.label} : `, h('strong', { class: 'tabular' }, `${num.format(item.quantity)} ${item.unit}`),
+              ...(C.isPriced(item) ? [' × ', h('span', { class: 'tabular' }, `${num.format(item.unitPrice)} FCFA`), ' ', h('small', null, `(${item.source})`)] : [])),
+            C.isPriced(item) ? h('strong', { class: 'tabular' }, fmt(item.cost)) : h('em', null, 'prix à compléter'))))]),
+        h('dl', { class: 'ed-est-quantities' },
+          pair('Total des postes chiffrés', fmt(e.coverage.total)),
+          pair('Postes sans prix, exclus du total', String(e.coverage.missingCount)),
+          pair('Écart avec l’enveloppe (valeur centrale)', fmt(e.coverage.gap.mid))),
         ...renderConfidence(e),
-        note('Le bordereau est un repère d’achat déjà compris dans le gros œuvre : il ne s’ajoute pas au total.'),
+        note('Le bordereau est déjà compris dans l’enveloppe travaux : il ne s’ajoute pas au total. L’enveloppe est un prix au m² calculé à part ; l’écart recouvre les postes sans prix, la main-d’œuvre, les imprévus et le permis.'),
         note('Sources : ', C.SOURCES.flatMap((s, i) => [i ? ' · ' : null,
           s.url ? h('a', { href: s.url, target: '_blank', rel: 'noopener noreferrer' }, s.label) : s.label])));
     }
@@ -519,18 +526,18 @@
     E.toast('Bordereau d’achats téléchargé (CSV)');
   }
 
-  async function downloadDevisPdf() {
+  async function downloadEstimatePdf(method, label) {
     const lib = (typeof window !== 'undefined' && window.DevisPdf) || null;
-    if (!lib || typeof lib.exportPDF !== 'function') { E.toast('Module Devis PDF indisponible.', true); return; }
+    if (!lib || typeof lib[method] !== 'function') { E.toast(`${label} : module PDF indisponible.`, true); return; }
     const snap = { ...project(), meta: E.S.p.meta || {}, estimate: E.S.p.estimate };
     const result = C.estimate(snap, E.S.p.estimate);
     let cabinet = null;
     try { cabinet = await fetch('api/cabinet/profile', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)); } catch { /* profil facultatif */ }
     try {
-      const out = await lib.exportPDF(snap, result, { cabinet });
-      E.toast(`Devis estimatif PDF téléchargé (${out.pages} page${out.pages > 1 ? 's' : ''})`);
+      const out = await lib[method](snap, result, { cabinet });
+      E.toast(`${label} téléchargé (${out.pages} page${out.pages > 1 ? 's' : ''})`);
     } catch (err) {
-      E.toast(err.message || 'Export du devis PDF impossible.', true);
+      E.toast(err.message || `${label} : export impossible.`, true);
     }
   }
 
@@ -567,7 +574,8 @@
   $('est-reset').onclick = () => { E.commit(); E.S.p.estimate = C.projectSettings(project(), {}); E.refreshPanel(); fill(current()); render(); E.toast('Valeurs par défaut rétablies'); };
   $('est-csv').onclick = downloadCSV;
   if ($('est-xlsx')) $('est-xlsx').onclick = () => { void downloadXLSX(); };
-  if ($('est-devis-pdf')) $('est-devis-pdf').onclick = () => { void downloadDevisPdf(); };
+  if ($('est-devis-pdf')) $('est-devis-pdf').onclick = () => { void downloadEstimatePdf('exportPDF', 'Devis client PDF'); };
+  if ($('est-metre-pdf')) $('est-metre-pdf').onclick = () => { void downloadEstimatePdf('exportMetrePDF', 'Métré entreprises PDF'); };
   if ($('est-promoter-pdf')) $('est-promoter-pdf').onclick = () => { void downloadPromoterPdf(); };
   if ($('est-link-import')) $('est-link-import').onclick = importPublicLink;
   if ($('est-link-copy')) $('est-link-copy').onclick = () => { void copyPublicLink(); };

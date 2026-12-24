@@ -156,7 +156,7 @@ ClientFinishes.estimateDelta = function estimateDelta(project, choice = {}, opti
   const q = CE.quantities(project);
   const base = CE.estimate(project, { standing: options.standing || 'moyen', ...(project.estimate || {}) });
   const floorArea = Number(q.habitable || 0);
-  const facadeArea = Number(q.wall20 || 0);
+  const facadeArea = Number(q.extArea || 0);
 
   const floorDelta = Math.round(floorArea * floorRate);
   const facadeDelta = Math.round(facadeArea * facadeRate);

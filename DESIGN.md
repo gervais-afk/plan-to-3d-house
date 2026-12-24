@@ -114,9 +114,11 @@ Une couleur de la palette qui passerait sous le seuil fait échouer la suite : l
 - **Performance de l'accueil** : LCP sous 2,5 s, CLS sous 0,1.
 
 ## Documents PDF
-Les PDF (cahier A3, catalogue, brochure) reprennent cette identité :
-- fond papier, encre, sable et or ;
-- titres en serif ;
-- cartouche sur chaque planche.
+Les quatre livrables (cahier de plans A3, catalogue d'images, APS, devis) partagent une seule charte, définie dans [`js/pdfIdentity.js`](js/pdfIdentity.js) :
+- **couverture** : image du projet sans texte ni voile (à défaut, le plan en filets), aplat vert nuit, sommaire, identification du dossier ;
+- **typographie** : Source Serif pour les titres, Manrope pour le texte et les chiffres, embarquées depuis `assets/fonts/pdf/` (fichiers régénérés par `tools/build-pdf-fonts.cjs`) ;
+- **pages** : en-tête, pied « Page n / N », titres de chapitre numérotés, tableaux aux chiffres alignés à droite ;
+- **planches A3** : cadre et bandeau-cartouche ; plans à l'échelle normalisée exacte, trois épaisseurs de trait, cotes entre axes des murs ;
+- **aucune mention inventée** : un champ inconnu est masqué de la couverture et du bandeau, ou laissé « À compléter » dans les fiches.
 
-Leurs couleurs sont centralisées dans l'objet `C` de [`js/planBook.js`](js/planBook.js).
+Les couleurs sont dans `PdfIdentity.PALETTE`. Les autres PDF (brochure, APD, bilan promoteur) gardent pour l'instant leur mise en page.

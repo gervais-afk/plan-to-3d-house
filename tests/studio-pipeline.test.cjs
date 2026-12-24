@@ -281,7 +281,8 @@ test('Devis PDF : cartouche légal sans invention, lots, postes et fourchette FC
   assert.ok(bare.missing.includes("Maître d'ouvrage") && bare.missing.includes('Localisation'), 'Les mentions absentes doivent être listées');
   assert.equal(bare.name, PIPELINE_PROJECT.meta.name);
   assert.equal(bare.lots.length, estimate.lots.length, 'Chaque lot de CostEstimate doit apparaître');
-  assert.equal(bare.materials.length, estimate.materials.length, 'Chaque poste chiffré doit apparaître');
+  assert.equal(bare.materials, undefined, 'Le détail des postes est dans le métré, pas dans le devis client');
+  assert.equal(DevisPdf.buildMetreModel(PIPELINE_PROJECT, estimate, {}).count, estimate.materials.length, 'Chaque poste doit apparaître au métré');
   assert.equal(Math.round(bare.totals.low), Math.round(estimate.total.low));
   assert.equal(Math.round(bare.totals.high), Math.round(estimate.total.high));
   assert.ok(bare.totals.high > bare.totals.low, 'La fourchette doit rester une fourchette');
@@ -332,19 +333,21 @@ test('Devis PDF : document A4 multi-pages, texte réel (titre, lots, montants, r
 
   const all = written.join('\n');
   assert.match(all, /DEVIS ESTIMATIF/);
-  assert.match(all, /Bordereau quantitatif estimatif/);
+  assert.match(all, /Synthèse financière/);
+  assert.match(all, /métré remis aux entreprises/);
   assert.match(all, new RegExp(PIPELINE_PROJECT.meta.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.match(all, /M\. & Mme Ndongo/);
   assert.match(all, /Douala/);
   assert.match(all, /FCFA/);
-  assert.match(all, /BON POUR ACCORD/);
+  assert.match(all, /Bon pour accord/);
   assert.match(all, /devis contractuel/i, 'La réserve « non contractuel » doit être imprimée');
   const norm = value => String(value).replace(/[\s\u00A0\u202F]/g, '');
   const printed = written.map(norm);
   for (const lot of out.model.lots) {
-    assert.ok(printed.some(line => line.includes(norm(DevisPdf.money(lot.high)))), `Le montant haut du lot ${lot.label} doit être imprimé`);
+    assert.ok(printed.some(line => line.includes(norm(DevisPdf.money(lot.high)).replace(/FCFA$/, ''))), `Le montant haut du lot ${lot.label} doit être imprimé`);
   }
-  assert.ok(written.some(line => /Page 1 \/ \d+/.test(String(line))), 'La pagination doit être imprimée');
+  assert.match(all, /Montants en FCFA/i, 'L’unité doit être annoncée en tête de tableau');
+  for (let page = 2; page <= out.pages; page++) assert.ok(all.includes(`Page ${page} / ${out.pages}`), `La page ${page} doit être numérotée`);
 });
 
 // ============================================================================
@@ -359,20 +362,28 @@ test('Devis PDF : exposé dans l’éditeur, le cockpit 3D, le livret de réunio
   assert.ok(editor.includes('id="est-devis-pdf"'), 'l’éditeur propose « Devis estimatif PDF » dans Estimation FCFA');
   assert.ok(editor.includes('js/devisPdf.js'), 'l’éditeur charge le module du devis');
   assert.ok(read('js/editorEstimate.js').includes('window.DevisPdf'), 'le bouton de l’éditeur appelle DevisPdf');
+  // Métré pour les entreprises : un bouton distinct à chaque endroit, masqué à l'invité.
+  for (const [html, id, js] of [['editor.html', 'est-metre-pdf', 'editorEstimate'], ['index.html', 'atlas-metre-pdf', 'app'], ['accueil.html', 'sheet-export-metre', 'home']]) {
+    assert.ok(read(html).includes(`id="${id}"`), `${html} propose le métré`);
+    assert.ok(read(`js/${js}.js`).includes(`'${id}'`), `js/${js}.js branche le métré`);
+  }
+  assert.match(read('js/meetingMode.js'), /\$\{invited \? '' : '<button[^']*meeting-export-metre/);
+  assert.match(read('js/home.js'), /metreBtn\.hidden = invited;/);
+  assert.match(read('js/app.js'), /if\(invited\) for\(const id of \['atlas-bqe','atlas-bqe-xlsx','atlas-metre-pdf'\]\)/);
   assert.ok(read('js/editorPremium.js').includes('exportDevisPdf'), 'la chaîne complète expose exportDevisPdf');
 
   // Cockpit 3D (visite) : à côté du BQE Excel
   const cockpit = read('index.html');
   assert.ok(cockpit.includes('id="atlas-bqe-pdf"'), 'le cockpit 3D propose le devis PDF à côté du BQE Excel');
   const app = read('js/app.js');
-  assert.ok(app.includes("getElementById('atlas-bqe-pdf')"), 'js/app.js branche le bouton du cockpit');
-  assert.ok(app.includes('lib.exportPDF('), 'le cockpit génère le PDF avec la même estimation que le BQE');
+  assert.ok(app.includes("bindPdf('atlas-bqe-pdf'"), 'js/app.js branche le bouton du cockpit');
+  assert.ok(app.includes("bindPdf('atlas-bqe-pdf','exportPDF')"), 'le cockpit génère le PDF avec la même estimation que le BQE');
 
   // Livret de réunion : chapitre Estimation + Validation
   const meeting = read('js/meetingMode.js');
   assert.ok(meeting.includes('id="meeting-export-devis"'), 'le livret propose le devis dans le chapitre Estimation');
   assert.ok(meeting.includes('id="meeting-export-devis-livrables"'), 'le livret propose le devis dans le chapitre Validation');
-  assert.ok(meeting.includes('lib.exportPDF(ctx.project, estimate'), 'le livret produit le PDF depuis le projet présenté');
+  assert.ok(meeting.includes('lib[method](ctx.project, estimate'), 'le livret produit le PDF depuis le projet présenté');
 
   // Couverture / portail client : export depuis la fiche projet
   assert.ok(read('accueil.html').includes('id="sheet-export-devis"'), 'la fiche projet propose le devis PDF');

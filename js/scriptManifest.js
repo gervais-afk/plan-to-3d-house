@@ -20,7 +20,7 @@ const ScriptManifest = (() => {
       ...js(['icons', 'motion', 'levelHeights', 'facadeElements', 'siteVrd', 'houseDataCore', 'data', 'projectLoader']),
       'assets/vendor/pdf.min.js',
       // Métré, estimation et exports
-      ...js(['costEstimate', 'calculatorBridge', 'estimateDecisionSupport', 'xlsxExport', 'devisPdf', 'promoterAnalysis', 'habitability']),
+      ...js(['quantityLots', 'costEstimate', 'calculatorBridge', 'estimateDecisionSupport', 'xlsxExport', 'devisPdf', 'promoterAnalysis', 'habitability']),
       // Modules stratégiques
       ...js(['vectorization', 'dxfImport', 'ifcImport', 'structuralAnalysis', 'bimExport', 'bioclimaticAudit', 'bioclimaticAnalysis',
         'smartAnnotations', 'realtimeCollaboration', 'versionComparison', 'sketchRecognition', 'variantGenerator',
@@ -39,7 +39,7 @@ const ScriptManifest = (() => {
     // Chargés en `defer` après l'analyse de la page.
     editorDeferred: js(['commandPalette', 'assistantActions', 'assistantMarkdown', 'assistantVoice', 'assistantFlows', 'assistantPipeline', 'assistantCatalog', 'aiAssistant']),
 
-    visitCommon: js(['motion', 'levelHeights', 'facadeElements', 'siteVrd', 'houseDataCore', 'viewOrder', 'deliverableGate', 'plateOverlay', 'costEstimate', 'xlsxExport', 'devisPdf',
+    visitCommon: js(['motion', 'levelHeights', 'facadeElements', 'siteVrd', 'houseDataCore', 'viewOrder', 'deliverableGate', 'plateOverlay', 'quantityLots', 'costEstimate', 'xlsxExport', 'devisPdf',
       'technicalDrawings', 'variantComparator', 'pdfIdentity', 'deliverableChecklist', 'apdDossier', 'meetingMode', 'bioclimaticAudit',
       'validationPvPdf', 'confirmDialog', 'sharePack']),
     cover: js(['coverImage', 'home']),
@@ -66,7 +66,10 @@ const ScriptManifest = (() => {
     'js/motion.js': ['Icons'],
     'js/deliverableGate.js': ['FidelityCheck'],
     'js/pdfIdentity.js': ['WoodGrain'],
-    'js/planBook.js': ['AiPrompt', 'FidelityCheck', 'DeliverableGate', 'THREE'],
+    // Le devis se charge avec les métrés ; la charte des PDF n'est lue qu'au moment d'exporter
+    'js/devisPdf.js': ['PdfIdentity'],
+    'js/technicalDrawings.js': ['PdfIdentity'],
+    'js/planBook.js': ['FidelityCheck', 'DeliverableGate', 'THREE'],
     'js/presentationPlan.js': ['RenderStudio'],
     'js/clientBrochurePremium.js': ['AiPrompt', 'DeliverableGate'],
     'js/clientBrochure.js': ['AiPrompt'],

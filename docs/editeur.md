@@ -52,14 +52,16 @@ Ces boutons de la barre d'outils travaillent sur le projet **ouvert dans l'édit
 
 ### 📋 APS Auto — avant-projet sommaire
 
-Produit un PDF de 6 pages à partir des données réelles du projet (`js/apsGenerator.js`) :
+Produit un PDF A4 à partir des données réelles du projet (`js/apsGenerator.js`) :
 
-1. **Couverture** : nom, sous-titre, maître d'ouvrage, ville, programme, date. Si le projet a une façade photoréaliste validée « Catalogue » dans la galerie, elle illustre la couverture avec la mention « générée par IA, à titre d'illustration ».
-2. **Présentation** : nature (plain-pied ou R+n), surfaces habitables brute et nette, annexes, surface de référence, hauteur sous plafond, menuiseries.
-3. **Programme** : chaque pièce, son usage et sa surface, par niveau (pagination automatique).
-4. **Estimation** : lots et total en FCFA calculés par `CostEstimate`, comme le panneau **Estimation FCFA** (voir [estimation.md](estimation.md)).
-5. **Calendrier** : phases ESQ, APS, APD, permis, PRO/DCE, consultation ; durée des travaux selon la surface et le nombre de niveaux.
-6. **Vigilance** : remarques de `Habitability` (passages, éclairement…), suites à donner, encadré « Bon pour accord ».
+1. **Couverture** : façade validée « Catalogue » si elle existe, avec sa mention d'origine, sinon vue 3D, sinon plan en filets ; sommaire et chiffres clés.
+2. **Le projet** : récit composé uniquement avec les données du plan, identification (champs inconnus « À compléter »), surfaces et caractéristiques.
+3. **Plans** : un plan coté par niveau, à la plus grande échelle normalisée qui tient dans la page.
+4. **Programme** : chaque pièce et sa surface, par niveau (pagination automatique).
+5. **Ambiances** : jusqu'à quatre vues intérieures du projet, si elles existent.
+6. **Estimation** : lots et total en FCFA calculés par `CostEstimate` (voir [estimation.md](estimation.md)).
+7. **Calendrier** : études, permis, consultation ; durée des travaux selon la surface et le nombre de niveaux.
+8. **Vigilance** : remarques de `Habitability`, suites à donner, encadré « Bon pour accord ».
 
 Pour un APS personnalisable à la main, ouvrez `aps-template.html` (montants en FCFA, export par l'impression du navigateur).
 

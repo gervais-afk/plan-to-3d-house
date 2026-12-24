@@ -2,9 +2,11 @@
  * APS GENERATOR — Avant-Projet Sommaire automatique
  *
  * Produit un APS au format PDF à partir des données RÉELLES du projet ouvert :
- * - Couverture : nom, sous-titre, maître d'ouvrage, vue 3D de la façade
- * - Présentation : nature, niveaux, surfaces (brute, nette, annexes), ouvertures
+ * - Couverture commune aux livrables, avec sommaire
+ * - Présentation : récit tiré des données du projet, identification, surfaces et caractéristiques
+ * - Plans : un plan coté par niveau, à l'échelle exacte
  * - Programme : pièces par niveau avec leur surface
+ * - Ambiances : vues intérieures du projet, si elles existent
  * - Estimation : lots et total en FCFA calculés par CostEstimate (fourchette)
  * - Calendrier : phases de mission (ESQ → travaux), durée des travaux selon la surface
  * - Points de vigilance : contrôles Habitability, hypothèses, suites, bon pour accord
@@ -15,29 +17,6 @@
 
 const APSGenerator = (() => {
   'use strict';
-
-  const CONFIG = {
-    pageWidth: 210,
-    pageHeight: 297,
-    margin: 20,
-    bodyTop: 50,
-    bodyBottom: 268,
-    colors: {
-      primary: '#1d2620',
-      secondary: '#202a23',
-      accent: '#b78a3c',
-      sand: '#d8c7a0',
-      paper: '#f4f2eb',
-      text: '#1b2320',
-      lightGray: '#ebe8de',
-      rule: '#c9cbbf',
-      ruleDark: '#3d4a3f',
-      mediumGray: '#5f6a63',
-      white: '#ffffff'
-    },
-    font: 'helvetica'
-  };
-  const WIDTH = CONFIG.pageWidth - 2 * CONFIG.margin;
 
   // =====================================================================
   // DÉPENDANCES (globales dans le navigateur, require sous Node)
@@ -56,22 +35,9 @@ const APSGenerator = (() => {
       CostEstimate: overrides.CostEstimate ?? (typeof CostEstimate !== 'undefined' ? CostEstimate : dependency('CostEstimate', './costEstimate.js')),
       Habitability: overrides.Habitability ?? (typeof Habitability !== 'undefined' ? Habitability : dependency('Habitability', './habitability.js')),
       DeliverableGate: overrides.DeliverableGate ?? (typeof DeliverableGate !== 'undefined' ? DeliverableGate : dependency('DeliverableGate', './deliverableGate.js')),
-      PdfIdentity: overrides.PdfIdentity ?? (typeof PdfIdentity !== 'undefined' ? PdfIdentity : dependency('PdfIdentity', './pdfIdentity.js'))
+      PdfIdentity: overrides.PdfIdentity ?? (typeof PdfIdentity !== 'undefined' ? PdfIdentity : dependency('PdfIdentity', './pdfIdentity.js')),
+      PlanBook: overrides.PlanBook ?? (typeof PlanBook !== 'undefined' ? PlanBook : dependency('PlanBook', './planBook.js'))
     };
-  }
-
-  function resolveImageSize(doc, image) {
-    const w = Number(image?.width), h = Number(image?.height);
-    if (Number.isFinite(w) && w > 0 && Number.isFinite(h) && h > 0) return { width: w, height: h };
-    if (image?.data && typeof doc?.getImageProperties === 'function') {
-      try {
-        const props = doc.getImageProperties(image.data);
-        if (Number.isFinite(props?.width) && props.width > 0 && Number.isFinite(props?.height) && props.height > 0) {
-          return { width: props.width, height: props.height };
-        }
-      } catch (_) { /* propriétés indisponibles */ }
-    }
-    return null;
   }
 
   function captionForImage(image, project) {
@@ -85,7 +51,8 @@ const APSGenerator = (() => {
   // =====================================================================
 
   const round1 = value => Math.round(value * 10) / 10;
-  const m2 = value => `${round1(value).toLocaleString('fr-FR')} m²`;
+  const m2 = value => `${round1(value).toLocaleString('fr-FR', { minimumFractionDigits: 1 })} m²`;
+  const FLOORS = { parquet: 'Parquet', oak: 'Parquet chêne', wood: 'Parquet', tiles: 'Carrelage', tile: 'Carrelage', stone: 'Pierre naturelle', concrete: 'Béton ciré', marble: 'Marbre', grass: 'Gazon', deck: 'Platelage bois', carpet: 'Moquette' };
 
   function levelLabel(level) {
     return level > 0 ? `Étage ${level} (R+${level})` : 'Rez-de-chaussée';
@@ -97,13 +64,6 @@ const APSGenerator = (() => {
 
   // « R+1 (2 niveaux) » garde son R majuscule ; seul « Plain-pied » passe en minuscule dans une phrase.
   const lowerFirst = text => /^R\+/.test(text) ? text : text.charAt(0).toLowerCase() + text.slice(1);
-
-  /** Pièce principale au sens immobilier : séjours et chambres (ni cuisine, ni pièce d'eau, ni circulation, ni annexe). */
-  const NOT_MAIN = /cuisine|kitchen|salle d.?eau|salle de bains?|bains?|douche|\bwc\b|toilette|palier|escalier|degagement|hall|couloir|circulation|entree|dressing|placard|cellier|magasin|buanderie|rangement|garage|veranda|terrasse|porche/;
-  function isMainRoom(room) {
-    const name = String(room.name || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-    return room.habitable !== false && !NOT_MAIN.test(name);
-  }
 
   function areaOf(room, CE) {
     if (Number.isFinite(room.area)) return room.area;
@@ -131,6 +91,18 @@ const APSGenerator = (() => {
     return { phases, studyWeeks: start, works: { label: 'Travaux', months, note: `Durée indicative pour ${Math.round(reference)} m² de référence, ${lowerFirst(levelsSummary(levels))}` } };
   }
 
+  /** Récit du projet : des phrases composées uniquement avec les données du plan, sans qualificatif inventé. */
+  function narrative({ meta, name, levelCount, levels, habitable, annexes, mainRooms, bedrooms }) {
+    const several = (n, one, many = `${one}s`) => `${n} ${n > 1 ? many : one}`;
+    const lines = [`${name} est une construction ${levelCount > 1 ? `en R+${levelCount - 1}` : 'de plain-pied'} de ${m2(habitable)} habitables${annexes > 0 ? `, prolongée par ${m2(annexes)} d’annexes` : ''}. Elle réunit ${several(mainRooms.length, 'pièce principale', 'pièces principales')}${bedrooms ? `, dont ${several(bedrooms, 'chambre')}` : ''}.`];
+    if (meta.description) lines.push(meta.description);
+    levels.forEach(level => {
+      const list = level.rooms.filter(room => room.habitable).slice(0, 5).map(room => `${/^\p{Lu}{2}/u.test(displayName(room.name)) ? displayName(room.name) : lowerFirst(displayName(room.name))} (${m2(room.area)})`);
+      if (list.length) lines.push(`${levelCount > 1 ? level.label : 'Les principaux espaces'} : ${list.length > 1 ? `${list.slice(0, -1).join(', ')} et ${list.at(-1)}` : list[0]}.`);
+    });
+    return lines;
+  }
+
   /**
    * Calcule tout le contenu de l'APS à partir du projet.
    * @param {object} project — projet de l'éditeur (meta, config, walls, rooms, estimate…)
@@ -143,6 +115,7 @@ const APSGenerator = (() => {
       id: room.id,
       name: room.name || room.id || 'Pièce',
       desc: room.desc || '',
+      floor: FLOORS[room.floorType] || '',
       level: room.level || 0,
       habitable: room.habitable !== false,
       area: areaOf(room, CE)
@@ -169,14 +142,18 @@ const APSGenerator = (() => {
 
     const money = value => CE ? CE.formatXAF(value) : `${Math.round(value).toLocaleString('fr-FR')} FCFA`;
     const range = item => Math.round(item.low) === Math.round(item.high) ? money(item.low) : `${money(item.low)} à ${money(item.high)}`;
+    const bare = value => money(value).replace(/\s*FCFA$/, '');
+    const values = item => ({ low: bare(item.low), midValue: bare(item.mid ?? (item.low + item.high) / 2), high: bare(item.high) });
     const finance = estimate ? {
       basis: estimate.rate.label,
       city: CE.CITIES[estimate.settings.city]?.label || estimate.settings.city,
       perM2: `${money(estimate.rate.low)} à ${money(estimate.rate.high)} / m²`,
       reference: m2(estimate.reference),
-      lots: estimate.lots.map(lot => ({ label: lot.label, range: range(lot), mid: money(lot.mid) })),
-      total: { range: range(estimate.total), mid: money(estimate.total.mid) },
-      annexes: estimate.annexes.map(a => ({ label: a.label, range: range(a) })),
+      rate: estimate.rate,
+      lots: estimate.lots.map(lot => ({ label: lot.label, range: range(lot), mid: money(lot.mid), ...values(lot) })),
+      total: { range: range(estimate.total), mid: money(estimate.total.mid), ...values(estimate.total) },
+      annexes: estimate.annexes.map(a => ({ label: a.label, range: range(a), ...values(a) })),
+      overallValues: estimate.overall ? values(estimate.overall) : null,
       overall: estimate.overall ? range(estimate.overall) : null,
       excluded: estimate.excluded
     } : null;
@@ -188,19 +165,8 @@ const APSGenerator = (() => {
     const openings = q ? { doors: q.doors, windows: q.windows, bays: q.bays } : null;
     const nature = meta.nature || `Construction neuve — ${lowerFirst(levelsSummary(levelCount))}`;
     const { PdfIdentity: ID } = dependencies(options);
-    const identityMeta = ID
-      ? ID.extractMeta(project, { cabinet: options.cabinet, date: options.date, dateStyle: 'long' })
-      : {
-          project: meta.name || 'Projet architectural',
-          subtitle: meta.subtitle || '',
-          client: meta.client || '',
-          location: meta.location || meta.address || '',
-          phase: meta.phase || '',
-          revision: meta.revision || '',
-          date: options.date instanceof Date ? options.date.toLocaleDateString('fr-FR', { year: 'numeric', month: 'long', day: 'numeric' }) : (meta.issueDate || meta.date || ''),
-          agency: meta.architect || meta.agency || '',
-          brand: meta.agency || 'ARCHICAM STUDIO'
-        };
+    const identityMeta = ID.extractMeta(project, { cabinet: options.cabinet, date: options.date, dateStyle: 'long' });
+    const mainRooms = rooms.filter(ID.isMainRoom), bedrooms = mainRooms.filter(r => /chambre|suite/i.test(r.name)).length;
 
     return {
       name: meta.name || 'Projet architectural',
@@ -226,7 +192,8 @@ const APSGenerator = (() => {
       },
       roomCount: rooms.length,
       habitableRoomCount: rooms.filter(r => r.habitable).length,
-      mainRoomCount: rooms.filter(isMainRoom).length,
+      mainRoomCount: mainRooms.length,
+      narrative: narrative({ meta, name: identityMeta.displayProject || meta.name || 'Le projet', levelCount, levels, habitable, annexes, mainRooms, bedrooms }),
       openings,
       levels,
       finance,
@@ -272,353 +239,168 @@ const APSGenerator = (() => {
   }
 
   // =====================================================================
-  // UTILITAIRES DE DESSIN
+  // MISE EN PAGE (charte commune : js/pdfIdentity.js ; plans : js/planBook.js)
   // =====================================================================
 
-  /** Les polices standard de jsPDF (WinAnsi) n'ont ni espaces fines, ni ≈, ni flèches, ni emojis. */
-  function pdfSafe(value) {
-    return String(value ?? '')
-      .replace(/[   ]/g, ' ')
-      .replace(/≈/g, 'env.')
-      .replace(/[→⇒]/g, '->')
-      .replace(/[\u{1F000}-\u{1FFFF}\u{2600}-\u{27BF}️]/gu, '')
-      .trim();
-  }
+  const KIND = 'Avant-projet sommaire';
+  /** Nom saisi en capitales ramené en minuscules, comme sur les plans. */
+  const displayName = name => dependencies().PlanBook?.roomName?.(name) ?? name;
+  const pdfSafe = value => dependencies().PdfIdentity.pdfSafe(value);
 
-  function hexToRgb(hex) {
-    return [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
-  }
-
-  function drawGradient(doc, x, y, w, h, color1, color2, steps = 20) {
-    const [r1, g1, b1] = hexToRgb(color1);
-    const [r2, g2, b2] = hexToRgb(color2);
-    const stepH = h / steps;
-    for (let i = 0; i < steps; i++) {
-      const t = i / steps;
-      doc.setFillColor(Math.round(r1 + (r2 - r1) * t), Math.round(g1 + (g2 - g1) * t), Math.round(b1 + (b2 - b1) * t));
-      doc.rect(x, y + i * stepH, w, stepH + 0.1, 'F');
-    }
-  }
-
-  function text(doc, value, x, y, size, options = {}) {
-    const { bold = false, serif = false, color = CONFIG.colors.text, maxWidth, align = 'left', space = 0 } = options;
-    let label = pdfSafe(value);
-    doc.setFont(serif ? 'times' : CONFIG.font, bold ? 'bold' : 'normal').setFontSize(size).setTextColor(color);
-    if (typeof doc.setCharSpace === 'function') doc.setCharSpace(space);
-    const widthOf = str => doc.getTextWidth(str) + (space && str.length > 1 ? space * (str.length - 1) : 0);
-    if (maxWidth && widthOf(label) > maxWidth) {
-      while (label.length && widthOf(`${label}...`) > maxWidth) label = label.slice(0, -1);
-      label += '...';
-    }
-    const extra = space && label.length > 1 ? space * (label.length - 1) : 0;
-    const drawX = align === 'right' ? x - extra : (align === 'center' ? x - extra / 2 : x);
-    doc.text(label, drawX, y, { align });
-    if (typeof doc.setCharSpace === 'function') doc.setCharSpace(0);
-  }
-
-  /** Paragraphe sur plusieurs lignes ; renvoie la nouvelle ordonnée. */
-  function paragraph(doc, value, x, y, size, width, options = {}) {
-    const { bold = false, color = CONFIG.colors.text, lineHeight = size * 0.45 } = options;
-    doc.setFont(CONFIG.font, bold ? 'bold' : 'normal').setFontSize(size).setTextColor(color);
-    const lines = doc.splitTextToSize(pdfSafe(value), width);
-    doc.text(lines, x, y);
-    return y + lines.length * lineHeight;
-  }
-
-  /** Contexte de page : en-tête agence, pied et saut de page automatique. */
-  function pageContext(doc, content) {
-    const { PdfIdentity: ID } = dependencies();
-    const ctx = { doc, content, page: doc.getNumberOfPages(), y: CONFIG.bodyTop, title: '' };
-    ctx.start = title => {
-      doc.addPage();
-      ctx.page = doc.getNumberOfPages();
-      ctx.title = title;
-      doc.setFillColor(CONFIG.colors.paper).rect(0, 0, CONFIG.pageWidth, CONFIG.pageHeight, 'F');
-      doc.setFillColor(CONFIG.colors.primary).rect(0, 0, CONFIG.pageWidth, 35, 'F');
-      if (ID) ID.drawWoodGrain(doc, { x: 0, y: 0, w: CONFIG.pageWidth, h: 35 }, { seed: 7 + ctx.page, knots: 1, spacing: 6.5 });
-      doc.setFillColor(CONFIG.colors.accent).rect(0, 35, CONFIG.pageWidth, 0.8, 'F');
-      text(doc, 'ARCHICAM STUDIO · AVANT-PROJET SOMMAIRE', CONFIG.margin, 12.5, 6.2, { bold: true, color: CONFIG.colors.sand, space: 1.0 });
-      text(doc, title, CONFIG.margin, 25.5, 17, { serif: true, bold: true, color: CONFIG.colors.white, maxWidth: WIDTH - 18 });
-      text(doc, String(ctx.page).padStart(2, '0'), CONFIG.pageWidth - CONFIG.margin, 25.5, 15, { serif: true, bold: true, color: CONFIG.colors.accent, align: 'right' });
-      doc.setDrawColor(CONFIG.colors.rule).setLineWidth(0.3);
-      doc.line(CONFIG.margin, 280, CONFIG.pageWidth - CONFIG.margin, 280);
-      text(doc, `${content.name} — Avant-projet sommaire`, CONFIG.margin, 286, 8, { color: CONFIG.colors.mediumGray, maxWidth: WIDTH - 35 });
-      if (content.date) {
-        text(doc, content.date, CONFIG.pageWidth - CONFIG.margin, 286, 8, { color: CONFIG.colors.mediumGray, align: 'right' });
-      }
-      ctx.y = CONFIG.bodyTop;
-    };
-    ctx.need = (height, continuation) => {
-      if (ctx.y + height <= CONFIG.bodyBottom) return false;
-      ctx.start(`${ctx.title.replace(/ \(suite\)$/, '')} (suite)`);
-      if (continuation) continuation();
-      return true;
-    };
-    ctx.heading = label => {
-      ctx.need(16);
-      text(doc, label, CONFIG.margin, ctx.y, 13, { serif: true, bold: true, color: CONFIG.colors.primary });
-      ctx.y += 8;
-    };
-    ctx.field = (label, value) => {
-      ctx.need(7);
-      text(doc, label, CONFIG.margin, ctx.y, 10, { bold: true });
-      ctx.y = paragraph(doc, value, CONFIG.margin + 55, ctx.y, 10, WIDTH - 55) + 2;
-    };
-    ctx.bullets = (items, size = 9.5) => {
-      for (const item of items) {
-        ctx.need(6);
-        text(doc, '•', CONFIG.margin + 2, ctx.y, size, { color: CONFIG.colors.accent, bold: true });
-        ctx.y = paragraph(doc, item, CONFIG.margin + 7, ctx.y, size, WIDTH - 7) + 1.5;
-      }
-    };
-    return ctx;
-  }
-
-  function tableHeader(doc, y, columns) {
-    doc.setFillColor(CONFIG.colors.primary);
-    doc.rect(CONFIG.margin, y, WIDTH, 8, 'F');
-    for (const col of columns) {
-      text(doc, col.label, col.align === 'right' ? col.x + col.w - 2 : col.x + 2, y + 5.5, 9, { bold: true, color: CONFIG.colors.white, align: col.align || 'left' });
-    }
-    return y + 8;
-  }
-
-  function tableRow(doc, y, columns, values, options = {}) {
-    const { shaded = false, bold = false, height = 7 } = options;
-    if (shaded) {
-      doc.setFillColor(CONFIG.colors.lightGray);
-      doc.rect(CONFIG.margin, y, WIDTH, height, 'F');
-    }
-    columns.forEach((col, i) => {
-      text(doc, values[i], col.align === 'right' ? col.x + col.w - 2 : col.x + 2, y + height - 2.2, 8.5, { bold, align: col.align || 'left', maxWidth: col.w - 4 });
-    });
-    return y + height;
-  }
-
-  // =====================================================================
-  // PAGES
-  // =====================================================================
-
-  function drawCover(doc, content, project, studio, variant, options = {}) {
-    const { PdfIdentity: ID } = dependencies(options);
-    doc.setFillColor(CONFIG.colors.primary).rect(0, 0, CONFIG.pageWidth, CONFIG.pageHeight, 'F');
-    if (ID) {
-      ID.drawWoodGrain(doc, { x: 0, y: 0, w: CONFIG.pageWidth, h: CONFIG.pageHeight }, { seed: 11, knots: 2, spacing: 5.8 });
-      ID.cropMarks(doc, 10, 10, CONFIG.pageWidth - 20, CONFIG.pageHeight - 20, CONFIG.colors.accent);
-      ID.drawCoverHeader(doc, { x: CONFIG.margin, y: 21, w: WIDTH, brand: content.identityMeta?.brand || 'ARCHICAM STUDIO', documentType: 'AVANT-PROJET SOMMAIRE' });
-    }
-
-    const kickerLabel = ['AVANT-PROJET SOMMAIRE (APS)', content.revision && `INDICE ${content.revision}`].filter(Boolean).join(' · ');
-    text(doc, kickerLabel, CONFIG.margin, 36, 7.2, { bold: true, color: CONFIG.colors.sand, space: 0.8 });
-
-    doc.setFont('times', 'bold').setFontSize(28).setTextColor(CONFIG.colors.white);
-    const title = doc.splitTextToSize(pdfSafe(content.name), WIDTH).slice(0, 2);
-    doc.text(title, CONFIG.margin, 49);
-    let y = 49 + (title.length - 1) * 11 + 5;
-    doc.setDrawColor(CONFIG.colors.accent).setLineWidth(0.8);
-    doc.line(CONFIG.margin, y, CONFIG.margin + 26, y);
-    y += 7;
-    if (content.subtitle) {
-      y = paragraph(doc, content.subtitle, CONFIG.margin, y, 9.5, WIDTH, { color: '#d5dbd1', lineHeight: 4.5 });
-    }
-
-    const imageTop = Math.max(y + 6, 86);
-    const frameH = 85;
-    const cover = options.coverImage;
-    if (cover?.data) {
-      // Cadrage au ratio réel de l'image décodée ; si introuvable, cadrage « contain » sans déformation.
-      const fmt = /^data:image\/png/i.test(cover.data) ? 'PNG' : 'JPEG';
-      const size = resolveImageSize(doc, cover);
-      doc.saveGraphicsState();
-      doc.rect(CONFIG.margin, imageTop, WIDTH, frameH, null);
-      doc.clip();
-      doc.discardPath();
-      if (size) {
-        const ratio = size.width / size.height;
-        let iw = WIDTH, ih = WIDTH / ratio;
-        if (ih < frameH) { ih = frameH; iw = frameH * ratio; }
-        doc.addImage(cover.data, fmt, CONFIG.margin + (WIDTH - iw) / 2, imageTop + (frameH - ih) / 2, iw, ih);
-      } else {
-        doc.addImage(cover.data, fmt, CONFIG.margin, imageTop, 0, frameH);
-      }
-      doc.restoreGraphicsState();
-      doc.setDrawColor(CONFIG.colors.accent).setLineWidth(0.35).rect(CONFIG.margin, imageTop, WIDTH, frameH);
-      text(doc, captionForImage(cover, project), CONFIG.margin, imageTop + frameH + 5, 6.8, { color: CONFIG.colors.sand });
-    } else if (studio?.hs && typeof studio.capture === 'function' && project.walls?.length) {
+  function drawCover(doc, content, project, studio, variant, options, ID) {
+    let image = options.coverImage?.data ? options.coverImage : null;
+    let source = image ? captionForImage(image, project) : '';
+    if (!image && studio?.hs && typeof studio.capture === 'function' && project.walls?.length) {
       try {
-        const shots = selectShots(project);
-        const image = studio.capture(shots.facade, 1600, 800, 1, { clean: true, solar: variant });
-        doc.addImage(image, 'JPEG', CONFIG.margin, imageTop, WIDTH, frameH);
-        doc.setDrawColor(CONFIG.colors.accent).setLineWidth(0.35).rect(CONFIG.margin, imageTop, WIDTH, frameH);
-        text(doc, captionForImage('render3d', project), CONFIG.margin, imageTop + frameH + 5, 6.8, { color: CONFIG.colors.sand });
+        const size = ID.coverPictureSize(210, 297), width = 1800, height = Math.round(width * size.h / size.w);
+        image = { data: studio.capture(selectShots(project).facade, width, height, 1, { clean: true, solar: variant }), width, height };
+        source = captionForImage('render3d', project);
       } catch (error) {
         console.warn('[APS] Vue 3D indisponible :', error);
       }
     }
-
-    const factsY = Math.max(imageTop + frameH + 14, 192);
-    const facts = [
-      { value: content.surfaces.habitable, label: 'Surface habitable' },
-      { value: String(content.mainRoomCount), label: 'Pièces principales' },
-      { value: content.levelsShort, label: 'Niveaux' }
-    ];
-    if (ID) {
-      ID.drawFactsBand(doc, facts, { x: CONFIG.margin, y: factsY, w: WIDTH, h: 24 });
-      ID.drawCartouche(doc, content.identityMeta, { x: CONFIG.margin, y: 230, w: WIDTH, h: 42 }, {
-        theme: 'dark',
-        documentLabel: 'Avant-projet sommaire',
-        code: ID.documentCode('aps', 0)
-      });
-    }
-    if (variant?.aiEnhanced) {
-      text(doc, 'Rendus sublimés par IA', CONFIG.pageWidth - CONFIG.margin, 285, 7.5, { color: CONFIG.colors.accent, align: 'right' });
-    }
+    return ID.drawCover(doc, {
+      width: 210, height: 297, data: project, meta: content.identityMeta, kind: KIND, code: ID.documentCode('aps', 0),
+      title: content.identityMeta.displayProject || content.name, subtitle: content.subtitle,
+      facts: [[content.surfaces.habitable, 'Surface habitable'], [String(content.mainRoomCount), 'Pièces principales'], [content.levelsShort, 'Niveaux']],
+      image, source
+    });
   }
 
-  function drawPresentation(ctx) {
-    const { doc, content } = ctx;
-    ctx.start('1. PRÉSENTATION DU PROJET');
-    ctx.heading('1.1 Identification');
-    ctx.field('Projet :', content.name);
-    ctx.field('Maître d\'ouvrage :', content.client);
-    ctx.field('Localisation :', content.location);
-    ctx.field('Nature :', content.nature);
-    if (content.description) ctx.field('Description :', content.description);
+  function drawPresentation(ctx, content, ID) {
+    ctx.page('Le projet');
+    content.narrative.forEach((value, i) => ctx.paragraph(value, i ? { size: 9.8, after: 3.5 } : { size: 12.5, serif: true, after: 5 }));
+    ctx.y += 3;
+    ctx.heading('Identification');
+    const meta = content.identityMeta;
+    ctx.fields([
+      ['Maître d’ouvrage', meta.client], ['Localisation', meta.location], ['Maître d’œuvre', meta.agency],
+      ['Nature', content.nature], ['Phase', meta.phase], ['Date d’émission', meta.date]
+    ]);
     ctx.y += 4;
-
-    ctx.heading('1.2 Surfaces');
-    const rows = [
-      ['Surface habitable (brute)', content.surfaces.habitable],
-      ...(content.surfaces.habitableNet ? [['Surface habitable nette (nu intérieur)', content.surfaces.habitableNet]] : []),
-      ['Annexes (terrasses, porches…)', content.surfaces.annexes],
-      ['Surface de référence de l\'estimation', content.surfaces.reference]
-    ];
-    const columns = [{ x: CONFIG.margin, w: 120, label: 'Surface' }, { x: CONFIG.margin + 120, w: 50, label: 'Valeur', align: 'right' }];
-    ctx.y = tableHeader(doc, ctx.y, columns);
-    rows.forEach((row, i) => { ctx.y = tableRow(doc, ctx.y, columns, row, { shaded: i % 2 === 1 }); });
-    ctx.y += 8;
-
-    ctx.heading('1.3 Caractéristiques');
-    const items = [
-      `${content.levelsSummary}, ${content.roomCount} espaces dont ${content.mainRoomCount} pièces principales (séjours et chambres).`
-    ];
-    if (content.wallHeight) items.push(`Hauteur sous plafond : ${String(content.wallHeight).replace('.', ',')} m.`);
-    if (content.openings) items.push(`Menuiseries : ${content.openings.doors} portes, ${content.openings.windows} fenêtres, ${content.openings.bays} baies.`);
-    ctx.bullets(items, 10);
+    ctx.heading('Surfaces et caractéristiques', { keep: 60 });
+    ctx.table([{ label: 'Donnée', w: 120 }, { label: 'Valeur', w: 50, align: 'right' }], [
+      ['Surface habitable brute', content.surfaces.habitable],
+      ...(content.surfaces.habitableNet ? [['Surface habitable nette, au nu intérieur des murs', content.surfaces.habitableNet]] : []),
+      ['Annexes : terrasses, porches, vérandas', content.surfaces.annexes],
+      ['Programme', `${content.mainRoomCount} pièces principales`],
+      ...(content.wallHeight ? [['Hauteur sous plafond', `${String(content.wallHeight).replace('.', ',')} m`]] : []),
+      ...(content.openings ? [['Portes', String(content.openings.doors)], ['Fenêtres et baies', String(content.openings.windows + content.openings.bays)]] : [])
+    ]);
   }
 
-  function drawProgram(ctx) {
-    const { doc, content } = ctx;
-    ctx.start('2. PROGRAMME ARCHITECTURAL');
-    const columns = [
-      { x: CONFIG.margin, w: 55, label: 'Pièce' },
-      { x: CONFIG.margin + 55, w: 90, label: 'Usage' },
-      { x: CONFIG.margin + 145, w: 25, label: 'Surface', align: 'right' }
-    ];
+  /** Un plan coté par niveau, à la plus grande échelle normalisée qui tient dans la page. */
+  function drawPlans(ctx, content, project, ID, PB) {
+    if (!PB?.drawPlan) return;
     for (const level of content.levels) {
-      ctx.heading(`${level.label} — ${m2(level.habitable)} habitables`);
-      ctx.y = tableHeader(doc, ctx.y, columns);
-      level.rooms.forEach((room, i) => {
-        if (ctx.need(7)) ctx.y = tableHeader(doc, ctx.y, columns);
-        const usage = room.desc ? (room.habitable ? room.desc : `${room.desc} (annexe)`) : (room.habitable ? 'Pièce habitable' : 'Annexe');
-        ctx.y = tableRow(doc, ctx.y, columns, [room.name, usage, m2(room.area)], { shaded: i % 2 === 1 });
-      });
-      ctx.need(8);
-      ctx.y = tableRow(doc, ctx.y, columns, ['Total du niveau', `${level.rooms.length} espaces · annexes ${m2(level.annexes)}`, m2(level.habitable + level.annexes)], { bold: true });
-      ctx.y += 8;
+      const bounds = PB.levelBounds(project, level.level);
+      if (!bounds.valid || !bounds.walls.length) continue;
+      ctx.page(`Plan — ${level.label}`, { lead: `${m2(level.habitable)} habitables${level.annexes > 0 ? ` et ${m2(level.annexes)} d’annexes` : ''}.` });
+      const box = { x: ctx.x - 7, y: ctx.y - 2, w: ctx.w + 9, h: ctx.bottom - ctx.y + 4 };
+      const denominator = PB.planScale(bounds, box);
+      box.h = Math.min(box.h, (bounds.zMax - bounds.zMin) * 1000 / denominator + 40);
+      PB.drawPlan(ctx.doc, project, level.level, box, denominator, { note: 'Impression à 100 %, cotes en m entre axes des murs' });
+      ctx.y = box.y + box.h;
     }
   }
 
-  function drawEstimate(ctx) {
-    const { doc, content } = ctx;
+  function drawProgram(ctx, content) {
+    ctx.page('Programme et surfaces');
+    // Interligne resserré quand cela suffit à tenir sur une page : pas de « suite » pour deux lignes.
+    const several = content.levels.length > 1, count = content.levels.reduce((n, l) => n + l.rooms.length + (l.rooms.some(r => !r.habitable) ? 2 : 1), 0);
+    const row = (ctx.bottom - ctx.y - content.levels.length * (several ? 19.5 : 10.5)) / count, pad = row >= 6 ? Math.min(2.05, (row - 4.01) / 2) : 2.05;
+    const rooms = content.levels.flatMap(level => level.rooms);
+    const described = rooms.some(room => room.desc), floors = !described && rooms.some(room => room.floor);
+    const middle = described ? 'Description' : (floors ? 'Sol' : 'Statut');
+    for (const level of content.levels) {
+      if (content.levels.length > 1) ctx.heading(level.label, { keep: 45 });
+      const line = room => [displayName(room.name), described ? room.desc : (floors ? room.floor : (room.habitable ? 'Habitable' : 'Annexe')), m2(room.area)];
+      const main = level.rooms.filter(room => room.habitable), annexes = level.rooms.filter(room => !room.habitable);
+      ctx.table([{ label: 'Pièce', w: 56 }, { label: middle, w: 84, color: '#5f6a63' }, { label: 'Surface', w: 30, align: 'right' }], [
+        ...main.map(line),
+        { kind: 'sub', cells: ['Surface habitable', '', m2(level.habitable)] },
+        ...annexes.map(line),
+        ...(annexes.length ? [{ kind: 'sub', cells: ['Annexes', '', m2(level.annexes)] }] : [])
+      ], { pad });
+    }
+  }
+
+  /** Vues intérieures du projet, deux par page, jamais agrandies au-delà d'une netteté correcte. */
+  function drawAmbiences(ctx, project, images, ID) {
+    const list = images.filter(image => image?.data).slice(0, 4);
+    if (!list.length) return;
+    const { doc } = ctx, h = 92;
+    ctx.page('Ambiances');
+    list.forEach((image, i) => {
+      if (i && i % 2 === 0) ctx.page('Ambiances', { continued: true });
+      const box = ID.placeImage(doc, image, { x: ctx.x, y: ctx.y - 4, w: ctx.w, h }, { fit: 'cover' });
+      ID.text(doc, image.label || 'Vue intérieure', ctx.x, box.y + h + 5.6, 11, { serif: true, bold: true, maxWidth: ctx.w * 0.5 });
+      ID.text(doc, captionForImage(image, project), ctx.x + ctx.w, box.y + h + 5.6, 7.4, { color: ID.PALETTE.muted, align: 'right', maxWidth: ctx.w * 0.48 });
+      ctx.y += h + 14;
+    });
+  }
+
+  function drawEstimate(ctx, content, ID) {
     const finance = content.finance;
-    ctx.start('3. ESTIMATION FINANCIÈRE');
+    ctx.page('Estimation prévisionnelle', { lead: finance ? 'Fourchette indicative établie sur un coût au mètre carré, à confirmer par des devis d’entreprises.' : '' });
     if (!finance) {
-      ctx.bullets(['Module d\'estimation indisponible : l\'estimation sera établie à l\'APD.'], 10);
+      ctx.bullets(['Module d’estimation indisponible : l’estimation sera établie à l’avant-projet définitif.']);
       return;
     }
-    ctx.heading('3.1 Hypothèses');
-    ctx.field('Référentiel de prix :', finance.basis);
-    ctx.field('Ville :', finance.city);
-    ctx.field('Coût au m² :', finance.perM2);
-    ctx.field('Surface de référence :', finance.reference);
-    ctx.y += 4;
-
-    ctx.heading('3.2 Estimation par lots (FCFA TTC indicatif)');
-    const columns = [
-      { x: CONFIG.margin, w: 95, label: 'Lot' },
-      { x: CONFIG.margin + 95, w: 75, label: 'Fourchette', align: 'right' }
-    ];
-    ctx.y = tableHeader(doc, ctx.y, columns);
-    finance.lots.forEach((lot, i) => { ctx.y = tableRow(doc, ctx.y, columns, [lot.label, lot.range], { shaded: i % 2 === 1 }); });
-    doc.setFillColor(CONFIG.colors.accent);
-    doc.rect(CONFIG.margin, ctx.y, WIDTH, 9, 'F');
-    text(doc, 'TOTAL TRAVAUX', CONFIG.margin + 2, ctx.y + 6, 10, { bold: true, color: CONFIG.colors.white });
-    text(doc, finance.total.range, CONFIG.pageWidth - CONFIG.margin - 2, ctx.y + 6, 10, { bold: true, color: CONFIG.colors.white, align: 'right' });
-    ctx.y += 15;
-    ctx.y = paragraph(doc, `Valeur centrale : ${finance.total.mid}.`, CONFIG.margin, ctx.y, 10, WIDTH, { bold: true }) + 4;
-
-    if (finance.annexes.length) {
-      ctx.heading('3.3 Postes complémentaires');
-      ctx.y = tableHeader(doc, ctx.y, columns);
-      finance.annexes.forEach((a, i) => { ctx.y = tableRow(doc, ctx.y, columns, [a.label, a.range], { shaded: i % 2 === 1 }); });
-      ctx.y += 7;
-      if (finance.overall) ctx.y = paragraph(doc, `Budget global : ${finance.overall}.`, CONFIG.margin, ctx.y, 10, WIDTH, { bold: true }) + 4;
-    }
-    ctx.need(20);
-    ctx.y = paragraph(doc, `${finance.excluded} Estimation indicative au stade APS, à confirmer par des devis d'entreprises.`,
-      CONFIG.margin, ctx.y + 2, 8.5, WIDTH, { color: CONFIG.colors.mediumGray });
+    ctx.fields([['Référentiel de prix', finance.basis], ['Ville', finance.city], ['Coût au m²', finance.perM2], ['Surface de référence', finance.reference]]);
+    ctx.y += 3;
+    const cells = item => [item.label, item.low, item.midValue, item.high];
+    ctx.table([{ label: 'Montants en FCFA', w: 82 }, { label: 'Bas', w: 28, align: 'right' }, { label: 'Valeur centrale', w: 30, align: 'right' }, { label: 'Haut', w: 30, align: 'right' }], [
+      ...finance.lots.map(cells),
+      { kind: finance.overallValues ? 'sub' : 'total', cells: cells({ ...finance.total, label: 'Total travaux, imprévus et permis' }) },
+      ...finance.annexes.map(cells),
+      ...(finance.overallValues ? [{ kind: 'total', cells: cells({ ...finance.overallValues, label: 'Budget global' }) }] : [])
+    ]);
+    ctx.paragraph(`${finance.excluded} ${ID.vatStatus(finance.rate).note}`, { size: 8.6, color: ID.PALETTE.muted });
   }
 
-  function drawSchedule(ctx) {
-    const { doc, content } = ctx;
-    const { phases, studyWeeks, works } = content.schedule;
-    ctx.start('4. CALENDRIER PRÉVISIONNEL');
-    ctx.heading(`4.1 Études et autorisations (environ ${studyWeeks} semaines)`);
-    const barX = CONFIG.margin + 70, barW = WIDTH - 70;
-    const scale = barW / studyWeeks;
+  function drawSchedule(ctx, content, ID) {
+    const { phases, studyWeeks, works } = content.schedule, { doc } = ctx;
+    ctx.page('Calendrier prévisionnel', { lead: `Environ ${studyWeeks} semaines d’études, puis environ ${works.months} mois de travaux. Les délais d’instruction du permis s’y ajoutent.` });
+    const barX = ctx.x + 80, barW = ctx.w - 80, week = barW / studyWeeks;
+    ID.caps(doc, 'Études et autorisations', ctx.x, ctx.y, { size: 6.4 });
+    ID.caps(doc, `Semaines 1 à ${studyWeeks}`, ctx.x + ctx.w, ctx.y, { size: 6.4, align: 'right' });
+    doc.setDrawColor(ID.PALETTE.ink).setLineWidth(0.3).line(ctx.x, ctx.y + 2.4, ctx.x + ctx.w, ctx.y + 2.4);
+    ctx.y += 2.4;
+    const rowH = 15, top = ctx.y;
+    doc.setDrawColor(ID.PALETTE.hair).setLineWidth(0.12);
+    for (let w = 0; w <= studyWeeks; w += 4) doc.line(barX + w * week, top, barX + w * week, top + phases.length * rowH);
     for (const phase of phases) {
-      ctx.need(14);
-      text(doc, `${phase.code} — ${phase.label}`, CONFIG.margin, ctx.y + 4, 9, { bold: true, maxWidth: 68 });
-      doc.setFillColor(phase.code === 'APS' ? CONFIG.colors.accent : CONFIG.colors.secondary);
-      doc.roundedRect(barX + phase.start * scale, ctx.y, Math.max(phase.weeks * scale, 2), 5, 1, 1, 'F');
-      text(doc, `${phase.weeks} sem.`, barX + (phase.start + phase.weeks) * scale - 1, ctx.y + 3.7, 7, { color: CONFIG.colors.white, align: 'right' });
-      ctx.y = paragraph(doc, phase.note, CONFIG.margin, ctx.y + 9, 8, 68, { color: CONFIG.colors.mediumGray }) + 3;
+      const current = phase.code === 'APS';
+      ID.text(doc, phase.label, ctx.x, ctx.y + 6, 9.4, { bold: true, maxWidth: 76, minSize: 7.6 });
+      ID.text(doc, phase.note, ctx.x, ctx.y + 10.8, 7.4, { color: ID.PALETTE.muted, maxWidth: 76, minSize: 5.8 });
+      doc.setFillColor(current ? ID.PALETTE.gold : ID.PALETTE.dark).rect(barX + phase.start * week, ctx.y + 4, phase.weeks * week, 6.4, 'F');
+      const label = `${phase.weeks} sem.`, wide = phase.weeks * week > 16;
+      ID.text(doc, label, wide ? barX + phase.start * week + 2.5 : barX + (phase.start + phase.weeks) * week + 2, ctx.y + 8.4, 7.6, { bold: true, color: wide && !current ? ID.PALETTE.white : ID.PALETTE.ink });
+      ctx.y += rowH;
+      doc.setDrawColor(ID.PALETTE.hair).setLineWidth(0.15).line(ctx.x, ctx.y, ctx.x + ctx.w, ctx.y);
     }
-    ctx.y += 6;
-    ctx.heading(`4.2 ${works.label} : environ ${works.months} mois`);
+    ctx.y += 12;
+    ctx.heading(`Travaux : environ ${works.months} mois`);
     ctx.bullets([
-      works.note + '.',
-      'Gros œuvre (fondations, élévation, dalle ou toiture) puis second œuvre et finitions.',
-      'La saison des pluies peut allonger les délais de gros œuvre : à intégrer au planning d\'exécution.'
-    ], 9.5);
+      `${works.note}.`,
+      'Gros œuvre (fondations, élévation, dalle ou toiture), puis second œuvre et finitions.',
+      'La saison des pluies peut allonger les délais de gros œuvre : à intégrer au planning d’exécution.'
+    ]);
   }
 
-  function drawVigilance(ctx) {
-    const { doc, content } = ctx;
-    ctx.start('5. POINTS DE VIGILANCE ET SUITES');
-    ctx.heading('5.1 Contrôles automatiques du plan');
-    const notes = [...content.findings.map(f => (content.levelCount > 1 ? `${levelLabel(f.level)} : ` : '') + f.message), ...content.cautions];
-    if (notes.length) {
-      ctx.bullets(notes.slice(0, 14));
-      if (notes.length > 14) ctx.bullets([`… et ${notes.length - 14} autres remarques dans l'éditeur.`]);
-    } else {
-      ctx.bullets(['Aucune remarque : dimensions de pièces, éclairement et passages conformes aux recommandations.']);
-    }
-    ctx.y += 4;
-    ctx.heading('5.2 Suites à donner');
+  function drawVigilance(ctx, content) {
+    ctx.page('Vigilance et suites à donner');
+    ctx.heading('Contrôles automatiques du plan');
+    const capsNames = content.levels.flatMap(l => l.rooms.map(r => r.name)).filter(name => name && displayName(name) !== name).sort((a, b) => b.length - a.length);
+    const notes = [...content.findings.map(f => (content.levelCount > 1 ? `${levelLabel(f.level)} : ` : '') + capsNames.reduce((message, name) => message.replaceAll(name, displayName(name)), f.message)), ...content.cautions];
+    ctx.bullets(notes.length ? notes.slice(0, 14) : ['Aucune remarque : dimensions de pièces, éclairement et passages conformes aux recommandations.']);
+    if (notes.length > 14) ctx.bullets([`Et ${notes.length - 14} autres remarques, consultables dans l’éditeur.`]);
+    ctx.y += 5;
+    ctx.heading('Suites à donner');
     ctx.bullets(content.nextSteps);
     ctx.y += 6;
-
-    ctx.need(45);
-    ctx.heading('5.3 Validation du maître d\'ouvrage');
-    doc.setDrawColor(CONFIG.colors.rule).setLineWidth(0.4);
-    doc.rect(CONFIG.margin, ctx.y, WIDTH, 32);
-    text(doc, 'Bon pour accord sur l\'avant-projet sommaire', CONFIG.margin + 4, ctx.y + 7, 9.5, { bold: true });
-    text(doc, `Nom : ${content.client === 'À préciser' ? '' : content.client}`, CONFIG.margin + 4, ctx.y + 16, 9);
-    text(doc, 'Date :', CONFIG.margin + 4, ctx.y + 25, 9);
-    text(doc, 'Signature :', CONFIG.margin + 95, ctx.y + 16, 9);
-    ctx.y += 38;
+    ctx.signatures([['Le maître d’ouvrage', content.identityMeta.client], ['Le maître d’œuvre', content.identityMeta.agency]], 'Bon pour accord sur l’avant-projet sommaire');
   }
 
   // =====================================================================
@@ -651,26 +433,32 @@ const APSGenerator = (() => {
    * @param {object} project
    * @param {object} [studio] — studio 3D (capture de la façade)
    * @param {object} [variant]
-   * @param {object} [options] — { coverImage: { data, width, height }, JsPDF, save: false, date }
+   * @param {object} [options] — { coverImage: { data, width, height }, interiors: [{ data, width, height, label }], JsPDF, save: false, date }
    * @returns {Promise<object>} — le document jsPDF
    */
   async function generateAPS(project, studio = null, variant = null, options = {}) {
     if (!project || !Array.isArray(project.rooms)) throw new Error('Projet sans pièces : impossible de générer l\'APS');
-    const { PdfIdentity: ID } = dependencies(options);
-    const cabinet = options.cabinet !== undefined ? options.cabinet : (ID ? await ID.loadCabinetProfile() : null);
+    const { PdfIdentity: ID, PlanBook: PB } = dependencies(options);
+    if (!ID) throw new Error('Charte des documents indisponible : impossible de composer l\'APS');
+    const cabinet = options.cabinet !== undefined ? options.cabinet : await ID.loadCabinetProfile();
     const resolvedOptions = cabinet ? { ...options, cabinet } : options;
     const JsPDF = resolvedOptions.JsPDF || await loadJsPDF();
     const content = buildContent(project, resolvedOptions);
-    const doc = new JsPDF({ unit: 'mm', format: 'a4', compress: resolvedOptions.compress !== false });
-    doc.setProperties({ title: pdfSafe(`APS - ${content.name}`), subject: 'Avant-projet sommaire', creator: 'ArchiCam Studio' });
-
-    drawCover(doc, content, project, studio, variant, resolvedOptions);
-    const ctx = pageContext(doc, content);
-    drawPresentation(ctx);
-    drawProgram(ctx);
-    drawEstimate(ctx);
-    drawSchedule(ctx);
-    drawVigilance(ctx);
+    await ID.loadFonts();
+    const doc = ID.newDocument(JsPDF, { compress: resolvedOptions.compress !== false, title: `APS - ${content.name}`, subject: KIND, author: cabinet?.name || '' });
+    const meta = content.identityMeta;
+    const toc = drawCover(doc, content, project, studio, variant, resolvedOptions, ID);
+    const ctx = ID.flow(doc, { meta, kind: KIND, numbered: true });
+    drawPresentation(ctx, content, ID);
+    drawPlans(ctx, content, project, ID, PB);
+    drawProgram(ctx, content);
+    drawAmbiences(ctx, project, resolvedOptions.interiors || [], ID);
+    drawEstimate(ctx, content, ID);
+    drawSchedule(ctx, content, ID);
+    drawVigilance(ctx, content);
+    ID.finish(doc, { meta, kind: KIND });
+    doc.setPage(1);
+    ID.drawToc(doc, toc, ctx.chapters, { scale: toc.scale });
 
     if (resolvedOptions.save !== false) {
       const slug = (project.meta?.slug || 'projet').replace(/[^a-z0-9-]/gi, '-');

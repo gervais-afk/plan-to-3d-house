@@ -8,6 +8,8 @@
 !assets/
 !assets/fonts/
 !assets/fonts/*.woff2
+!assets/fonts/pdf/
+!assets/fonts/pdf/*.ttf
 !assets/fonts/*.LICENSE.txt
 !assets/vendor/
 !assets/vendor/*.js

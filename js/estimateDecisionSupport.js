@@ -128,7 +128,7 @@ const EstimateDecisionSupport = (() => {
   };
   /** Origine des prix du bordereau, en part du montant. Mesure la traçabilité des prix, pas leur exactitude. */
   function confidence(estimate) {
-    const total = estimate.materials.reduce((sum, m) => sum + m.cost, 0);
+    const total = estimate.materials.reduce((sum, m) => sum + (m.cost || 0), 0); // un poste sans prix ne pèse rien
     return Object.entries(ORIGINS).map(([id, label]) => {
       const items = estimate.materials.filter(m => m.priceOrigin === id);
       const cost = items.reduce((sum, m) => sum + m.cost, 0);

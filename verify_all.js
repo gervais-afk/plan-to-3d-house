@@ -428,7 +428,7 @@ async function verifyGeneratedPDFs() {
     const aps = recorder();
     const apsDoc = await APSGenerator.generateAPS(project, null, null, { JsPDF: aps.Recorder, save: false });
     const apsText = aps.written.join('\n');
-    if (apsDoc.getNumberOfPages() >= 6 && apsText.includes('VILLA SERENA') && apsText.includes('FCFA')) {
+    if (apsDoc.getNumberOfPages() >= 6 && /villa serena/i.test(apsText) && apsText.includes('FCFA')) {
       pass(`APS généré : ${apsDoc.getNumberOfPages()} pages, pièces et estimation en FCFA`);
     } else {
       fail('APS incomplet (pages, nom du projet ou estimation FCFA manquants)');

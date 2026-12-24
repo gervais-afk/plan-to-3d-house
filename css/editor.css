@@ -508,6 +508,7 @@ button:disabled { opacity: .6; cursor: default; }
   text-align: center;
   white-space: normal;
 }
+.ed-estimate .ed-dialog-actions #est-close { grid-column: 1 / -1; }
 .ed-est-delta {
   display: block;
   margin-top: 4px;
@@ -533,6 +534,7 @@ button:disabled { opacity: .6; cursor: default; }
 .ed-est-table th, .ed-est-table td { padding: 6px 4px; border-bottom: 1px solid var(--line); text-align: right; }
 .ed-est-table th[scope="row"], .ed-est-table thead th:first-child { text-align: left; font-weight: 500; }
 .ed-est-table tfoot th, .ed-est-table tfoot td { font-weight: 800; border-bottom: 0; border-top: 2px solid var(--ink); }
+.ed-est-lot { margin: 14px 0 2px; font-size: 12px; font-weight: 700; color: var(--accent-ink); }
 .ed-est-materials { list-style: none; padding: 0; margin: 0; font-size: 12px; }
 .ed-est-materials li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 6px 10px; min-width: 0; padding: 5px 0; border-bottom: 1px solid var(--line); }
 .ed-est-materials li > span { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }

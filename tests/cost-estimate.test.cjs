@@ -35,7 +35,7 @@ test('Le métré vient de la géométrie : surfaces, linéaires, ouvertures et p
   assert.deepEqual([q.doors, q.windows, q.bays, q.passages, q.levels], [1, 1, 1, 1, 1]);
 
   const e = CostEstimate.estimate(box, {});
-  const [p20, p15] = e.materials;
+  const [p20, p15] = ['parpaing-20', 'parpaing-15'].map(id => e.materials.find(m => m.id === id));
   assert.equal(p20.quantity, Math.ceil((36 * 3 - 7.5) * 12.5 * 1.05));
   assert.equal(p15.quantity, Math.ceil(22 * 12.5 * 1.05));
   assert.equal(p15.cost, p15.quantity * 365);
