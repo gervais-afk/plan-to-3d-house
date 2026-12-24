@@ -235,13 +235,12 @@ test('residence-verandas : plan source restauré, 0 rendu IA non fidèle affect�
     }
   }
 
-  // Les 4 rendus intérieurs fidèles v2 restent publiés
+  // 3 rendus intérieurs fidèles v2 restent publiés ; la suite parentale est retirée (elle montre l’ancien parquet)
   const publishedAiIds = aiItems.filter(item => item.catalog && item.book).map(item => item.id).sort();
   assert.deepEqual(publishedAiIds, [
     'photor-cuisine',
     'photor-salle-a-manger',
-    'photor-sejour-veranda',
-    'photor-suite-parentale'
+    'photor-sejour-veranda'
   ]);
 
   // perspective-01.jpg devient la couverture de remplacement et l'affiche vidéo

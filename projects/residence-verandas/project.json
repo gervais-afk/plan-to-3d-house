@@ -551,7 +551,7 @@
         "zMin": -5.7250000000000005,
         "zMax": -1.725
       },
-      "floorType": "parquet",
+      "floorType": "tiles",
       "habitable": true
     },
     {
@@ -663,7 +663,7 @@
         "zMin": 0.5750000000000001,
         "zMax": 5.7250000000000005
       },
-      "floorType": "parquet",
+      "floorType": "tiles",
       "habitable": true
     },
     {
@@ -702,7 +702,7 @@
         "zMin": -5.7250000000000005,
         "zMax": -1.725
       },
-      "floorType": "parquet",
+      "floorType": "tiles",
       "habitable": true
     },
     {
@@ -728,7 +728,7 @@
         "zMin": -5.7250000000000005,
         "zMax": -1.725
       },
-      "floorType": "parquet",
+      "floorType": "tiles",
       "habitable": true
     },
     {
@@ -754,7 +754,7 @@
         "zMin": 0.5750000000000001,
         "zMax": 5.7250000000000005
       },
-      "floorType": "parquet",
+      "floorType": "tiles",
       "habitable": true
     },
     {
@@ -780,7 +780,7 @@
         "zMin": 0.075,
         "zMax": 1.7249999999999999
       },
-      "floorType": "parquet",
+      "floorType": "tiles",
       "habitable": true
     },
     {
@@ -793,7 +793,7 @@
         "zMin": 1.725,
         "zMax": 5.7250000000000005
       },
-      "floorType": "parquet",
+      "floorType": "tiles",
       "habitable": true
     },
     {
