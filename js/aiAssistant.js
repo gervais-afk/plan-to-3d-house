@@ -89,6 +89,7 @@
       const liveProject = getCompactLiveProject();
       if (liveProject && (liveProject.walls.length || liveProject.rooms.length)) {
         ctx.liveProject = liveProject;
+        try { ctx.planGraph = window.PlanGraph?.facts(liveProject) || ''; } catch { /* plan incomplet : l'IA répond sans ces faits */ }
       }
     }
     return ctx;
@@ -399,6 +400,7 @@
     if (page === 'editor') {
       return [
         ...safetyPrompt,
+        'Quelles pièces n’ont pas de fenêtre ?',
         'Analyse la circulation, les surfaces et propose des actions d’optimisation.',
         'Simulation budget : quel impact si j’agrandis la terrasse de 15 m² ?',
         'Vérifie la ventilation traversante et propose des améliorations bioclimatiques.'
@@ -744,6 +746,16 @@
     if (stopBtn) stopBtn.hidden = !active;
   }
 
+  /** Réponse de js/planGraph.js, ou null si la question demande un avis (l'IA répond alors). */
+  function answerFromPlan(question) {
+    const editor = window.EditorAPI;
+    if (isClientPortalMode() || detectPage() !== 'editor' || !window.PlanGraph || !editor?.toProjectJson) return null;
+    try {
+      const selected = editor.S?.sel?.kind === 'wall' ? editor.allLevelItems('walls').indexOf(editor.S.sel.obj) : -1;
+      return PlanGraph.ask(editor.toProjectJson(), question, { selectedWall: selected < 0 ? null : selected })?.text || null;
+    } catch { return null; }
+  }
+
   async function sendMessage(rawText) {
     const text = String(rawText ?? textareaEl?.value ?? '').trim();
     if (!text || isStreaming) return;
@@ -773,6 +785,18 @@
         .filter(m => !m.error && (m.text || m === userMsg))
         .slice(-20)
         .map(m => ({ role: m.role, text: m.text }));
+
+      // Une question de fait sur le plan ouvert se lit dans le plan : réponse exacte, immédiate et gratuite.
+      const known = attached ? null : answerFromPlan(text);
+      if (known) {
+        assistantMsg.streaming = false;
+        assistantMsg.text = known;
+        if (bodyEl) renderRichText(bodyEl, known, false);
+        if (assistantNode) populateMessageFooter(assistantNode, assistantMsg);
+        messagesEl.scrollTop = messagesEl.scrollHeight;
+        saveHistory(activeSlug, history);
+        return;
+      }
 
       const res = await fetch('api/ai/assistant', {
         method: 'POST',

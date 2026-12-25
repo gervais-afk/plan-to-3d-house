@@ -704,17 +704,31 @@ const HouseAuto = (() => {
     return out;
   }
 
-  /** Diagnostic pour l'éditeur : pièces non reliées à l'entrée, couloirs non dessinés, toiture. */
-  function diagnose(data) {
+  /**
+   * Circulation d'un plan brut (non normalisé), sans le modifier : pièce d'entrée, espaces reliés, pièces isolées
+   * et couloirs non dessinés. Sert au diagnostic, au contrôle avant métré et aux réponses de js/planGraph.js.
+   */
+  function circulation(data) {
     const copy = JSON.parse(JSON.stringify(data));
     delete copy.tourWaypoints; delete copy.renderShots;
     if (typeof normalizeHouseData === 'function') normalizeHouseData(copy);
+    // « Séjour » au rez-de-chaussée et à l'étage portent le même identifiant : sans distinction, le graphe les
+    // confond et croit accessible une pièce qui ne l'est pas. Seule la copie est renommée.
+    separateRooms(copy);
     const voids = inferCirculation(copy);
     const graph = graphFor(copy, voids);
     const bb = bbox(copy), entry = findEntry(copy, bb);
     const ground = Object.assign({}, copy, { rooms: graph.rooms.filter(r => (Number(r.level) || 0) === 0) });
     const start = roomAtPoint(ground, entry.p.x - entry.out.x * 0.6, entry.p.z - entry.out.z * 0.6);
     const unreachable = copy.rooms.filter(r => r.habitable && r.area >= 2 && (!start || doorPath(graph.edges, start.id, r.id) === null));
+    return { data: copy, start, voids, unreachable, rooms: graph.rooms, edges: graph.edges,
+      path: (from, to) => doorPath(graph.edges, from, to),
+      roomAt: (level, x, z) => graph.rooms.find(r => (Number(r.level) || 0) === level && contains(r, x, z)) || null };
+  }
+
+  /** Diagnostic pour l'éditeur : pièces non reliées à l'entrée, couloirs non dessinés, toiture. */
+  function diagnose(data) {
+    const { data: copy, start, voids, unreachable } = circulation(data);
     const roof = autoRoof(copy), fp = roofFootprint(copy);
     return { entryRoom: start ? start.name : null, unreachable: unreachable.map(r => ({ id: r.id, name: r.name, level: r.level })), voids, roof, footprintFill: fp ? Math.round(fp.fill * 100) / 100 : null };
   }
@@ -729,8 +743,27 @@ const HouseAuto = (() => {
     return { rooms: graphData.rooms, edges, data: graphData };
   }
 
+  /**
+   * Donne un identifiant distinct aux pièces de même nom sur deux niveaux, et corrige ce qui les désigne
+   * (meubles, étapes de visite, vues) d'après leur propre niveau. Le fichier du projet n'est pas touché.
+   */
+  function separateRooms(data) {
+    const rooms = data.rooms || [], before = rooms.map(r => r.id), ids = uniqueRoomIds(rooms);
+    if (ids.every((id, i) => id === before[i])) return;
+    const follow = (item, level) => {
+      const i = item.room ? rooms.findIndex((r, n) => before[n] === item.room && (Number(r.level) || 0) === level) : -1;
+      if (i >= 0) item.room = ids[i];
+    };
+    (data.furniture || []).forEach(item => follow(item, Number(item.level) || 0));
+    [...(data.tourWaypoints || []), ...(data.renderShots || [])].forEach(view => {
+      if (Array.isArray(view.pos)) follow(view, LevelHeights.levelAt(data.config, view.pos[1]));
+    });
+    rooms.forEach((r, i) => { r.id = ids[i]; });
+  }
+
   function complete(data) {
     const cfg = data.config;
+    separateRooms(data);
     const roofs = autoRoof(data);
     if (roofs.length) data.canopies = (data.canopies || []).concat(roofs);
     const bb = bbox(data);
@@ -939,7 +972,7 @@ const HouseAuto = (() => {
     return (hash >>> 0).toString(16).padStart(8, '0');
   }
 
-  return { complete, bbox, doorGraph, doorPath, findEntry, roomPose, exteriorSide, northAngle, stairGeometry, stairFloorAt, stairFits, stairEnds, stairEdges, stairWaypoints, geometryVersion, STAIR_TYPES, STAIR_DIRS, inferCirculation, autoRoof, roofFootprint, diagnose };
+  return { complete, bbox, doorGraph, doorPath, findEntry, roomPose, exteriorSide, northAngle, stairGeometry, stairFloorAt, stairFits, stairEnds, stairEdges, stairWaypoints, geometryVersion, STAIR_TYPES, STAIR_DIRS, inferCirculation, autoRoof, roofFootprint, circulation, diagnose };
 })();
 window.HouseAuto = HouseAuto;
 

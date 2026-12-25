@@ -166,6 +166,25 @@
     host.replaceChildren(...(check?.alert ? [crossCheckBox(check)] : []));
   }
 
+  /** Contrôle avant métré : les défauts du plan qui faussent les quantités, avec leur place sur le plan. */
+  const precheck = () => { try { return window.PlanGraph?.precheck(E.toProjectJson()) || null; } catch { return null; } };
+  function renderPrecheck() {
+    const host = $('est-precheck'), check = precheck();
+    host.hidden = !check;
+    if (!check) return host.replaceChildren();
+    const count = check.points.length;
+    if (!count) return host.replaceChildren(h('div', { class: 'ed-est-check', 'data-state': 'proche' }, h('strong', null, 'Contrôle avant métré : aucun défaut trouvé'),
+      h('p', null, `${check.murs} murs et ${check.pieces} pièces vérifiés : murs en double, ouvertures, chevauchements et accès.`)));
+    const item = point => {
+      const see = Number.isFinite(point.x) && h('button', { type: 'button', class: 'ed-archicad-see', 'aria-label': `Voir sur le plan : ${point.texte}` }, 'Voir');
+      if (see) see.onclick = () => { dialog.close(); E.switchLevel(point.level); E.focusWorldPoint(point.x, point.z); };
+      return h('li', null, `${point.texte} ${point.compte} `, see);
+    };
+    host.replaceChildren(h('details', { class: 'ed-est-check', 'data-state': 'alert', ...(count < 3 && { open: '' }) },
+      h('summary', null, h('strong', null, `Contrôle avant métré : ${count} point${count > 1 ? 's' : ''} à revoir`), count < 3 ? null : ' Ouvrir la liste'),
+      h('ul', null, check.points.map(item)), h('p', null, 'Corrigez le plan, puis rouvrez l’estimation : les quantités suivront.')));
+  }
+
   function appendTextElement(parent, tag, text, className) {
     const element = document.createElement(tag);
     element.textContent = String(text);
@@ -717,6 +736,13 @@
         confirmLabel: 'Télécharger quand même', cancelLabel: 'Vérifier d’abord' });
       if (!ok) return;
     }
+    const points = precheck()?.points || [];
+    if (points.length) {
+      const ok = await ConfirmDialog.ask({ eyebrow: 'CONTRÔLE DU PLAN', title: `${points.length} point${points.length > 1 ? 's' : ''} à revoir sur le plan`,
+        message: points.slice(0, 3).map(point => point.texte).join(' '), detail: 'Ces défauts peuvent fausser les quantités du devis.',
+        confirmLabel: 'Télécharger quand même', cancelLabel: 'Revoir le plan' });
+      if (!ok) return;
+    }
     await downloadEstimatePdf('exportPDF', 'Devis client PDF');
   }
   /** Plein écran : la maison se construit pendant que le budget monte (js/buildShow.js). */
@@ -740,5 +766,5 @@
   $('price-suggest').onclick = suggestPrices;
   $('price-save').onclick = () => { void savePrices(); };
   void loadCabinetMercuriale();
-  $('btn-estimate').onclick = () => { fill(current()); render(); if (!tabPanels.prices.hidden) renderPrices(); dialog.showModal(); };
+  $('btn-estimate').onclick = () => { fill(current()); render(); renderPrecheck(); if (!tabPanels.prices.hidden) renderPrices(); dialog.showModal(); };
 })();

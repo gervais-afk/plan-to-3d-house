@@ -12,10 +12,10 @@ function catalog(overrides = {}) {
   return { actions: AssistantCatalog.create(deps), calls };
 }
 
-test('Forme du catalogue : 74 actions, chacune avec libellé et exécution', () => {
+test('Forme du catalogue : 75 actions, chacune avec libellé et exécution', () => {
   const { actions } = catalog();
   const ids = Object.keys(actions);
-  assert.equal(ids.length, 74);
+  assert.equal(ids.length, 75);
   for (const id of ids) {
     assert.match(id, /^[a-z0-9_]+$/, `${id} : identifiant lisible par la balise [[ACTION:…]]`);
     assert.equal(typeof actions[id].defaultLabel, 'string', `${id} : libellé`);

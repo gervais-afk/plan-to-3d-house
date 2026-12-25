@@ -526,7 +526,7 @@ const PlanBook = (() => {
   function viewRoom(view, data) {
     if (view?.category === 'plan' || view?.category === 'facade' || view?.category === 'aerial') return null;
     const rooms = data?.rooms || [], label = String(view?.label || '').toLowerCase();
-    if (view?.room) return rooms.find(r => r.id === view.room) || null;
+    if (view?.room) return (typeof roomById === 'function' ? roomById(rooms, view.room) : rooms.find(r => r.id === view.room)) || null;
     const named = rooms.filter(r => r.name && label.includes(String(r.name).toLowerCase())).sort((a, b) => b.name.length - a.name.length);
     return named[0] && named.filter(r => r.name === named[0].name).length === 1 ? named[0] : null;
   }

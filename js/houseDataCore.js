@@ -84,6 +84,33 @@ window.polygonArea = polygonArea;
 window.polygonLabelPoint = polygonLabelPoint;
 
 // Exposée pour js/projectLoader.js (projets chargés via ?project=…) ; idempotente
+/**
+ * Identifiant distinct pour chaque pièce : « sejour » au rez-de-chaussée et à l'étage devient « sejour » et
+ * « sejour-n1 » (même règle que « Dupliquer l'étage »). Le niveau le plus bas garde le sien, un plan sans
+ * doublon ne change pas. Rend les identifiants dans l'ordre des pièces, sans modifier celles-ci.
+ */
+function uniqueRoomIds(rooms) {
+  const level = r => Number(r.level) || 0, taken = new Set(rooms.map(r => r.id)), used = new Set(), ids = [];
+  rooms.map((r, i) => i).sort((a, b) => level(rooms[a]) - level(rooms[b]) || a - b).forEach(i => {
+    let id = rooms[i].id;
+    if (used.has(id)) {
+      const base = `${id}-n${level(rooms[i])}`;
+      id = base;
+      for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
+      taken.add(id);
+    }
+    used.add(id);
+    ids[i] = id;
+  });
+  return ids;
+}
+/** Pièce désignée par une vue, une note ou une image, y compris quand le plan enregistré a des doublons. */
+function roomById(rooms, id) {
+  return rooms[uniqueRoomIds(rooms).indexOf(id)] || null;
+}
+window.uniqueRoomIds = uniqueRoomIds;
+window.roomById = roomById;
+
 function normalizeHouseData(data) {
   data.walls.forEach(w => {
     w.level = Math.max(0, Number(w.level) || 0);

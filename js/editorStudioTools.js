@@ -236,8 +236,7 @@
       E.focusWorldPoint(note.point[0], note.point[2]);
     }
     // Sélectionne la pièce ou le mur lié si trouvé
-    const rooms = E.S.p?.rooms || [];
-    const matchedRoom = note.room ? rooms.find(r => r.id === note.room) : null;
+    const matchedRoom = note.room ? roomById(E.allLevelItems('rooms'), note.room) : null;
     if (matchedRoom) E.select({ kind: 'room', obj: matchedRoom });
     else if (note.wallId) {
       const m = /^wall-(\d+)$/.exec(note.wallId);
@@ -263,7 +262,7 @@
     annState.notes.forEach((note, idx) => {
       const card = document.createElement('article');
       card.className = `ed-ann-card is-${note.status || 'open'}${note.id === annState.selectedId ? ' is-selected' : ''}`;
-      const room = E.allLevelItems('rooms').find(r => r.id === note.room);
+      const room = roomById(E.allLevelItems('rooms'), note.room);
       const head = document.createElement('div');
       head.className = 'ed-ann-head';
       const title = document.createElement('strong');

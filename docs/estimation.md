@@ -32,6 +32,14 @@ Document A4 relié, produit localement (jsPDF local, aucun envoi du projet) :
 
 Règles identiques à l'APS et au catalogue : **aucune mention légale n'est inventée**. Un champ non renseigné est masqué du document et signalé à l'écran au moment de l'export. Les montants restent une **fourchette d'avant-projet**, jamais un engagement de prix.
 
+## Contrôle avant métré (`js/planGraph.js`)
+
+En haut de l'estimation, un encadré signale les défauts du plan qui faussent les quantités : murs dessinés l'un sur l'autre, ouvertures hors du mur ou superposées, pièces qui se chevauchent, pièces sans accès, étage sans escalier, couloirs non dessinés. Chaque ligne a un bouton « Voir » qui mène à l'endroit concerné sur le plan. Avant le devis client en PDF, l'application rappelle les points restants. C'est un avertissement : rien n'est bloqué et le plan n'est jamais modifié.
+
+`PlanGraph.precheck(projet)` rend `{ points: [{ code, texte, compte, level, x, z }], murs, pieces }`. La circulation vient de `HouseAuto.circulation`, les défauts de tracé de `ArchitectCopilot.diagnoseProject`.
+
+Le même graphe répond à l'assistant dans l'éditeur, sans IA ni coût, pour les questions de fait (pièces sans fenêtre, chemin d'une pièce à l'autre, ce qui dépend du mur sélectionné, postes sans prix) : `PlanGraph.ask(projet, question)`. Une demande de conseil part à l'IA, avec les liaisons calculées. Un client n'a pas accès à ces réponses. Pour un mur, le graphe dit ce qui le touche, jamais s'il est porteur.
+
 ## Bordereau par lots (`js/quantityLots.js`)
 
 `estimate().materials` porte tous les postes : achats chiffrés (`costEstimate.js`) et postes métrés sans prix (`quantityLots.js`). Chacun a un `lot`, une `rule` (règle de calcul) et une quantité.
