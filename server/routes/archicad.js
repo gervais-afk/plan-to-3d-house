@@ -1,6 +1,6 @@
 // Pont ArchiCam → Archicad : envoi du plan dans le fichier ouvert dans Archicad, puis contrôle de la maquette.
-// Le pont est un dossier voisin de l'atelier (ou ARCHICAM_PONT_ARCHICAD). Ne fonctionne que sur le poste où
-// Archicad est ouvert : la route répond « non installé » partout ailleurs.
+// Le pont est le dossier pont-archicad/ (ou ARCHICAM_PONT_ARCHICAD). Ne fonctionne que sur le poste où
+// Archicad est ouvert : la route répond « non installé » aux autres ordinateurs.
 const fs = require('fs');
 const path = require('path');
 const { execFile } = require('node:child_process');
@@ -8,7 +8,7 @@ const { ROOT, PROJECTS, portal } = require('../context');
 const { readBody, sendJson } = require('../http');
 const { log } = require('../log');
 
-const bridge = () => path.resolve(process.env.ARCHICAM_PONT_ARCHICAD || path.join(ROOT, '..', 'ArchiCam-BIM-Bridge'));
+const bridge = () => path.resolve(process.env.ARCHICAM_PONT_ARCHICAD || path.join(ROOT, 'pont-archicad'));
 const port = () => (/^\d{2,5}$/.test(process.env.ARCHICAD_PORT || '') ? process.env.ARCHICAD_PORT : '19723');
 const installed = () => fs.existsSync(path.join(bridge(), 'tools', 'suivi.cjs'));
 const fromThisComputer = req => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);

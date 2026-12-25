@@ -30,7 +30,7 @@ const server = http.createServer((req, res) => {
   const relative = nativeRelative.split(path.sep).join('/');
   if (!safePath(relative)) { res.writeHead(404); return res.end(); }
   // Le code serveur (serve.js, server/) n'est jamais servi comme fichier statique.
-  if (relative === 'serve.js' || relative === 'server' || relative.startsWith('server/')) { res.writeHead(404); return res.end(); }
+  if (relative === 'serve.js' || /^(?:server|pont-archicad)(?:\/|$)/i.test(relative)) { res.writeHead(404); return res.end(); }
   const urlPath = '/' + relative;
   // Sonde de surveillance : avant le portail, sans rien révéler de l'installation.
   if (urlPath === '/api/health' && ['GET', 'HEAD'].includes(req.method)) {

@@ -1,0 +1,92 @@
+{
+  "cabinet": "ArchiCam Studio",
+  "reglages": {
+    "epaisseurMurM": 0.15,
+    "penteToitDeg": 22,
+    "debordToitM": 0.65,
+    "phase": "01_ESQ",
+    "statut": "01_Nouveau",
+    "traducteurIfc": "IFC4 Design Transfer View-based Export"
+  },
+  "roles": {
+    "mur_exterieur": "ac:MurExterieurAgglo15",
+    "mur_interieur": "ac:CloisonAgglo15",
+    "porte_exterieure": "ac:PorteExterieure",
+    "porte_interieure": "ac:Porte",
+    "passage_libre": "ac:PassageLibre",
+    "fenetre": "ac:Fenetre",
+    "poteau": "ac:PoteauBA",
+    "dalle_sol": "ac:Dallage",
+    "plancher_etage": "ac:PlancherHourdis",
+    "dalle_porche": "ac:DalleBA",
+    "toiture": "ac:ToitureAluzinc",
+    "piece": "ac:PieceHabitable"
+  },
+  "pieces": {
+    "ac:EspaceExterieur": [
+      "terrasse",
+      "véranda",
+      "porche",
+      "balcon",
+      "cour",
+      "jardin",
+      "pergola",
+      "auvent",
+      "perron"
+    ],
+    "ac:PieceEau": [
+      "wc",
+      "toilette",
+      "toil.",
+      "douche",
+      "bain",
+      "salle d’eau",
+      "s.d.e",
+      "sde",
+      "sdb"
+    ],
+    "ac:Escalier": [
+      "escalier"
+    ],
+    "ac:Circulation": [
+      "dégagement",
+      "circulation",
+      "couloir",
+      "hall",
+      "entrée",
+      "passage"
+    ],
+    "ac:Cuisine": [
+      "cuisine"
+    ],
+    "ac:Rangement": [
+      "magasin",
+      "dressing",
+      "cellier",
+      "rangement",
+      "débarras"
+    ],
+    "ac:Garage": [
+      "garage"
+    ],
+    "ac:SalleAManger": [
+      "salle à manger",
+      "s.a.m"
+    ],
+    "ac:Bureau": [
+      "bureau",
+      "étude"
+    ],
+    "ac:Chambre": [
+      "chambre",
+      "ch."
+    ],
+    "ac:Sejour": [
+      "séjour",
+      "salon",
+      "living"
+    ]
+  },
+  "classes": {},
+  "vocabulaire": {}
+}

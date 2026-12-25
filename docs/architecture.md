@@ -69,7 +69,7 @@ server/
 └── geminiClient.js, aiDesignEngine.js
 ```
 
-Pont Archicad : `server/routes/archicad.js` lance les outils du dossier voisin `ArchiCam-BIM-Bridge` (hors dépôt) et `js/editorArchicad.js` affiche le résultat ; voir [archicad-ifc.md](archicad-ifc.md), section 4.
+Pont Archicad : `server/routes/archicad.js` lance les outils de `pont-archicad/` et `js/editorArchicad.js` affiche le résultat ; voir [archicad-ifc.md](archicad-ifc.md), section 4.
 
 Ajouter une route : écrire le traitement dans le fichier `server/routes/` du domaine, l'exporter, puis l'inscrire dans la table de `server/router.js`.
 

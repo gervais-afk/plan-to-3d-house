@@ -38,6 +38,7 @@ Projets d'exemple : `villa-serena` (plain-pied, plan de l'ingénieur Dollar), `r
 | [docs/feuille-de-route.md](docs/feuille-de-route.md) | Suite de la restructuration : méthode, étapes prioritaires et points de vigilance |
 | [docs/reprise-assistant.md](docs/reprise-assistant.md) | Règles pour un assistant IA qui reprend le projet, prompt prêt à coller dans Google AI Studio, et `node tools/ai-context.js` qui assemble ce contexte en un fichier |
 | [connaissances/dessin/](connaissances/dessin/README.md) | Règles de dessin d'architecture et de structure, par type de plan, avec leurs sources et leurs contrôles |
+| [pont-archicad/](pont-archicad/README.md) | Pont vers Archicad 30 : construire la maquette, la meubler, la contrôler, produire le dossier et les planches |
 | [DESIGN.md](DESIGN.md) | Charte graphique |
 | [design.html](design.html) | Charte vivante : palette, typographie, composants, états, composition du dossier (`css/polish.css`, `css/designSystem.css`) |
 | [qa.html](qa.html) | Banc d’essai : une vue à 375 / 768 / 834 / 1024 px dans un cadre, audit de contraste des jetons (`js/contrast.js`) |
