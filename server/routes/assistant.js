@@ -4,6 +4,7 @@ const path = require('path');
 const feedbackStore = require('../feedbackStore');
 const decisionStore = require('../decisionStore');
 const geminiClient = require('../geminiClient');
+const DrawingKnowledge = require('../drawingKnowledge');
 const AiPrompt = require('../../js/aiPrompt');
 const BioclimaticAudit = require('../../js/bioclimaticAudit');
 const CostEstimate = require('../../js/costEstimate');
@@ -653,9 +654,12 @@ function aiAssistant(req, res, access) {
           '- Éditeur 2D/3D : set_floor (param: 0 ou 1), select_tool (param: select|calibrate|wall-ext|wall-int|door|window|open|room-auto|room|room-poly|column|slab|stairwell|pergola|furniture|camera|annotate|measure), editor_undo, editor_redo, load_template (param: villa-f4|studio|villa-serena), open_ai_read, open_vector_pdf, open_plan_cleanup, auto_furnish, view_split, view_2d.'
         ].join(' ');
 
+    const question = [...cleanedMessages].reverse().find(m => m.role === 'user');
+    const drawingRules = isClientMode ? '' : DrawingKnowledge.forQuestion(question?.content || question?.text);
+    const role = drawingRules ? `${rolePrompt}\n\n${drawingRules}` : rolePrompt;
     const systemInstruction = ctx.text
-      ? `${rolePrompt}\n\nContexte réel de l’atelier :\n${ctx.text}`
-      : rolePrompt;
+      ? `${role}\n\nContexte réel de l’atelier :\n${ctx.text}`
+      : role;
 
     if (!wantsStream) {
       try {
