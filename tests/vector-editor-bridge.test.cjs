@@ -127,3 +127,8 @@ test('AiPrompt.warmRoomCaption : descriptif court, chaleureux et fidèle aux don
   const upper = AiPrompt.warmRoomCaption({ name: 'Suite parentale', area: 19, level: 1 });
   assert.ok(upper.includes('R+1') && upper.includes('19 m²'), `mentionne niveau et surface : ${upper}`);
 });
+
+test('EditorAI.vectorToProposal : un retour de cloison ne laisse pas de pointe dans le contour de la pièce', () => {
+  const { out } = EditorAI.vectorToProposal({ walls: [{ from: [0, 0], to: [4, 0], thick: 0.15, type: 'int', openings: [] }], rooms: [{ name: 'CHAM 1', polygon: [[1, 1], [1, 0], [4, 0], [4, 3], [0, 3], [0, 0], [1, 0]] }] }, { originOffset: [0, 0] });
+  assert.deepEqual(out.rooms[0].poly, [[4, 0], [4, 3], [0, 3], [0, 0]]);
+});

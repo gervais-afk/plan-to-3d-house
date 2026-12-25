@@ -491,6 +491,19 @@ Rules:
    * Principe directeur : aucune pièce ni échelle inventée ; tout élément incertain ou texte sans
    * contour fermé reste dans `toVerify` (« À vérifier ») avec ses coordonnées monde.
    */
+  /** Retire d'un contour les pointes sans épaisseur (retour de cloison suivi à l'aller puis au retour) et les points alignés. */
+  function cleanContour(points) {
+    let list = points;
+    for (;;) {
+      const next = list.filter((b, i) => {
+        const a = list[(i + list.length - 1) % list.length], c = list[(i + 1) % list.length];
+        return Math.abs((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])) > 1e-4;
+      });
+      if (next.length < 3 || next.length === list.length) return next.length < 3 ? points : list;
+      list = next;
+    }
+  }
+
   function vectorToProposal(vectorResult, options = {}) {
     const level = Number.isInteger(options.level) ? options.level : 0;
     const round = DEFAULT_HELPERS.round;
@@ -555,7 +568,7 @@ Rules:
     for (const r of rawRooms) {
       if (!r || !r.name) continue;
       if (Array.isArray(r.polygon) && r.polygon.length >= 3) {
-        const poly = r.polygon.map(pt => [shiftX(pt[0]), shiftZ(pt[1])]);
+        const poly = cleanContour(r.polygon.map(pt => [shiftX(pt[0]), shiftZ(pt[1])]));
         const pxs = poly.map(pt => pt[0]);
         const pzs = poly.map(pt => pt[1]);
         let id = slugify(r.name);
@@ -622,10 +635,17 @@ Rules:
         source: 'pdf-vector'
       }));
 
+    // L'escalier dessiné sur un étage est l'arrivée de la volée qui monte du niveau inférieur : c'est sa trémie.
+    const stairwells = level === 0 ? [] : (Array.isArray(vectorResult?.stairs) ? vectorResult.stairs : []).map(s => ({
+      name: 'Trémie d’escalier', level, xMin: shiftX(s.xMin), xMax: shiftX(s.xMax), zMin: shiftZ(s.zMin), zMax: shiftZ(s.zMax),
+      steps: s.steps, path: s.path.map(p => [shiftX(p[0]), shiftZ(p[1])]), source: 'pdf-vector'
+    }));
+
     const out = {
       walls,
       rooms,
       columns,
+      stairwells,
       ...(Number.isFinite(vectorResult?.detectedWallHeight) ? { detectedWallHeight: r2(vectorResult.detectedWallHeight) } : {}),
       furniture: [],
       entrySet: false,
@@ -685,6 +705,7 @@ Rules:
     opt.textContent = m.label;
     sel.appendChild(opt);
   });
+  let floorQueue = []; // étages suivants d'une même feuille, validés l'un après l'autre
   function clearPendingReview() {
     pendingProposal = null;
     pendingSession = null;
@@ -739,6 +760,15 @@ Rules:
     applyResult(finalOut, opts);
     clearPendingReview();
     dlgAi.close();
+    const next = opts.source === 'pdf-vector' ? floorQueue.shift() : null;
+    if (next) {
+      E.switchLevel(next.level, true);
+      try {
+        openVectorProposalReview(next.result, { mode: E.S.p.walls.length ? next.mode : 'replace', level: next.level, originOffset: next.offset });
+        E.toast(`Étage suivant de la feuille : vérifiez puis appliquez le niveau ${next.level}.`);
+      } catch (err) { floorQueue = []; E.toast(err.message, true); }
+      return;
+    }
     E.toast(opts.source === 'pdf-vector' ? 'Plan PDF appliqué : vérifiez le tracé dans l’éditeur.' : 'Proposition IA appliquée — vérifiez le tracé dans l’éditeur.');
   });
   dlgAi.addEventListener('close', () => {
@@ -798,7 +828,7 @@ Rules:
       $('ai-run').disabled = true;
     }
   };
-  $('ai-cancel').onclick = () => { clearPendingReview(); dlgAi.close(); };
+  $('ai-cancel').onclick = () => { floorQueue = []; clearPendingReview(); dlgAi.close(); };
 
   $('ai-run').onclick = async () => {
     const S = E.S;
@@ -886,6 +916,7 @@ Rules:
     S.p.rooms.push(...out.rooms);
     S.p.columns.push(...out.columns);
     S.p.furniture.push(...out.furniture);
+    if (out.stairwells?.length && Array.isArray(S.p.stairwells)) S.p.stairwells.splice(0, S.p.stairwells.length, ...out.stairwells);
     // Hauteur sous plafond lue sur le plan d'architecte (« hsp: 2,80 m ») : celle du rez-de-chaussée devient
     // la référence du projet, celle d'un étage est enregistrée pour ce niveau seulement.
     const hsp = Number(out.detectedWallHeight);
@@ -1157,7 +1188,10 @@ Rules:
         dlgVec.close();
         // Les niveaux d'un même dossier partagent la même origine : l'étage se pose sur le RDC.
         const sameScale = E.S.vectorOrigin && Math.abs(E.S.vectorOrigin.ptsPerMeter / vecRes.ptsPerMeter - 1) < 0.02;
-        const { out } = openVectorProposalReview(vecRes, { mode: vecMode.value, level: E.S.activeLevel || 0, originOffset: sameScale ? E.S.vectorOrigin.offset : undefined });
+        const floors = PdfVectorExtract.splitFloors(vecRes), start = floors.length > 1 ? floors[0].level : E.S.activeLevel || 0;
+        if (start !== (E.S.activeLevel || 0)) E.switchLevel(start, true);
+        const { out } = openVectorProposalReview(floors[0].result, { mode: vecMode.value, level: start, originOffset: sameScale ? E.S.vectorOrigin.offset : undefined });
+        floorQueue = floors.slice(1).map(f => ({ ...f, mode: vecMode.value, offset: out.originOffset }));
         if (!sameScale && out.originOffset) E.S.vectorOrigin = { offset: out.originOffset, ptsPerMeter: vecRes.ptsPerMeter };
         alignPlanImageToVector(pageNum, baseVp.width, vecRes.ptsPerMeter, out.originOffset);
       } catch (err) {

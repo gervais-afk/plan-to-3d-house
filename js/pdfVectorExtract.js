@@ -47,6 +47,7 @@ const PdfVectorExtract = (() => {
   const PT_PER_METER_1_1 = 72 / 0.0254; // 2834.645669... points PDF par mètre réel au 1:1
   const WALL_MIN_THICK = 0.08;
   const WALL_MAX_THICK = 0.40;
+  const WALL_PIECE_LEN = 0.2;
   const WALL_MIN_LEN = 0.25;
   const DOOR_MIN_RADIUS = 0.55;
   const DOOR_MAX_RADIUS = 1.35;
@@ -102,10 +103,34 @@ const PdfVectorExtract = (() => {
   }
 
   /**
+   * Cotes dont la ligne s'arrête à la base des flèches : longueur tracée = échelle × valeur − longueur des deux flèches.
+   * @param {{ v: number, len: number }[]} cotes  valeur en mètres et longueur du trait en points PDF
+   * @returns {{ ptsPerMeter, votes } | null}
+   */
+  function fitArrowedDimensions(cotes) {
+    let best = null;
+    const inliers = (k, c) => cotes.filter(m => Math.abs(k * m.v - c - m.len) <= Math.max(0.6, m.len * 0.006));
+    for (let i = 0; i < cotes.length; i++) for (let j = i + 1; j < cotes.length; j++) {
+      const dv = cotes[j].v - cotes[i].v;
+      if (Math.abs(dv) < 0.4) continue;
+      const k = (cotes[j].len - cotes[i].len) / dv, c = k * cotes[i].v - cotes[i].len;
+      if (k <= 0 || c < 1 || c > 40) continue;
+      const ok = inliers(k, c);
+      if (!best || ok.length > best.length) best = ok;
+    }
+    if (!best || best.length < 6 || new Set(best.map(m => m.v)).size < 4) return null;
+    // Droite des moindres carrés sur les cotes concordantes : sa pente est l'échelle.
+    const n = best.length, mv = best.reduce((s, m) => s + m.v, 0) / n, ml = best.reduce((s, m) => s + m.len, 0) / n;
+    const ptsPerMeter = best.reduce((s, m) => s + (m.v - mv) * (m.len - ml), 0) / best.reduce((s, m) => s + (m.v - mv) ** 2, 0);
+    return { ptsPerMeter, votes: n };
+  }
+
+  /**
    * Mesure l'échelle RÉELLE de la page à partir de ses cotes : chaque cote en mètres (« 5,45 ») posée le long
    * d'un trait parallèle donne une mesure en points PDF par mètre. Un PDF imprimé « ajusté à la page » garde
    * le « 1/50 » du cartouche alors que le dessin est réduit : les cotes, elles, ne mentent pas.
    * On garde le groupe de mesures le plus dense (± 1 %) ; il faut au moins 5 cotes concordantes.
+   * Certaines flèches (creuses) raccourcissent la ligne d'une longueur fixe : voir `fitArrowedDimensions`.
    * @param {{x1,y1,x2,y2}[]} segments  traits en points PDF (sortie de parseOperatorList)
    * @param {object[]} textItems         textContent.items de PDF.js
    * @returns {{ ptsPerMeter, denominator, label, votes, cotes } | null}
@@ -116,7 +141,7 @@ const PdfVectorExtract = (() => {
       const dx = s.x2 - s.x1, dy = s.y2 - s.y1, len = Math.hypot(dx, dy);
       if (len > 3) segs.push({ len, ux: dx / len, uy: dy / len, mx: (s.x1 + s.x2) / 2, my: (s.y1 + s.y2) / 2 });
     }
-    const mesures = [];
+    const mesures = [], cotes = [];
     for (const it of textItems) {
       const m = String(it?.str || '').trim().match(/^(\d{1,2})[,.](\d{2})$/);
       if (!m) continue;
@@ -136,7 +161,7 @@ const PdfVectorExtract = (() => {
         if (perp > h * 2.2 || along > Math.max(h, s.len * 0.15)) continue;
         if (!best || perp < best.perp) best = { perp, len: s.len };
       }
-      if (best) mesures.push(best.len / v);
+      if (best) { mesures.push(best.len / v); cotes.push({ v, len: best.len }); }
     }
     if (mesures.length < 5) return null;
     mesures.sort((a, b) => a - b);
@@ -147,11 +172,13 @@ const PdfVectorExtract = (() => {
       const n = j - i + 1;
       if (!top || n > top.n) top = { i, j, n };
     }
-    if (!top || top.n < 5 || top.n < mesures.length * 0.2) return null;
+    const fleches = fitArrowedDimensions(cotes);
+    const avecFleches = fleches && fleches.votes >= top.n * 1.5;
+    if (!avecFleches && (top.n < 5 || top.n < mesures.length * 0.2)) return null;
     const groupe = mesures.slice(top.i, top.j + 1);
-    const ptsPerMeter = groupe[Math.floor(groupe.length / 2)];
+    const ptsPerMeter = avecFleches ? fleches.ptsPerMeter : groupe[Math.floor(groupe.length / 2)];
     const denominator = Math.round(PT_PER_METER_1_1 / ptsPerMeter);
-    return { ptsPerMeter, denominator, label: `1/${denominator}`, votes: top.n, cotes: mesures.length };
+    return { ptsPerMeter, denominator, label: `1/${denominator}`, votes: avecFleches ? fleches.votes : top.n, cotes: mesures.length };
   }
 
   /**
@@ -439,18 +466,46 @@ const PdfVectorExtract = (() => {
         const ovMin = Math.max(a.tMin, b.tMin);
         const ovMax = Math.min(a.tMax, b.tMax);
         const overlap = ovMax - ovMin;
-        if (overlap < WALL_MIN_LEN) continue;
+        if (overlap < WALL_PIECE_LEN) continue;
         candidates.push({ i, j, sep, ovMin, ovMax, overlap, score: overlap - sep * 0.25 });
       }
     }
 
     candidates.sort((a, b) => b.score - a.score);
     const walls = [];
-    for (const c of candidates) {
-      if (used.has(c.i) || used.has(c.j)) continue;
+    // Une cloison qui bute sur un mur coupe sa face intérieure en plusieurs traits, tous face au même trait
+    // extérieur : une face déjà appariée peut resservir du même côté, à la même épaisseur, là où elle est libre.
+    const faces = new Map();
+    const free = (i, other, c) => {
+      const f = faces.get(i);
+      if (!f) return [[c.ovMin, c.ovMax]];
+      const side = Math.sign(segs[other].offset - segs[i].offset);
+      if (side !== f.side || Math.abs(c.sep - f.sep) > 0.02) return [];
+      return subtractIntervals([[c.ovMin, c.ovMax]], f.spans);
+    };
+    const take = (i, other, c) => {
+      used.add(i);
+      const f = faces.get(i) || { side: Math.sign(segs[other].offset - segs[i].offset), sep: c.sep, spans: [] };
+      f.spans.push([c.ovMin, c.ovMax]);
+      f.spans.sort((p, q) => p[0] - q[0]);
+      faces.set(i, f);
+    };
+    for (const cand of candidates) {
+      const span = free(cand.i, cand.j, cand).flatMap(([lo, hi]) => free(cand.j, cand.i, { ...cand, ovMin: lo, ovMax: hi }))
+        .sort((p, q) => (q[1] - q[0]) - (p[1] - p[0]))[0];
+      // Un petit bout ne compte que comme suite d'une face déjà reconnue ; seul, ce serait un meuble ou un cadre.
+      const mid = (segs[cand.i].offset + segs[cand.j].offset) / 2, si = segs[cand.i];
+      const known = faces.has(cand.i) || faces.has(cand.j) || walls.some(w => {
+        const o = wallInfo(w);
+        return o && Math.abs(o.ux * si.ux + o.uz * si.uz) > 0.999 && Math.abs(w.thick - cand.sep) < 0.02
+          && Math.abs((o.x1 + o.x2) / 2 * si.nx + (o.z1 + o.z2) / 2 * si.nz - mid) < 0.02
+          && Math.min(...[w.from, w.to].map(q => q[0] * si.ux + q[1] * si.uz).flatMap(t => [Math.abs(t - cand.ovMin), Math.abs(t - cand.ovMax)])) < 0.6;
+      });
+      if (!span || span[1] - span[0] < (known ? WALL_PIECE_LEN : WALL_MIN_LEN)) continue;
+      const c = { ...cand, ovMin: span[0], ovMax: span[1] };
       const a = segs[c.i], b = segs[c.j];
-      used.add(c.i);
-      used.add(c.j);
+      take(c.i, c.j, c);
+      take(c.j, c.i, c);
       const midOff = (a.offset + b.offset) / 2;
       const from = [r3(a.ux * c.ovMin + a.nx * midOff), r3(a.uz * c.ovMin + a.nz * midOff)];
       const to = [r3(a.ux * c.ovMax + a.nx * midOff), r3(a.uz * c.ovMax + a.nz * midOff)];
@@ -842,7 +897,7 @@ const PdfVectorExtract = (() => {
     return { doors, unmatchedCurves, remaining: leftovers };
   }
 
-  const ROOM_HINT_RE = /(?:^|[^\p{L}])(sejour|séjour|salon|chambre|ch\.\s*\S*|cuisine|sdb|s\.\s*d\.\s*[eb]\.?|s\.\s*a\.\s*m\.?|salle\s*(?:de\s*bain|d['’]eau|d['’]études|d['’]etudes|a\s*manger|à\s*manger)|wc|toil(?:ette)?s?\.?|bureau|dressing|veranda|véranda|terrasse|entree|entrée|hall|circulation|degagement|dégagement|couloir|garage|buanderie|cellier|palier|repas|magasin|visiteur)(?![\p{L}])/iu;
+  const ROOM_HINT_RE = /(?:^|[^\p{L}])(sejour|séjour|salon|chambre|cham\.?(?:\s*\d+)?|ch\.\s*\S*|cuisine|sdb|s\.\s*d\.\s*[eb]\.?|s\.\s*a\.\s*m\.?|s\s?a\s?m|salle\s*(?:de\s*bain|d['’]eau|d['’]études|d['’]etudes|a\s*manger|à\s*manger)|wc|toil(?:ette)?s?\.?|bureau|dressing|veranda|véranda|terrasse|entree|entrée|hall|circulation|degagement|dégagement|couloir|garage|buanderie|cellier|palier|repas|magasin|visiteur)(?![\p{L}])/iu;
   const AREA_RE = /(\d+[,.]\d+|\d+)\s*m\s*(?:2|²)/i;
   const CARTOUCHE_RE = /\b(titre|echelle|échelle|projet|maitre|maître|indice|date|format|plan\s+de)\b/i;
 
@@ -850,7 +905,7 @@ const PdfVectorExtract = (() => {
     const n = String(name || '').toLowerCase();
     if (/terrasse|veranda|véranda|balcon/.test(n)) return 'stone';
     if (/cuisine|sdb|bain|eau|wc|toilette|toil\.?|s\.?\s*d\.?\s*[eb]\b|buanderie|garage/.test(n)) return 'tile';
-    if (/chambre|^ch\b|ch\.|bureau|dressing|études|etudes/.test(n)) return 'parquet';
+    if (/chambre|^cham\b|^ch\b|ch\.|bureau|dressing|études|etudes/.test(n)) return 'parquet';
     return 'tiles';
   }
 
@@ -1117,7 +1172,12 @@ const PdfVectorExtract = (() => {
    * épaisseurs de la plus forte à la plus fine et l'on retient la première qui forme de vrais murs.
    * Le cadre, le cartouche, les cotes et les hachures (stylos fins) ne peuvent plus devenir des murs.
    */
-  function selectCutPen(planSegments) {
+  function selectCutPen(planSegments, knownLw = null) {
+    // Un seul plan d'une feuille qui en porte plusieurs : le stylo de coupe est celui de toute la feuille.
+    if (knownLw !== null) {
+      const segments = planSegments.filter(s => s.stroked === true && Math.round(s.lw * 100) / 100 === knownLw);
+      return { lw: knownLw, segments, wallRes: detectWalls(segments) };
+    }
     const strokedAll = planSegments.filter(s => s.stroked === true);
     // Sans épaisseurs dans le flux (PDF minimal, tests synthétiques), on ne peut pas distinguer la coupe.
     if (!strokedAll.length || strokedAll.filter(s => Number.isFinite(s.lw)).length < strokedAll.length * 0.5) return null;
@@ -1178,6 +1238,8 @@ const PdfVectorExtract = (() => {
    * l'enduit de chaque côté (18 cm cotés). On mesure ces traits fins parallèles, sans rien supposer.
    */
   function measureWallSkins(walls, thinSegs) {
+    const before = walls.map(w => ({ from: w.from, to: w.to, thick: w.thick, coreThick: w.coreThick }));
+    const length = w => Math.hypot(w.to[0] - w.from[0], w.to[1] - w.from[1]);
     for (const w of walls) {
       const a = wallInfo(w);
       if (!a) continue;
@@ -1204,6 +1266,10 @@ const PdfVectorExtract = (() => {
       w.coreThick = w.thick;
       w.thick = r3(right - left);
     }
+    // Un enduit habille presque tous les murs. Sur quelques-uns seulement, c'est un meuble ou un plan de travail
+    // dessiné contre le mur : on garde alors l'épaisseur coupée.
+    const skinned = walls.filter((w, i) => w.thick !== before[i].thick);
+    if (skinned.reduce((n, w) => n + length(w), 0) < walls.reduce((n, w) => n + length(w), 0) * 0.4) walls.forEach((w, i) => { Object.assign(w, before[i]); if (before[i].coreThick === undefined) delete w.coreThick; });
   }
 
   function bezierPoint(c, t) {
@@ -1291,6 +1357,9 @@ const PdfVectorExtract = (() => {
     }
     return found;
   }
+
+  /** Vantail ouvert : à 90° le plus souvent, mais certaines bibliothèques le dessinent entrouvert (30°, 45°, 60°). */
+  const isLeafOpen = (off, radius) => Math.abs(off) >= radius * 0.4 && Math.abs(off) <= radius + 0.1;
 
   function buildWallsWithOpenings(pieces, { curves, thinSegs, texts, isInsideRoom }) {
     const infos = pieces.map(w => ({ w, a: wallInfo(w) })).filter(p => p.a);
@@ -1419,7 +1488,7 @@ const PdfVectorExtract = (() => {
             if (Math.abs(lc.o) > thick / 2 + 0.08) return;
             const l0 = toLocal(c.p0), l3 = toLocal(c.p3);
             const [closed, open] = Math.abs(l0.o - lc.o) <= Math.abs(l3.o - lc.o) ? [l0, l3] : [l3, l0];
-            if (Math.abs(closed.o - lc.o) > 0.08 || Math.abs(Math.abs(open.o - lc.o) - circ.radius) > 0.1) return;
+            if (Math.abs(closed.o - lc.o) > 0.08 || !isLeafOpen(open.o - lc.o, circ.radius)) return;
             const t0 = Math.min(lc.t, closed.t), t1 = Math.max(lc.t, closed.t);
             const seg = free.find(([a, b]) => t0 >= a - 0.06 && t1 <= b + 0.06);
             if (!seg) return;
@@ -1503,7 +1572,7 @@ const PdfVectorExtract = (() => {
         if (Math.abs(lc.o) > wall.thick / 2 + 0.08) continue;
         const l0 = loc(c.p0), l3 = loc(c.p3);
         const [closed, open] = Math.abs(l0.o - lc.o) <= Math.abs(l3.o - lc.o) ? [l0, l3] : [l3, l0];
-        if (Math.abs(closed.o - lc.o) > 0.08 || Math.abs(Math.abs(open.o - lc.o) - circ.radius) > 0.1) continue;
+        if (Math.abs(closed.o - lc.o) > 0.08 || !isLeafOpen(open.o - lc.o, circ.radius)) continue;
         // Le vantail fermé (pivot → extrémité) occupe le prolongement du mur, au-delà d'un de ses bouts.
         const lo = Math.min(lc.t, closed.t), hi = Math.max(lc.t, closed.t);
         const atEnd = lo > L - 0.25 && lo < L + 0.35, atStart = hi < 0.25 && hi > -0.35;
@@ -1827,12 +1896,16 @@ const PdfVectorExtract = (() => {
       const str = String(item?.str || '').trim();
       if (!str) continue;
       const tr = Array.isArray(item.transform) && item.transform.length >= 6 ? item.transform : [1, 0, 0, 1, 0, 0];
-      const [x, z] = toPlanCoords(tr[4], tr[5]);
+      // Centre du texte : l'origine d'un nom écrit à la verticale tombe souvent dans le mur voisin.
+      const norm = Math.hypot(tr[0], tr[1]) || 1, w = Number(item.width) || 0, h = w ? Number(item.height) || 0 : 0;
+      const dx = tr[0] / norm, dy = tr[1] / norm;
+      const [x, z] = toPlanCoords(tr[4] + dx * w / 2 - dy * h / 2, tr[5] + dy * w / 2 + dx * h / 2);
       positioned.push({ str, x: r3(x), z: r3(z) });
     }
 
     const rooms = [];
     const unmatchedTexts = [];
+    const mismatches = [];
     const areaTokens = [];
     const openingAnnotRe = /^(?:hsp|h\.?\s*s\.?\s*p\.?|all[eè]ge|al\.?)\b|^\d{2,3}\s*[x×/]\s*\d{2,3}$/i;
 
@@ -1895,21 +1968,289 @@ const PdfVectorExtract = (() => {
       const val = Number((areaTok.str.match(AREA_RE) || [])[1]?.replace(',', '.'));
       if (nearest && Number.isFinite(val)) {
         nearest.declaredArea = val;
+        // Le contour suit l'axe des murs : il dépasse un peu la surface écrite, mais pas de moitié.
+        const traced = nearest.polygon ? polygonAreaShoelace(nearest.polygon) : null;
+        if (traced && (traced > val * 1.5 || traced < val * 0.8)) mismatches.push({ kind: 'area', roomName: nearest.name, declaredArea: val, reason: `« ${nearest.name} » : ${r2(traced)} m² tracés contre ${r2(val)} m² écrits sur le plan. Contour à vérifier (cloison ou porte manquante ?).`, coords: { at: nearest.center } });
         if (!nearest.area) nearest.area = val;
       } else {
         unmatchedTexts.push(areaTok);
       }
     }
 
-    return { rooms, unmatchedTexts };
+    return { rooms, unmatchedTexts, mismatches };
+  }
+
+  /** « 9,00 m » suivi d'un petit « 2 » en exposant : le PDF en fait deux textes, on relit « 9,00 m² ». */
+  function joinSquareMetres(items) {
+    const drop = new Set();
+    const out = items.map((it, i) => {
+      if (!/^\d+(?:[.,]\d+)?\s*m$/i.test(String(it?.str || '').trim()) || !Array.isArray(it.transform)) return it;
+      const size = Math.hypot(it.transform[0], it.transform[1]);
+      const j = items.findIndex((q, k) => k !== i && !drop.has(k) && String(q?.str || '').trim() === '2' && Array.isArray(q.transform)
+        && Math.hypot(q.transform[0], q.transform[1]) < size * 0.9
+        && Math.hypot(q.transform[4] - it.transform[4], q.transform[5] - it.transform[5]) < (Number(it.width) || size * 4) + size);
+      if (j < 0) return it;
+      drop.add(j);
+      return { ...it, str: `${String(it.str).trim()}²` };
+    });
+    return out.filter((_it, i) => !drop.has(i));
+  }
+
+  const pieceBox = list => bboxOf(list.flatMap(w => [w.from, w.to]));
+
+  /**
+   * Coupe la feuille là où aucune ligne verticale (ou horizontale) ne rencontre de mur sur 60 cm : une maison
+   * n'a jamais une telle bande vide, deux plans dessinés côte à côte en ont toujours une.
+   * @returns {{ axis: 0|1, cuts: number[] } | null}
+   */
+  function findSheetCuts(pieces) {
+    for (const axis of [0, 1]) {
+      const spans = pieces.map(w => [Math.min(w.from[axis], w.to[axis]), Math.max(w.from[axis], w.to[axis])]).sort((a, b) => a[0] - b[0]);
+      const cuts = [];
+      let end = spans[0]?.[1];
+      for (const [a, b] of spans.slice(1)) {
+        if (a - end >= 0.6) cuts.push((a + end) / 2);
+        end = Math.max(end, b);
+      }
+      if (!cuts.length || cuts.length > 3) continue;
+      const parts = [-Infinity, ...cuts, Infinity].slice(0, -1).map((lo, i) => pieces.filter(w => w.from[axis] > lo && w.from[axis] < (cuts[i] ?? Infinity)));
+      const boxes = parts.map(pieceBox);
+      const size = b => [b.xMax - b.xMin, b.zMax - b.zMin];
+      const [w0, d0] = size(boxes[0]);
+      // Des étages d'une même maison ont à peu près la même emprise ; un détail ou une annexe, non.
+      if (parts.every((p, i) => { const [w, d] = size(boxes[i]); return p.length >= 6 && Math.abs(w / w0 - 1) < 0.2 && Math.abs(d / d0 - 1) < 0.2; })) return { axis, cuts };
+    }
+    return null;
+  }
+
+  /** Étage annoncé par le titre d'un plan (« Plan : RDC », « Étage 1 », « R+2 », « Sous-sol »), ou null. */
+  function levelFromTitles(texts) {
+    for (const str of texts.filter(t => /\b(plan|titre|niveau)\b/i.test(t))) {
+      if (/sous[\s-]*sol/i.test(str)) return -1;
+      if (/\brdc\b|rez[\s-]*de/i.test(str)) return 0;
+      const n = str.match(/r\s*\+\s*(\d)|(?:[ée]tage|niveau)\s*(\d)|(\d)\s*(?:er|e|[èe]me)\s*[ée]tage/i);
+      if (n) return Number(n[1] || n[2] || n[3]);
+      if (/[ée]tage/i.test(str)) return 1;
+    }
+    return null;
+  }
+
+  /** Décalage qui superpose le plus de longueur de murs entre deux étages, autour de l'écart de leurs emprises. */
+  function alignShift(base, other) {
+    const boxA = pieceBox(base), boxB = pieceBox(other);
+    return [0, 1].map(k => {
+      const lines = list => list.map(wallInfo).filter(i => i && Math.abs(k ? i.uz : i.ux) < 0.02).map(i => ({ v: k ? (i.z1 + i.z2) / 2 : (i.x1 + i.x2) / 2, len: i.len }));
+      const A = lines(base), B = lines(other), guess = k ? boxA.zMin - boxB.zMin : boxA.xMin - boxB.xMin;
+      let best = { d: guess, score: 0 };
+      for (const a of A) for (const b of B) {
+        const d = a.v - b.v;
+        if (Math.abs(d - guess) > 2.5) continue;
+        let score = 0;
+        for (const p of A) for (const q of B) if (Math.abs(p.v - q.v - d) < 0.03) score += Math.min(p.len, q.len);
+        if (score > best.score + 1e-6) best = { d, score };
+      }
+      return best.d;
+    });
+  }
+
+  /** Plusieurs étages sur une feuille : chaque plan est lu seul, puis superposé au premier. */
+  function extractSheet(input, sheet) {
+    const { axis, cuts, cutLw } = sheet, limits = [-Infinity, ...cuts, Infinity];
+    const parts = cuts.concat(Infinity).map((hi, i) => extract({ ...input, region: { axis, lo: limits[i], hi, cutLw } }));
+    const titles = parts.map(p => p.regionLevel);
+    const known = titles.every(l => l !== null) && new Set(titles).size === titles.length;
+    const levels = known ? titles : parts.map((_p, i) => i);
+    const order = parts.map((p, i) => ({ p, level: levels[i] })).sort((a, b) => a.level - b.level);
+    // Un sous-sol est le niveau 0 de la maquette ArchiCam : les niveaux se comptent depuis le plus bas.
+    const lowest = Math.min(0, order[0].level), base = order[0].p.walls;
+    const out = { ...order[0].p, walls: [], doors: [], windows: [], columns: [], rooms: [], stairs: [], toVerify: [], floors: [] };
+    for (const { p, level: declared } of order) {
+      const level = declared - lowest, [dx, dz] = p.walls === base ? [0, 0] : alignShift(base, p.walls);
+      const at = pt => [r3(pt[0] + dx), r3(pt[1] + dz)], offset = out.walls.length;
+      const opening = o => ({ ...o, level, wallIndex: o.wallIndex + offset, ...(o.center ? { center: at(o.center) } : {}) });
+      out.walls.push(...p.walls.map(w => ({ ...w, level, from: at(w.from), to: at(w.to) })));
+      out.doors.push(...p.doors.map(opening));
+      out.windows.push(...p.windows.map(opening));
+      out.columns.push(...p.columns.map(c => ({ ...c, level, x: r3(c.x + dx), z: r3(c.z + dz) })));
+      out.stairs.push(...p.stairs.map(s => ({ ...s, level, path: s.path.map(at), xMin: r3(s.xMin + dx), xMax: r3(s.xMax + dx), zMin: r3(s.zMin + dz), zMax: r3(s.zMax + dz) })));
+      out.rooms.push(...p.rooms.map(r => ({
+        ...r, level, center: r.center && at(r.center),
+        ...(r.bounds ? { bounds: { xMin: r3(r.bounds.xMin + dx), xMax: r3(r.bounds.xMax + dx), zMin: r3(r.bounds.zMin + dz), zMax: r3(r.bounds.zMax + dz) } } : {}),
+        ...(r.polygon ? { polygon: r.polygon.map(at), poly: r.polygon.map(at) } : {})
+      })));
+      out.toVerify.push(...p.toVerify.filter(v => v.kind !== 'scale' || p === order[0].p).map(v => ({
+        ...v, level,
+        ...(v.coords ? { coords: Object.fromEntries(Object.entries(v.coords).map(([k, pt]) => [k, at(pt)])) } : {})
+      })));
+      out.floors.push({ level, walls: p.walls.length, rooms: p.rooms.length, title: known });
+    }
+    out.toVerify.unshift({
+      kind: 'floors',
+      reason: `${parts.length} plans sur cette feuille, lus comme ${parts.length} étages superposés (${known ? 'd’après leurs titres' : 'dans l’ordre de la feuille, sans titre reconnu'}) : vérifiez l’ordre et l’alignement.`,
+      coords: null
+    });
+    const total = k => parts.reduce((n, p) => n + (Number(p.stats[k]) || 0), 0);
+    out.stats = { ...order[0].p.stats, ...Object.fromEntries(['walls', 'doors', 'windows', 'columns', 'rooms'].map(k => [k, total(k)])), toVerify: out.toVerify.length, floors: parts.length };
+    delete out.drawingBox;
+    delete out.regionLevel;
+    return out;
+  }
+
+  /**
+   * Ferme les pièces : une extrémité de mur va jusqu'à l'axe du mur perpendiculaire qu'elle touche ; une extrémité
+   * libre est prolongée jusqu'au mur d'en face (2,2 m au plus), avec un passage libre à confirmer.
+   */
+  function closeWallEnds(walls, toVerify) {
+    for (const w of walls) for (const end of ['to', 'from']) {
+      const L = Math.hypot(w.to[0] - w.from[0], w.to[1] - w.from[1]);
+      if (L < 0.2) continue;
+      const sg = end === 'to' ? 1 : -1, ux = sg * (w.to[0] - w.from[0]) / L, uz = sg * (w.to[1] - w.from[1]) / L, p = w[end];
+      let hit = null;
+      for (const o of walls) {
+        if (o === w) continue;
+        const ox = o.to[0] - o.from[0], oz = o.to[1] - o.from[1], OL = Math.hypot(ox, oz);
+        if (OL < 0.2 || Math.abs(ox * ux + oz * uz) / OL > 0.02) continue;
+        const t = (o.from[0] - p[0]) * ux + (o.from[1] - p[1]) * uz; // de l'extrémité à l'axe du mur d'en face
+        const s = ((p[0] - o.from[0]) * ox + (p[1] - o.from[1]) * oz) / OL;
+        if (s < -0.2 || s > OL + 0.2 || t < -0.12) continue;
+        if (!hit || t < hit.t) hit = { t, half: o.thick / 2 };
+      }
+      const reach = L < 0.5 ? 1 : 2.2;
+      if (!hit || hit.t > reach + hit.half || Math.abs(hit.t) < 0.002) continue;
+      const gap = hit.t - hit.half;
+      w[end] = [r3(p[0] + ux * hit.t), r3(p[1] + uz * hit.t)];
+      if (end === 'from') w.openings.forEach(o => { o.at = r3(o.at + hit.t); });
+      if (gap <= 0.4) continue;
+      const at = end === 'to' ? L + gap / 2 : hit.half + gap / 2;
+      w.openings.push({ type: 'open', at: r3(at), w: r3(gap), h: 2.1, sill: 0, provenance: 'vector', heightSource: 'défaut' });
+      toVerify.push({ kind: 'opening', reason: `Passage de ${r2(gap)} m entre un bout de mur et le mur d'en face, sans battant reconnu : passage libre retenu, à confirmer.`, coords: { at: [r3(p[0] + ux * gap / 2), r3(p[1] + uz * gap / 2)] } });
+    }
+  }
+
+  /**
+   * Escalier lu par ses marches numérotées (1, 2, 3… N) : la suite des numéros donne l'emprise, le nombre de
+   * marches et le sens de la montée. Sans numéros, rien n'est deviné.
+   */
+  function detectStairs(texts, walls) {
+    const numbers = texts.filter(t => /^\d{1,2}$/.test(t.str)).map(t => ({ n: Number(t.str), x: t.x, z: t.z }));
+    const stairs = [];
+    for (const first of numbers.filter(t => t.n === 1)) {
+      const path = [first];
+      for (;;) {
+        const last = path.at(-1);
+        const next = numbers.filter(t => t.n === last.n + 1).map(t => ({ t, d: Math.hypot(t.x - last.x, t.z - last.z) })).filter(o => o.d > 0.1 && o.d < 1).sort((a, b) => a.d - b.d)[0];
+        if (!next) break;
+        path.push(next.t);
+      }
+      if (path.length < 8) continue;
+      const box = { xMin: Math.min(...path.map(p => p.x)), xMax: Math.max(...path.map(p => p.x)), zMin: Math.min(...path.map(p => p.z)), zMax: Math.max(...path.map(p => p.z)) };
+      // Les numéros sont écrits dans les marches : la cage va jusqu'à la face des murs voisins.
+      const reach = (side, axis) => {
+        const v = box[side], sg = side.endsWith('Max') ? 1 : -1, lo = box[axis ? 'xMin' : 'zMin'], hi = box[axis ? 'xMax' : 'zMax'];
+        const near = walls.map(w => ({ w, i: wallInfo(w) })).filter(({ i }) => i && Math.abs(axis ? i.uz : i.ux) < 0.02).map(({ w }) => {
+          const k = axis ? 1 : 0, o = 1 - k, a = Math.min(w.from[o], w.to[o]), b = Math.max(w.from[o], w.to[o]);
+          return { gap: sg * ((w.from[k] + w.to[k]) / 2 - v) - w.thick / 2, over: Math.min(b, hi) - Math.max(a, lo) };
+        }).filter(c => c.gap > 0 && c.gap < 0.9 && c.over > (hi - lo) * 0.4).sort((a, b) => a.gap - b.gap)[0];
+        return r3(v + sg * (near ? near.gap : 0.12));
+      };
+      stairs.push({ steps: path.length, path: path.map(p => [p.x, p.z]), xMin: reach('xMin', 0), xMax: reach('xMax', 0), zMin: reach('zMin', 1), zMax: reach('zMax', 1) });
+    }
+    return stairs;
+  }
+
+  /**
+   * Deux noms dans un même contour (« SEJOUR » et « Hall » reliés par une porte pliante) : la limite manquante est
+   * le prolongement le plus court d'un mur jusqu'au mur d'en face qui les sépare. Elle devient un passage à confirmer.
+   */
+  function splitSharedRooms(readRooms, walls, toVerify) {
+    let res = readRooms(walls);
+    for (let turn = 0; turn < 4; turn++) {
+      const shape = r => (r.polygon ? JSON.stringify(r.polygon) : null);
+      const first = res.rooms.find((r, i) => shape(r) && res.rooms.some((o, j) => j > i && shape(o) === shape(r)));
+      if (!first) break;
+      const names = res.rooms.filter(r => shape(r) === shape(first)).map(r => r.name), options = [];
+      for (const w of walls) for (const end of ['from', 'to']) {
+        const L = Math.hypot(w.to[0] - w.from[0], w.to[1] - w.from[1]), sg = end === 'to' ? 1 : -1;
+        if (L < 0.5) continue;
+        const ux = sg * (w.to[0] - w.from[0]) / L, uz = sg * (w.to[1] - w.from[1]) / L, p = w[end];
+        for (const o of walls) {
+          const ox = o.to[0] - o.from[0], oz = o.to[1] - o.from[1], OL = Math.hypot(ox, oz);
+          if (o === w || OL < 0.5 || Math.abs(ox * ux + oz * uz) / OL > 0.02) continue;
+          const t = (o.from[0] - p[0]) * ux + (o.from[1] - p[1]) * uz, at = ((p[0] - o.from[0]) * ox + (p[1] - o.from[1]) * oz) / OL;
+          if (t > 0.5 && t < 2.6 && at > -0.1 && at < OL + 0.1) options.push({ w, end, t, ux, uz, half: o.thick / 2 });
+        }
+      }
+      let done = false;
+      for (const { w, end, t, ux, uz, half } of options.sort((a, b) => a.t - b.t)) {
+        const L = Math.hypot(w.to[0] - w.from[0], w.to[1] - w.from[1]), old = [...w[end]], p = [r3(old[0] + ux * t), r3(old[1] + uz * t)];
+        w[end] = p;
+        const next = readRooms(walls), mine = next.rooms.filter(r => names.includes(r.name));
+        if (mine.every(shape) && new Set(mine.map(shape)).size > 1 && next.rooms.filter(shape).length >= res.rooms.filter(shape).length) {
+          if (end === 'from') w.openings.forEach(o => { o.at = r3(o.at + t); });
+          const gap = r3(t - half - w.thick / 2);
+          w.openings.push({ type: 'open', at: r3(end === 'to' ? L + w.thick / 2 + gap / 2 : half + gap / 2), w: gap, h: 2.1, sill: 0, provenance: 'vector', heightSource: 'défaut' });
+          toVerify.push({ kind: 'opening', reason: `Limite entre « ${names.join(' » et « ')} » placée dans le prolongement d'un mur, avec un passage de ${r2(gap)} m : à confirmer.`, coords: { at: [r3(old[0] + ux * t / 2), r3(old[1] + uz * t / 2)] } });
+          res = next; done = true;
+          break;
+        }
+        w[end] = old;
+      }
+      if (!done) break;
+    }
+    return res;
+  }
+
+  /** Une lecture par étage, pour les valider l'un après l'autre dans l'éditeur. Une feuille simple rend un seul élément. */
+  function splitFloors(result) {
+    if (!(result?.floors?.length > 1)) return [{ level: 0, result }];
+    return result.floors.map(({ level }) => {
+      const mine = list => (list || []).filter(x => (x.level || 0) === level);
+      const kept = result.walls.map((w, i) => (w.level === level ? i : -1)).filter(i => i >= 0);
+      const index = list => mine(list).map(o => ({ ...o, wallIndex: kept.indexOf(o.wallIndex) }));
+      const { floors, ...rest } = result;
+      return { level, result: { ...rest, walls: mine(result.walls), rooms: mine(result.rooms), columns: mine(result.columns), stairs: mine(result.stairs), doors: index(result.doors), windows: index(result.windows), toVerify: result.toVerify.filter(v => v.level === undefined || v.level === level) } };
+    });
+  }
+
+  /**
+   * Petits rectangles isolés (30 × 10 cm…) : poteaux de véranda ou de terrasse, pas des murs.
+   * Les pièces rapprochées (poteau jumelé) donnent un seul poteau.
+   */
+  function takePosts(pieces) {
+    const len = w => Math.hypot(w.to[0] - w.from[0], w.to[1] - w.from[1]);
+    const mid = w => [(w.from[0] + w.to[0]) / 2, (w.from[1] + w.to[1]) / 2];
+    const long = pieces.filter(w => len(w) > 0.45);
+    const toWall = (p, w) => { const L = len(w), t = Math.max(0, Math.min(1, ((p[0] - w.from[0]) * (w.to[0] - w.from[0]) + (p[1] - w.from[1]) * (w.to[1] - w.from[1])) / (L * L))); return Math.hypot(p[0] - w.from[0] - t * (w.to[0] - w.from[0]), p[1] - w.from[1] - t * (w.to[1] - w.from[1])); };
+    // Trumeau : dans l'axe d'un mur, à une baie de distance (de proche en proche). Ce n'est pas un poteau.
+    const inLine = (w, l) => {
+      const a = wallInfo(l), b = wallInfo(w);
+      return a && b && Math.abs(a.ux * b.ux + a.uz * b.uz) > 0.999 && Math.abs((l.from[0] - w.from[0]) * b.nx + (l.from[1] - w.from[1]) * b.nz) < 0.04
+        && Math.max(a.tMin, b.tMin) - Math.min(a.tMax, b.tMax) < 1.4;
+    };
+    const kept = [...long];
+    let alone = pieces.filter(w => len(w) <= 0.45 && long.every(l => toWall(mid(w), l) > 0.6));
+    for (;;) {
+      const piers = alone.filter(w => kept.some(l => inLine(w, l)));
+      if (!piers.length) break;
+      kept.push(...piers);
+      alone = alone.filter(w => !piers.includes(w));
+    }
+    const groups = [];
+    for (const w of alone) {
+      const g = groups.find(x => x.some(o => Math.hypot(mid(o)[0] - mid(w)[0], mid(o)[1] - mid(w)[1]) < 0.4));
+      if (g) g.push(w); else groups.push([w]);
+    }
+    const posts = groups.map(g => { const b = pieceBox(g); return { x: r3((b.xMin + b.xMax) / 2), z: r3((b.zMin + b.zMax) / 2), size: r2(Math.max(0.15, ...g.map(len))), level: 0, provenance: 'vector' }; });
+    return { walls: pieces.filter(w => !alone.includes(w)), posts };
   }
 
   /**
    * Extraction vectorielle complète d'une page PDF à partir de `operatorList` + `textContent`.
    * @param {{ operatorList, textContent, pageHeightPt?, ops?, confirmedScale?, ptsPerMeter? }} input
    */
-  function extract({ operatorList, textContent = { items: [] }, pageHeightPt = null, ops = DEFAULT_OPS, confirmedScale = null, ptsPerMeter = null } = {}) {
-    const textItems = Array.isArray(textContent) ? textContent : (textContent?.items || []);
+  function extract(input = {}) {
+    const { operatorList, textContent = { items: [] }, pageHeightPt = null, ops = DEFAULT_OPS, confirmedScale = null, ptsPerMeter = null, region = null } = input;
+    const textItems = joinSquareMetres(Array.isArray(textContent) ? textContent : (textContent?.items || []));
     const scaleProposal = detectScaleProposal(textItems);
     const toVerify = [];
     const parsed = parseOperatorList(operatorList, ops);
@@ -1985,23 +2326,25 @@ const PdfVectorExtract = (() => {
       (hPt ? (hPt - yPt) : -yPt) / activePtsPerMeter
     ];
 
+    // Un seul plan de la feuille, quand elle en porte plusieurs (voir extractSheet).
+    const inRegion = pt => !region || (pt[region.axis] > region.lo && pt[region.axis] < region.hi);
     const planSegments = parsed.segments.map(s => {
       const [x1, z1] = toPlanCoords(s.x1, s.y1);
       const [x2, z2] = toPlanCoords(s.x2, s.y2);
       return { x1, z1, x2, z2, lw: s.lw, rgb: s.rgb, stroked: s.stroked };
-    });
+    }).filter(s => inRegion([(s.x1 + s.x2) / 2, (s.z1 + s.z2) / 2]));
     const allPlanCurves = parsed.curves.map(c => ({
       p0: toPlanCoords(c.p0[0], c.p0[1]),
       p1: toPlanCoords(c.p1[0], c.p1[1]),
       p2: toPlanCoords(c.p2[0], c.p2[1]),
       p3: toPlanCoords(c.p3[0], c.p3[1])
-    }));
+    })).filter(c => inRegion(c.p0));
     const planFilledPolys = (parsed.filledPolys || []).map(poly => {
       const p = poly.map(pt => toPlanCoords(pt[0], pt[1]));
       if (poly.rgb) p.rgb = poly.rgb;
       if (poly.fillGroup) p.fillGroup = poly.fillGroup;
       return p;
-    });
+    }).filter(p => p.length && inRegion(p[0]));
     const positionedTexts = textItems.map((item, idx) => {
       const str = String(item?.str || '').trim();
       const tr = Array.isArray(item?.transform) && item.transform.length >= 6 ? item.transform : [1, 0, 0, 1, 0, 0];
@@ -2011,7 +2354,7 @@ const PdfVectorExtract = (() => {
       const w = Number(item?.width) || 0, h = Number(item?.height) || 0;
       const [x, z] = toPlanCoords(tr[4] + dx * w / 2 - dy * h / 2, tr[5] + dy * w / 2 + dx * h / 2);
       return { str, x: r3(x), z: r3(z), idx };
-    }).filter(t => t.str);
+    }).filter(t => t.str && inRegion([t.x, t.z]));
 
     // 1. Murs : stylo de coupe si le PDF porte les épaisseurs de trait (CAO), sinon toutes les paires.
     const colorAware = planFilledPolys.some(p => Array.isArray(p.rgb));
@@ -2021,9 +2364,13 @@ const PdfVectorExtract = (() => {
       const mx = (s.x1 + s.x2) * 0.5, mz = (s.z1 + s.z2) * 0.5;
       return !columns.some(c => len <= c.size * 1.18 && Math.hypot(mx - c.x, mz - c.z) <= c.size * 0.72);
     };
-    const cutPen = selectCutPen(columns.length ? planSegments.filter(notColumnSide) : planSegments);
+    const cutPen = selectCutPen(columns.length ? planSegments.filter(notColumnSide) : planSegments, region?.cutLw ?? null);
     const wallRes = cutPen ? cutPen.wallRes : detectWalls(columns.length ? planSegments.filter(notColumnSide) : planSegments);
 
+    if (cutPen && !region) {
+      const sheet = findSheetCuts(wallRes.walls);
+      if (sheet) return extractSheet(input, { ...sheet, cutLw: cutPen.lw });
+    }
     // 2. Pièces : zones colorées du logiciel en priorité.
     let fillRooms = extractRoomsFromFills(planFilledPolys, positionedTexts);
     // Quelques zones colorées seulement (ex. les seules toilettes hachurées) ne décrivent pas le logement :
@@ -2067,9 +2414,24 @@ const PdfVectorExtract = (() => {
       const isInsideRoom = enclosed.length
         ? (x, z) => enclosed.some(r => pointInPoly(r.polygon, x, z))
         : insideWallEnvelope(wallRes.walls);
+    if (cutPen) { // avant de relier les baies : un poteau n'est le bout d'aucun mur
+      const { walls, posts } = takePosts(wallRes.walls);
+      wallRes.walls = walls;
+      for (const p of posts) {
+        if (columns.some(c => Math.hypot(c.x - p.x, c.z - p.z) < 0.4)) continue;
+        columns.push(p);
+        toVerify.push({ kind: 'segment', reason: `Petit rectangle isolé de ${r2(p.size)} m : poteau retenu, à confirmer.`, coords: { at: [p.x, p.z] } });
+      }
+    }
       const built = buildWallsWithOpenings(wallRes.walls, { curves: planCurves, thinSegs: thinInfo, texts: positionedTexts, isInsideRoom });
       wallRes.walls = built.walls;
       toVerify.push(...built.toVerify);
+      if (!fillRooms.rooms.length) closeWallEnds(wallRes.walls, toVerify);
+      // Les positions ont pu être décalées par le prolongement des murs.
+      for (const list of [built.doors, built.windows]) for (const o of list) {
+        const w = built.walls[o.wallIndex], L = Math.hypot(w.to[0] - w.from[0], w.to[1] - w.from[1]) || 1;
+        if (o.center) o.at = r3(((o.center[0] - w.from[0]) * (w.to[0] - w.from[0]) + (o.center[1] - w.from[1]) * (w.to[1] - w.from[1])) / L);
+      }
       winRes = { windows: built.windows, remaining: [] };
       // Arcs restants : seuls ceux qui ont la taille d'un battement de porte sont suspects (le reste est du mobilier).
       const unmatchedCurves = [];
@@ -2134,12 +2496,14 @@ const PdfVectorExtract = (() => {
         ? textItems.filter(item => {
           const tr = Array.isArray(item?.transform) ? item.transform : [1, 0, 0, 1, 0, 0];
           const [x, z] = toPlanCoords(tr[4], tr[5]);
+          if (!inRegion([x, z])) return false;
           const ok = inZone(x, z);
           if (!ok) textsOutside++;
           return ok;
         })
         : textItems;
-      roomRes = extractRoomsFromText(zoneTexts, wallRes.walls, toPlanCoords);
+      roomRes = splitSharedRooms(walls => extractRoomsFromText(zoneTexts, walls, toPlanCoords), wallRes.walls, toVerify);
+      toVerify.push(...roomRes.mismatches);
       toVerify.push(...fillRooms.toVerify);
     }
 
@@ -2201,6 +2565,8 @@ const PdfVectorExtract = (() => {
 
     return {
       ok: true,
+      stairs: detectStairs(positionedTexts, wallRes.walls),
+      ...(region ? { regionLevel: levelFromTitles(positionedTexts.map(t => t.str)) } : {}),
       needsScaleConfirmation: !scaleConfirmed,
       scaleConfirmed,
       scaleProposal,
@@ -2294,6 +2660,7 @@ const PdfVectorExtract = (() => {
     detectDoors,
     extract,
     extractFromPdfPage,
+    splitFloors,
     mergeAiAnnotations
   };
 })();
