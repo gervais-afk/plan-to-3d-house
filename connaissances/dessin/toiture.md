@@ -12,6 +12,7 @@
 - [ ] Chéneaux, descentes d'eau, trop-pleins
 - [ ] Matériau de couverture
 - [ ] **Toiture des vérandas et des porches**
+- [ ] Grilles de ventilation des combles, avec moustiquaire
 - [ ] Souches, lanterneaux, accès, panneaux, citerne
 
 ## Bonnes pratiques (usage)

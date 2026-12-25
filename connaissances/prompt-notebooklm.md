@@ -78,6 +78,17 @@ Donne au plus 25 règles, les plus utiles d'abord. S'il en reste, finis par « S
 Relis ta dernière réponse. Pour chaque règle, retrouve le passage exact dans la source. Supprime les règles sans passage. Corrige les chiffres, les unités et les numéros de page. Rends seulement le tableau corrigé.
 ```
 
+## Recherches encore ouvertes (après la première réponse)
+
+- Règlement d'urbanisme ou POS de Douala, Yaoundé, Bafoussam : reculs, hauteur, emprise au sol, stationnement
+- Surfaces minimales des pièces, largeur des couloirs et des portes, hauteur sous plafond au Cameroun
+- Escalier et garde-corps : hauteur, giron, largeur, hauteur du garde-corps
+- Fosse septique : volume par habitant, distance au puits et au voisin
+- Électricité du logement : hauteurs de pose, salle de bains, mise à la terre
+- NF EN ISO 128 et ISO 7519 : traits, hachures, symboles de niveau
+- Plan de coffrage : cours universitaire avec légende complète
+- Pentes minimales des tôles bac, chéneaux et descentes en forte pluie
+
 ## Étape 5 — Intégrer
 
 Coller la réponse dans la conversation avec Claude, sujet par sujet. Chaque règle est relue, ajoutée à sa fiche, puis codée et testée si elle peut se mesurer.

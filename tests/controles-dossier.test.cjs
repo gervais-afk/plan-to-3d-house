@@ -42,6 +42,18 @@ test('Façade, toiture et masse muettes : tout ce qui manque est listé', () => 
   assert.deepEqual(ids(C.checkSheet(sheet('masse', []))), ['masse-acces', 'masse-assainissement', 'masse-nord', 'masse-reculs', 'masse-terrain']);
 });
 
+test('Masse : emprise au sol et largeur de voie', () => {
+  const seen = (...t) => C.checkSheet(sheet('masse', t.map((s, i) => typeof s === 'string' ? T(s, 0, 500 - 20 * i) : s))).filter(c => /emprise|voie/.test(c.id));
+  assert.deepEqual(seen('Terrain : 500 m²', 'Emprise au sol du bâtiment 171,56 m²', 'Route de 8 m'), []);
+  assert.deepEqual(ids(seen('Terrain : 250 m²', 'Emprise au sol du bâtiment 171,56 m²', 'Voie de 6 m')), ['masse-emprise', 'masse-voie']);
+  assert.match(seen('Emprise au sol du batiment 171,56 m²', 'ROUTE')[0].message, /au moins 286 m² de terrain/);
+  const recul = s => ids(C.checkSheet(sheet('masse', [T(s)]))).includes('masse-recul-rue');
+  assert.ok(recul('Recul sur rue : 3,50 m')); assert.ok(!recul('Recul sur rue : 5,00 m')); assert.ok(!recul('Recul voisin : 3 m'));
+  assert.deepEqual(seen('Terrain : 1 200,50 m²', 'Emprise au sol 600 m2'), []);
+  // Ordre réel d'un PDF : nombre, unité et exposant avant le libellé
+  assert.match(seen(T('171,56', 40, 100), T('m', 90, 100), T('2', 100, 106), T('Emprise au sol du', 0, 150), T('batiment', 0, 130))[0].message, /286 m²/);
+});
+
 const dossier = (change = {}) => [
   sheet('situation', []), sheet('masse', []), sheet('toiture', [T('B')]),
   sheet('distribution', [T('±0.00'), T(change.rdc || '+0.60'), T(change.escalier || '17 x 17,6 = 3,00'), T('B')]),

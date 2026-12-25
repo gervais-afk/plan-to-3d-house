@@ -40,6 +40,13 @@ function chains(texts) {
   return out;
 }
 
+/** Texte dans l'ordre de lecture : un PDF peut écrire le nombre avant son libellé, et l'exposant de « m² » à part. */
+function reading(texts) {
+  const lines = [];
+  for (const t of [...texts].sort((a, b) => b.y - a.y)) { const l = lines.at(-1); if (l && l.y - t.y < 8) l.items.push(t); else lines.push({ y: t.y, items: [t] }); }
+  return plain(lines.map(l => l.items.sort((a, b) => a.x - b.x).map(t => t.str).join(' ')).join(' '));
+}
+
 const edgeDistance = (poly, [x, y]) => Math.min(...poly.map((a, i) => {
   const b = poly[(i + 1) % poly.length], dx = b[0] - a[0], dy = b[1] - a[1], q = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1)));
   return Math.hypot(a[0] + q * dx - x, a[1] + q * dy - y);
@@ -114,6 +121,15 @@ function checkSheet(sheet) {
   if (type === 'masse') {
     if (!has(/\bnord\b|\bn\b/)) say('masse-nord', 'manque', 'Nord non trouvé.');
     if (!has(/(surface|superficie|contenance|aire)[^.]{0,20}(terrain|parcelle|lot)|terrain\s*[:=]?\s*\d/)) say('masse-terrain', 'manque', 'Surface du terrain non trouvée.');
+    // Loi 2004/003, art. 11, 13 et 16 : plafonds nationaux, une règle locale peut les changer.
+    const read = reading(texts), area = re => Number((read.match(re)?.[1] || '').replace(/\s/g, '').replace(',', '.')) || 0;
+    const built = area(/emprise(?: au sol)?[^\d]{0,30}(\d[\d ]*(?:[.,]\d+)?) ?m ?[²2]/), land = area(/(?:terrain|parcelle|\blot\b)[^\d]{0,20}(\d[\d ]*(?:[.,]\d+)?) ?m ?[²2]/);
+    if (built && land && built / land > 0.6) say('masse-emprise', 'alerte', `Emprise au sol : ${fr(built)} m² sur ${fr(land)} m², soit ${fr(built / land)}. Le plafond national est 0,60, sauf règle locale (certificat d'urbanisme).`);
+    if (built && !land) say('masse-emprise', 'manque', `Emprise de ${fr(built)} m² écrite sans surface de terrain : le rapport ne peut pas être vérifié. Au plafond national de 0,60, il faut au moins ${Math.ceil(built / 0.6)} m² de terrain.`);
+    const road = area(/(?:route|voie|\brue\b)[^\d]{0,20}(\d{1,2}(?:[.,]\d+)?) ?m\b(?! ?[²2])/);
+    const setback = area(/recul[^\d]{0,12}(?:rue|voie|route|avant|facade)[^\d]{0,15}(\d{1,2}(?:[.,]\d+)?) ?m\b(?! ?[²2])/);
+    if (setback && setback < 5) say('masse-recul-rue', 'alerte', `Recul côté rue de ${fr(setback)} m : la loi demande 5 m, sauf règle locale (certificat d'urbanisme).`);
+    if (road && road < 7) say('masse-voie', 'alerte', `Voie de ${fr(road)} m : la loi demande 7 m, sauf dérogation. À voir avec la mairie.`);
     if (texts.filter(t => { const v = dimension(t.str); return v > 0.5 && v < 100; }).length < 4) say('masse-reculs', 'manque', 'Distances aux limites non cotées : au moins deux par rapport au bâtiment.');
     if (!has(/fosse|puisard|septique|regard|assainissement|egout/)) say('masse-assainissement', 'manque', "Fosse, puisard ou raccordement non trouvés. Le permis demande un système d'assainissement.");
     if (!has(/route|voie|\brue\b|acces|avenue|piste/)) say('masse-acces', 'manque', "Voie d'accès non trouvée.");

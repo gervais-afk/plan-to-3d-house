@@ -19,6 +19,8 @@ Ce dossier contient ce qu'ArchiCam sait du dessin d'architecture et de structure
 | [presentation.md](presentation.md) | Ce qui rend une planche belle et lisible |
 | [climat.md](climat.md) | Dessiner pour un climat chaud et humide |
 
+Les règles propres à une ville sont à part, dans `../urbanisme/` (une fiche par commune).
+
 ## D'où vient chaque règle
 
 - **[S1]…** : lue dans une source, listée en bas de la fiche.
