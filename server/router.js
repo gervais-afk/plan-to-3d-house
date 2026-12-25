@@ -81,7 +81,7 @@ const routes = [
   { pattern: projectRoute('generate-ab-variants'), handle: c => generateAbVariantsApi(c.req, c.res, c.urlPath, c.access) },
   // Pont Archicad (poste local uniquement)
   { method: 'GET', path: '/api/archicad', handle: c => archicadPresence(c.req, c.res, c.access) },
-  { pattern: projectRoute('archicad'), handle: c => archicadApi(c.req, c.res, c.urlPath, c.access) },
+  { pattern: /^\/api\/projects\/[^/]+\/archicad(?:\/dossier\.pdf)?$/, handle: c => archicadApi(c.req, c.res, c.urlPath, c.access) },
   { method: 'GET', path: '/api/projects/compare', handle: c => compareProjectsApi(c.req, c.res, c.url, c.access) },
   { method: 'GET', path: '/api/projects', handle: c => listProjects(c.res, c.access.only) },
   { method: 'POST', path: '/api/save-project', handle: c => saveProject(c.req, c.res) }

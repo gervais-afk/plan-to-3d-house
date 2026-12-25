@@ -110,6 +110,38 @@ async function send(res, slug, body) {
   return sendJson(res, 200, { ok: true, ...summary });
 }
 
+/** Bilan du dossier de plans : nombre de feuilles, PDF écrit ou non, avertissements. */
+function readSheets(lines) {
+  const sheets = lines.map(l => /^\[OK\]\s*Feuilles A3\s*:\s*(\d+)\s*(?:\((.+)\))?/.exec(l)).find(Boolean);
+  return { feuilles: sheets ? +sheets[1] : 0, echelles: sheets?.[2] || '', pdf: lines.some(l => /^\[OK\]\s*PDF\s*:/.test(l)), alertes: warnings(lines) };
+}
+
+async function sheets(res, slug, body) {
+  const state = await readState(slug);
+  if (!state.connecte) return sendJson(res, 503, { error: state.message });
+  if (!state.projets.includes(slug)) return sendJson(res, 409, { error: 'Archicad ne contient pas la maquette de ce projet. Envoyez-la d’abord.' });
+  if (state.envoi?.planModifie) return sendJson(res, 409, { error: 'Votre plan a changé depuis le dernier envoi. Renvoyez la maison vers Archicad, puis relancez le dossier.' });
+  // Le dossier précédent est remplacé : l'utilisateur doit avoir confirmé pour ce fichier précis.
+  if (body.fichier !== state.fichier || body.dossier !== Boolean(state.dossier)) {
+    return sendJson(res, 409, { error: 'Le fichier ouvert dans Archicad a changé depuis l’affichage. Vérifiez la destination, puis recommencez.' });
+  }
+  const cabinet = state.cabinets.find(c => c.slug === state.envoi?.cabinet)?.slug || 'archicam';
+  const result = await run('dossier-architecture.cjs', [slug, '--cabinet', cabinet], 8 * 60000);
+  if (result.expired) return sendJson(res, 504, { error: 'Archicad met trop de temps à répondre : le dossier est peut-être incomplet. Relancez-le quand Archicad est disponible.' });
+  const summary = readSheets(result.lines);
+  if (!result.ok || !summary.feuilles) return sendJson(res, 502, { error: `Le dossier s’est arrêté : ${result.fatal || 'raison inconnue'}` });
+  return sendJson(res, 200, { ok: true, ...summary });
+}
+
+/** Le PDF du dernier dossier, écrit par le pont. */
+function sendPdf(res, slug) {
+  fs.readFile(path.join(bridge(), 'livraison', 'dossiers', slug, `${slug}-dossier-architecture.pdf`), (error, pdf) => {
+    if (error) return sendJson(res, 404, { error: 'Aucun dossier de plans en PDF pour ce projet.' });
+    res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Length': pdf.length, 'Cache-Control': 'no-store', 'Content-Disposition': `inline; filename="${slug}-dossier-architecture.pdf"` });
+    res.end(pdf);
+  });
+}
+
 async function control(res, slug, body) {
   const state = await readState(slug);
   if (!state.connecte) return sendJson(res, 503, { error: state.message });
@@ -132,21 +164,23 @@ function archicadPresence(req, res, access = {}) {
   return sendJson(res, 200, { installe: allowed && installed() });
 }
 
-/** GET /api/projects/<slug>/archicad : état. POST { action: 'envoyer' | 'controler', … } : action. */
+/** GET /api/projects/<slug>/archicad : état. POST { action: 'envoyer' | 'controler' | 'dossier', … } : action.
+ *  GET /api/projects/<slug>/archicad/dossier.pdf : dernier dossier de plans. */
 async function archicadApi(req, res, urlPath, access = {}) {
   if (portal.enabled && access?.session?.role !== 'architect') return sendJson(res, 403, { error: 'Accès réservé à l’architecte.' });
   if (!fromThisComputer(req)) return sendJson(res, 403, { error: 'Le pont Archicad ne s’utilise que sur l’ordinateur où Archicad est ouvert.' });
-  const slug = /^\/api\/projects\/([a-z0-9][a-z0-9-]{0,59})\/archicad$/.exec(urlPath)?.[1];
+  const [, slug, pdf] = /^\/api\/projects\/([a-z0-9][a-z0-9-]{0,59})\/archicad(\/dossier\.pdf)?$/.exec(urlPath) || [];
   if (!slug) return sendJson(res, 400, { error: 'Identifiant de projet invalide.' });
-  if (!['GET', 'POST'].includes(req.method)) return sendJson(res, 405, { error: 'Méthode non autorisée.' });
+  if (!(pdf ? ['GET'] : ['GET', 'POST']).includes(req.method)) return sendJson(res, 405, { error: 'Méthode non autorisée.' });
   if (!installed()) return sendJson(res, 503, { error: 'Le pont Archicad n’est pas installé sur cet ordinateur.' });
   if (!fs.existsSync(path.join(PROJECTS, slug, 'project.json'))) return sendJson(res, 404, { error: 'Projet non enregistré.' });
-  const wait = { error: 'Un envoi ou un contrôle est déjà en cours dans Archicad. Attendez qu’il se termine.' };
+  if (pdf) return sendPdf(res, slug);
+  const wait = { error: 'Un envoi, un contrôle ou un dossier est déjà en cours dans Archicad. Attendez qu’il se termine.' };
   if (busy) return sendJson(res, 409, wait);
   if (req.method === 'GET') return sendJson(res, 200, await readState(slug));
   if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') return sendJson(res, 415, { error: 'JSON requis.' });
   return readBody(req, res, 4 * 1024, async body => {
-    const action = { envoyer: send, controler: control }[body?.action];
+    const action = { envoyer: send, controler: control, dossier: sheets }[body?.action];
     if (!action) return sendJson(res, 422, { error: 'Action inconnue.' });
     if (busy) return sendJson(res, 409, wait);
     busy = action;
@@ -154,4 +188,4 @@ async function archicadApi(req, res, urlPath, access = {}) {
   });
 }
 
-module.exports = { archicadPresence, archicadApi, readSending, readControl };
+module.exports = { archicadPresence, archicadApi, readSending, readControl, readSheets };

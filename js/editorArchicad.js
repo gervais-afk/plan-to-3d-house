@@ -1,6 +1,6 @@
 /**
- * PONT ARCHICAD dans l'éditeur : « Envoyer vers Archicad » et « Contrôler la maquette ».
- * Les deux boutons restent masqués tant que le serveur n'annonce pas de pont installé sur ce poste.
+ * PONT ARCHICAD dans l'éditeur : « Envoyer vers Archicad », « Contrôler la maquette » et « Dossier de plans ».
+ * Les boutons restent masqués tant que le serveur n'annonce pas de pont installé sur ce poste.
  * Le serveur (server/routes/archicad.js) fait le travail ; ici : vérifier, confirmer, afficher.
  */
 (() => {
@@ -154,6 +154,50 @@
     });
   }
 
+  function prepareSheets() {
+    open('Dossier de plans');
+    return guarded(async () => {
+      const slug = E.S.p.meta.slug;
+      if (!slug) throw new Error('Ce plan n’a pas encore été enregistré ni envoyé dans Archicad.');
+      say('Recherche d’Archicad…');
+      const state = await call(slug);
+      if (!state.connecte) throw new Error(state.message);
+      const absent = !state.projets.includes(slug);
+      if (absent || state.envoi?.planModifie || E.S.dirty) {
+        say(absent ? 'Archicad ne contient pas encore la maquette de ce projet.' : 'Votre plan a changé depuis le dernier envoi.', 'warning');
+        paragraph('Envoyez d’abord la maison vers Archicad, puis relancez le dossier de plans.');
+        offer('Envoyer vers Archicad', prepareSending);
+        return;
+      }
+      say('Archicad est prêt.', 'success');
+      paragraph(`Destination : ${state.fichier ? `« ${state.fichier} »` : 'le projet sans titre'}, ouvert dans Archicad.`);
+      paragraph('Le dossier contient le plan coté, deux coupes et quatre façades, sur des feuilles A3 avec cartouche, puis un PDF. Comptez une à deux minutes, sans utiliser Archicad pendant ce temps.');
+      if (state.dossier) paragraph('Le dossier de plans précédent sera remplacé. Les retouches faites à la main sur ses feuilles seront perdues.', 'ed-advanced-warning');
+      offer(state.dossier ? 'Remplacer le dossier' : 'Créer le dossier', () => makeSheets(slug, state));
+    });
+  }
+
+  function makeSheets(slug, state) {
+    return guarded(async () => {
+      wait('Création des feuilles dans Archicad…');
+      let result;
+      try { result = await call(slug, { action: 'dossier', fichier: state.fichier, dossier: Boolean(state.dossier) }); }
+      catch (error) { say(error.message, 'error'); offer('Vérifier et recommencer', prepareSheets); return; }
+      const count = `${result.feuilles} feuille${result.feuilles > 1 ? 's' : ''} A3 créée${result.feuilles > 1 ? 's' : ''} dans Archicad`;
+      if (result.pdf) say(`${count}, PDF prêt.`, 'success'); else say(`${count}, sans PDF.`, 'warning');
+      if (result.echelles) paragraph(`Échelles : ${result.echelles}.`);
+      if (result.pdf) {
+        const line = el('p'), link = el('a', 'Ouvrir le PDF');
+        link.href = `api/projects/${encodeURIComponent(slug)}/archicad/dossier.pdf`; link.target = '_blank'; link.rel = 'noopener';
+        line.append(link); body.append(line);
+      }
+      result.alertes.forEach(a => paragraph(a, 'ed-advanced-warning'));
+      paragraph('Les cotes du plan suivent les murs si vous les déplacez dans Archicad. Les surfaces écrites dans les pièces et les hauteurs des coupes ne changent pas : relancez le dossier.');
+      paragraph('Document d’étude, à vérifier par l’architecte avant exécution.');
+    });
+  }
+
+  $('btn-archicad-sheets').addEventListener('click', prepareSheets);
   $('btn-archicad-send').addEventListener('click', prepareSending);
   $('btn-archicad-control').addEventListener('click', runControl);
   go.addEventListener('click', () => next?.());

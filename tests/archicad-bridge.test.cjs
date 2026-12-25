@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { copyTree } = require('./helpers/copyTree.cjs');
-const { readSending, readControl } = require('../server/routes/archicad');
+const { readSending, readControl, readSheets } = require('../server/routes/archicad');
 
 const repo = path.join(__dirname, '..');
 let root, bridge, proc, port;
@@ -38,6 +38,9 @@ before(async () => {
 setTimeout(() => { console.log('  [OK] Murs créés      : 3 / 3\\n  [ÉCHEC] Portes percées  : 1 / 2\\n          -> mur trop court'); process.exitCode = 1; }, 400);`);
   tool('archicad-vers-ia.cjs', `fs.writeFileSync(at('livraison/controle/essai.json'), JSON.stringify({ elements_controles: 5, pieces_sans_acces: [{ nom: 'Bureau' }] }));
 fs.writeFileSync(at('ifc/essai.liens.json'), JSON.stringify({ metre: [{ article: 'MACONNERIE_AGGLO15', unite: 'm2', quantite: 12.5, elements: 3 }] }));`);
+  tool('dossier-architecture.cjs', `fs.appendFileSync(at('dossiers.txt'), process.argv.slice(2).join(' ') + '\\n');
+fs.mkdirSync(at('livraison/dossiers/essai'), { recursive: true }); fs.writeFileSync(at('livraison/dossiers/essai/essai-dossier-architecture.pdf'), '%PDF-essai');
+console.log('  [OK] Feuilles A3     : 3 (1/100 pour les plans)\\n  [OK] PDF             : x.pdf');`);
   setState(ready);
   port = await freePort();
   proc = spawn(process.execPath, ['serve.js'], { cwd: path.join(root, 'app'), stdio: ['ignore', 'pipe', 'inherit'],
@@ -82,6 +85,26 @@ test('Contrôle : refusé pour un autre projet, sinon constats et quantités en 
   assert.equal(status, 200);
   assert.deepEqual(body.constats, [{ texte: 'Pièce sans porte ni passage : Bureau.', murs: [], fois: 1 }]);
   assert.deepEqual(body.metre, [{ nom: 'Murs en agglos de 15', unite: 'm²', quantite: 12.5, elements: 3 }]);
+});
+
+test('Dossier de plans : refusé sans la bonne maquette ni confirmation, sinon feuilles et PDF', async () => {
+  const pdf = slug => fetch(`http://127.0.0.1:${port}/api/projects/${slug}/archicad/dossier.pdf`);
+  const order = { action: 'dossier', fichier: 'Chantier', dossier: false };
+  assert.equal((await pdf('essai')).status, 404);
+  assert.equal((await call('autre', order)).status, 409);
+  for (const wrong of [{ fichier: 'Autre' }, { dossier: true }, { dossier: undefined }]) assert.equal((await call('essai', { ...order, ...wrong })).status, 409);
+  setState({ ...ready, envoi: { cabinet: 'archicam', planModifie: true } });
+  assert.match((await call('essai', order)).body.error, /a changé depuis/);
+  setState(ready);
+  assert.equal(fs.existsSync(path.join(bridge, 'dossiers.txt')), false);
+  const { status, body } = await call('essai', order);
+  assert.equal(status, 200);
+  assert.deepEqual(body, { ok: true, feuilles: 3, echelles: '1/100 pour les plans', pdf: true, alertes: [] });
+  assert.match(fs.readFileSync(path.join(bridge, 'dossiers.txt'), 'utf8'), /^essai --cabinet archicam --port \d+\n$/);
+  const file = await pdf('essai');
+  assert.equal(file.headers.get('content-type'), 'application/pdf');
+  assert.equal(await file.text(), '%PDF-essai');
+  assert.equal(readSheets(['[OK] Feuilles A3 : 3', '[ATTENTION] Pas de PDF.']).pdf, false);
 });
 
 test('Archicad fermé ou occupé : message utile, aucune action lancée', async () => {
