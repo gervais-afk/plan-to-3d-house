@@ -20,7 +20,7 @@ const near = (a, b, eps = 1e-6) => Math.abs(a - b) < eps;
 // ---------------------------------------------------------------------------------------------- escaliers
 const well = { level: 1, xMin: 0, xMax: 4, zMin: 0, zMax: 3 };
 
-for (const stairType of ['return', 'straight', 'quarter', 'winder', 'helical']) {
+for (const stairType of ['return', 'returnWinder', 'straight', 'quarter', 'winder', 'helical']) {
   for (const dir of ['-x', '+x', '-z', '+z']) {
     test(`Escalier ${stairType} ${dir} : 16 marches qui montent, toutes dans la trémie`, () => {
       const s = { ...well, stairType, dir, ...(dir.endsWith('z') ? { xMax: 3, zMax: 4 } : {}) };

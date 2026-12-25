@@ -6,6 +6,7 @@
  */
 const PlanBook = (() => {
   const LH = typeof LevelHeights !== 'undefined' ? LevelHeights : typeof require === 'function' ? require('./levelHeights.js') : null;
+  const Plans = typeof PlanGeometry !== 'undefined' ? PlanGeometry : typeof require === 'function' ? require('./planGeometry.js') : null;
   const W = 420, H = 297, M = 12, STRIP = 17;
   const C = {
     ink: '#1b2320', muted: '#5f6a63', paper: '#f4f2eb', rule: '#c9cbbf', dark: '#1d2620', sand: '#d8c7a0',
@@ -408,23 +409,28 @@ const PlanBook = (() => {
           doc.setDrawColor(C.ink).setLineWidth(0.18);
           [t, -t].forEach(a => doc.line(...P([x1 + nx * a, z1 + nz * a]), ...P([x2 + nx * a, z2 + nz * a])));
           doc.setDrawColor(C.glass).setLineWidth(0.3).line(...P([x1, z1]), ...P([x2, z2]));
-        } else if (op.type === 'door') {
-          const side = (op.side || 1) >= 0 ? 1 : -1, lw = e - s, [hx, hz, dir] = op.hinge === 'end' ? [x2, z2, -1] : [x1, z1, 1];
+        } else if (op.type === 'door' && op.fold) {
+          doc.setDrawColor(C.ink).setLineWidth(0.3);
+          Plans.foldLines(op).forEach(line => line.slice(1).forEach((q, i) => { const pt = ([u, v]) => { const [x, z] = at(op.at + u); return P([x + nx * v, z + nz * v]); }; doc.line(...pt(line[i]), ...pt(q)); }));
+        } else if (op.type === 'door') Plans.doorPanels({ ...op, at: (s + e) / 2, w: e - s }).forEach(leaf => {
+          const side = (leaf.side || 1) >= 0 ? 1 : -1, lw = leaf.w, end = leaf.hinge === 'end', [hx, hz] = at(leaf.at + (end ? lw : -lw) / 2), dir = end ? -1 : 1;
           doc.setDrawColor(C.ink).setLineWidth(0.3).line(...P([hx, hz]), ...P([hx + nx * side * lw, hz + nz * side * lw]));
           const tip = [hx + ux * dir * lw + nx * side * lw, hz + uz * dir * lw + nz * side * lw];
           swings.push([Math.min(X(hx), X(tip[0])), Math.min(Z(hz), Z(tip[1])), Math.max(X(hx), X(tip[0])), Math.max(Z(hz), Z(tip[1]))]);
           doc.setLineWidth(0.12);
           const pt = a => P([hx + (ux * dir * Math.cos(a) + nx * side * Math.sin(a)) * lw, hz + (uz * dir * Math.cos(a) + nz * side * Math.sin(a)) * lw]);
           for (let i = 0; i < 10; i++) doc.line(...pt(i * Math.PI / 20), ...pt((i + 1) * Math.PI / 20));
-        }
+        });
         last = Math.max(last, e);
       });
       if (last < length) solid(last, length);
     });
 
     (data.columns || []).filter(c => (Number(c.level) || 0) === level).forEach(c => {
-      const size = (Number(c.size) || 0.25) * k;
-      doc.setFillColor(C.ink).rect(X(c.x) - size / 2, Z(c.z) - size / 2, size, size, 'F');
+      Plans.columnParts(c).forEach(r => doc.setFillColor(C.ink).rect(X(r.x) - r.w * k / 2, Z(r.z) - r.d * k / 2, r.w * k, r.d * k, 'F'));
+    });
+    (data.steps || []).filter(s => (Number(s.level) || 0) === level).flatMap(Plans.stepTreads).forEach(t => {
+      doc.setDrawColor(C.ink).setLineWidth(0.13).rect(X(t.xMin), Z(t.zMin), (t.xMax - t.xMin) * k, (t.zMax - t.zMin) * k, 'S');
     });
     // Auvents et pergolas au-dessus du plan de coupe : tireté.
     const footprint = (b.xMax - b.xMin) * (b.zMax - b.zMin);

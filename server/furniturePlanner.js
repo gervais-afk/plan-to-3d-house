@@ -28,7 +28,7 @@ const ROOM_TYPES = [
   ['living', /\bsejours?\b|\bsalons?\b|\bliving\b|\bfamily\s+room\b/],
   ['terrace', /\bterrasses?\b|\bverandas?\b|\bpatio\b|\bloggia\b/],
   ['garage', /\bgarages?\b|\bparking\b|\bcarport\b/],
-  ['bedroom', /\bchambres?\b|\bch\b|\bsuite\b|\b(?:master\s+)?bedroom\b/],
+  ['bedroom', /\bchambres?\b|\bcham\b|\bch\b|\bsuite\b|\b(?:master\s+)?bedroom\b/],
 ];
 
 /** Types d'une pièce, dans l'ordre du nom : « Séjour / salle à manger » en a deux. */

@@ -276,6 +276,17 @@ const EditorDraw = (() => {
             // Porte : arc de débattement
             const dx = (w.to[0] - w.from[0]) / L, dz = (w.to[1] - w.from[1]) / L;
             const nx = -dz, nz = dx;
+            if (op.fold) {
+              ctx.strokeStyle = opSel ? '#d97706' : '#2b3440'; ctx.lineWidth = Math.max(2, k * 0.03);
+              PlanGeometry.foldLines(op).forEach(line => {
+                ctx.beginPath();
+                line.forEach(([u, v], i) => { const p = toScreen(w.from[0] + dx * (op.at + u) + nx * v, w.from[1] + dz * (op.at + u) + nz * v); i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); });
+                ctx.stroke();
+              });
+              return;
+            }
+            const opening = op;
+            PlanGeometry.doorPanels(opening).forEach(op => {
             const sgn = op.hinge === 'end' ? -1 : 1, side = op.side || 1;
             const hx = op.hinge === 'end' ? op.at + op.w / 2 : op.at - op.w / 2;
             const hX = w.from[0] + dx * hx, hZ = w.from[1] + dz * hx;
@@ -293,6 +304,7 @@ const EditorDraw = (() => {
             ctx.stroke();
             ctx.lineWidth = Math.max(2, k * 0.04);
             ctx.beginPath(); ctx.moveTo(hs.x, hs.y); ctx.lineTo(leaf.x, leaf.y); ctx.stroke();
+            });
           }
         });
         if (sel) {
@@ -307,9 +319,18 @@ const EditorDraw = (() => {
         const p = toScreen(c.x - c.base / 2, c.z - c.base / 2);
         ctx.fillStyle = '#e8e4dc';
         ctx.fillRect(p.x, p.y, c.base * k, c.base * k);
-        const q = toScreen(c.x - c.size / 2, c.z - c.size / 2);
         ctx.fillStyle = isSel('column', c) ? '#d97706' : '#22252a';
-        ctx.fillRect(q.x, q.y, c.size * k, c.size * k);
+        PlanGeometry.columnParts(c).forEach(r => {
+          const q = toScreen(r.x - r.w / 2, r.z - r.d / 2);
+          ctx.fillRect(q.x, q.y, r.w * k, r.d * k);
+        });
+      });
+
+      // Marches extérieures lues sur le plan
+      if (S.extras?.steps?.length) S.extras.steps.filter(s => (Number(s.level) || 0) === (S.activeLevel || 0)).flatMap(PlanGeometry.stepTreads).forEach(t => {
+        const q = toScreen(t.xMin, t.zMin);
+        ctx.strokeStyle = '#6b7280'; ctx.lineWidth = 1;
+        ctx.strokeRect(q.x, q.y, (t.xMax - t.xMin) * k, (t.zMax - t.zMin) * k);
       });
 
       if (S.showDims && k >= 18) drawWallDimensions();

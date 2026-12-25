@@ -334,7 +334,8 @@ class WalkController {
       const level = Math.max(0, Number(wall?.level) || 0);
       for (const opening of Array.isArray(wall?.openings) ? wall.openings : []) {
         if (opening?.type !== 'door') continue;
-        const pose = geometry.leafPose(wall, opening);
+        for (const panel of typeof PlanGeometry !== 'undefined' ? PlanGeometry.doorPanels(opening) : [opening]) {
+        const pose = geometry.leafPose(wall, panel);
         if (!pose) continue;
         colliders.push({
           x: pose.center.x, z: pose.center.z, w: pose.leafWidth, d: 0.06,
@@ -342,6 +343,7 @@ class WalkController {
           baseY: floorAt(level), topY: floorAt(level) + pose.height,
           source: opening
         });
+        }
       }
     }
     return colliders;

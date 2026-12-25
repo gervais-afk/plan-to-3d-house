@@ -26,12 +26,12 @@ const ScriptManifest = (() => {
         'smartAnnotations', 'realtimeCollaboration', 'versionComparison', 'sketchRecognition', 'variantGenerator',
         'codeCompliance', 'rplus1Checker']),
       // Modules PDF premium et livrables
-      ...js(['woodGrain', 'pdfIdentity', 'sheetClassifier', 'technicalDrawings', 'planBook', 'pdfVectorExtract', 'planHomography',
+      ...js(['woodGrain', 'pdfIdentity', 'sheetClassifier', 'technicalDrawings', 'planGeometry', 'planBook', 'planSymbols', 'pdfVectorExtract', 'planHomography',
         'clientBrochurePremium', 'aiPrompt', 'fidelityCheck', 'plateOverlay', 'deliverableGate', 'deliverableChecklist', 'aiEnhance',
         'apsGenerator', 'apdDossier', 'variantComparator']),
       // Vue 3D temps réel et mobilier
       'assets/vendor/three/three.min.js',
-      ...js(['furniture2d', 'doorGeometry', 'architectCopilot', 'planGraph', 'autoFurnish', 'editorLive3d', 'planGeometry', 'buildShowModel', 'buildShow', 'confirmDialog', 'editorGeometry', 'editorTour', 'editorDiagnostic', 'editorLoad', 'editorExport', 'editorSave', 'editorHistory', 'editorSpatial', 'editorDraw', 'editorPanelProject', 'editorPanelInspect', 'editorPanelLibrary', 'editorInput']),
+      ...js(['furniture2d', 'doorGeometry', 'architectCopilot', 'planGraph', 'autoFurnish', 'editorLive3d', 'buildShowModel', 'buildShow', 'confirmDialog', 'editorGeometry', 'editorTour', 'editorDiagnostic', 'editorLoad', 'editorExport', 'editorSave', 'editorHistory', 'editorSpatial', 'editorDraw', 'editorPanelProject', 'editorPanelInspect', 'editorPanelLibrary', 'editorInput']),
       // Éditeur puis ses extensions (elles s'appuient sur window.EditorAPI)
       ...js(['editor', 'planCleanup', 'aiTopology', 'planCorrection', 'planProposalReview', 'editorAI', 'editorEstimate', 'editorStudioTools',
         'editorAdvanced', 'editorArchicad', 'editorPremium'])

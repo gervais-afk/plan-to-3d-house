@@ -47,7 +47,7 @@ const EditorExport = (() => {
         walls: walls.map(w => ({ from: w.from, to: w.to, thick: w.thick, type: w.type, level: Number(w.level) || 0,
           openings: w.openings.slice().sort((a, b) => a.at - b.at).map(o => {
             const c = { type: o.type, level: Number(o.level === undefined ? w.level : o.level) || 0, at: r2(o.at), w: o.w, h: o.h, sill: o.sill || 0 };
-            if (o.type === 'door') { c.hinge = o.hinge || 'start'; c.side = o.side || 1; if (o.entry) c.entry = true; }
+            if (o.type === 'door') { c.hinge = o.hinge || 'start'; c.side = o.side || 1; if (o.entry) c.entry = true; if (o.fold) c.fold = true; else if (Number(o.leaves) === 2) c.leaves = 2; }
             return c;
           }) })),
         rooms: rooms.map(r => {

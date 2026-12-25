@@ -135,6 +135,18 @@ const PlanGeometry = (() => {
   const area = parts => parts.reduce((s, p) => s + signedArea(p.outer) + p.holes.reduce((h, l) => h + signedArea(l), 0), 0);
 
   /** Trémies qui percent le sol d'un niveau, en polygones. */
+  /** Sol du bas des escaliers dont la cage n'est couverte par aucune pièce de l'étage inférieur. */
+  function unnamedStairFloors(project) {
+    return (project.stairwells || []).filter(s => [s.xMin, s.xMax, s.zMin, s.zMax].every(Number.isFinite) && s.xMax > s.xMin && s.zMax > s.zMin).map((s, i) => {
+      const level = (Number(s.level) || 1) - 1, near = (project.rooms || []).filter(r => (Number(r.level) || 0) === level), x = (s.xMin + s.xMax) / 2, z = (s.zMin + s.zMax) / 2;
+      const covered = near.some(r => {
+        const p = roomPolygon(r).map(q => (Array.isArray(q) ? q : [q.x, q.z]));
+        return p.reduce((on, [xi, zi], k) => { const [xj, zj] = p[(k + 1) % p.length]; return (zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi ? !on : on; }, false);
+      });
+      return covered || !near.length ? null : { id: `sous-escalier-${i}`, name: 'Sous l’escalier', level, habitable: false, floorType: 'tiles', bounds: { xMin: s.xMin, xMax: s.xMax, zMin: s.zMin, zMax: s.zMax } };
+    }).filter(Boolean);
+  }
+
   const wellsAt = (stairwells, level) => (stairwells || [])
     .filter(s => (Number(s?.level) || 1) === level && [s.xMin, s.xMax, s.zMin, s.zMax].every(Number.isFinite) && s.xMax > s.xMin && s.zMax > s.zMin)
     .map(rectangle);
@@ -308,7 +320,34 @@ const PlanGeometry = (() => {
   }
   const covers = (parts, x, z) => parts.some(p => contains(p.outer, x, z) && !p.holes.some(h => contains(h, x, z)));
 
-  return { region, area, signedArea, contains, covers, roomPolygon, wellsAt, slabParts, wallPieces, wallSpans, wallSolids, spanFootprint };
+  /** Sections d'un poteau en plan : ses montants s'il est jumelé, sinon un carré. Une taille retouchée à la main l'emporte. */
+  function columnParts(c) {
+    const size = Number(c.size) || 0.25, parts = Array.isArray(c.parts) ? c.parts.filter(p => p.w > 0 && p.d > 0) : [];
+    const read = parts.length && Math.abs(Math.max(...parts.flatMap(p => [p.w, p.d])) - size) < 0.011;
+    return (read ? parts : [{ dx: 0, dz: 0, w: size, d: size }]).map(p => ({ x: c.x + (p.dx || 0), z: c.z + (p.dz || 0), w: p.w, d: p.d }));
+  }
+  /** Marches extérieures : une emprise [xMin, xMax, zMin, zMax] par marche, de la plus haute à la plus basse. */
+  function stepTreads(s) {
+    return Array.from({ length: Math.max(0, Number(s.count) || 0) }, (_, i) => {
+      const xs = [], zs = [];
+      for (const p of [s.from, s.to]) for (const k of [i, i + 1]) { xs.push(p[0] + s.out[0] * s.depth * k); zs.push(p[1] + s.out[1] * s.depth * k); }
+      return { xMin: Math.min(...xs), xMax: Math.max(...xs), zMin: Math.min(...zs), zMax: Math.max(...zs) };
+    });
+  }
+
+  /** Vantaux d'une porte, chacun comme une petite porte battante : deux pour une porte double, un paquet replié par montant pour une porte pliante. */
+  function doorPanels(op) {
+    if (!op.fold && Number(op.leaves) !== 2) return [op];
+    const w = op.fold ? op.w / 4 : op.w / 2, { fold, leaves, ...rest } = op;
+    return [{ ...rest, w, at: op.at - op.w / 2 + w / 2, hinge: 'start' }, { ...rest, w, at: op.at + op.w / 2 - w / 2, hinge: 'end' }];
+  }
+  /** Porte pliante en plan : deux lignes brisées [u, v], u le long du mur depuis le milieu de la baie, v du côté d'ouverture. */
+  function foldLines(op) {
+    const step = op.w / 8, up = op.w * 0.14 * ((Number(op.side) || 1) >= 0 ? 1 : -1), half = [0, 1, 2, 3].map(i => [-op.w / 2 + i * step, i % 2 ? up : 0]);
+    return [half, half.map(([u, v]) => [-u, v])];
+  }
+
+  return { doorPanels, foldLines, columnParts, stepTreads, region, area, signedArea, contains, covers, roomPolygon, wellsAt, unnamedStairFloors, slabParts, wallPieces, wallSpans, wallSolids, spanFootprint };
 })();
 
 if (typeof window !== 'undefined') window.PlanGeometry = PlanGeometry;

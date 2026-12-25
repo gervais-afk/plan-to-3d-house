@@ -1182,6 +1182,7 @@
       if (r.poly) r.poly = r.poly.map(q => [r2(q[0] + dx), r2(q[1] + dz)]);
     });
     allLevelItems('columns').forEach(c => { c.x = r2(c.x + dx); c.z = r2(c.z + dz); });
+    (S.extras?.steps || []).forEach(s => ['from', 'to'].forEach(k => { s[k] = [r2(s[k][0] + dx), r2(s[k][1] + dz)]; }));
     ['canopies', 'stairwells'].forEach(key => allLevelItems(key).forEach(c => { c.xMin = r2(c.xMin + dx); c.xMax = r2(c.xMax + dx); c.zMin = r2(c.zMin + dz); c.zMax = r2(c.zMax + dz); }));
     allLevelItems('furniture').forEach(f => {
       const untouched = typeof Furniture2D !== 'undefined' && Furniture2D.isUntouchedAuto?.(f);

@@ -73,8 +73,10 @@
             <button id="btn-annotations" type="button" title="Remarques épinglées 2D / 3D reliées au portail client">Annotations client (2D / 3D)</button>
             <button id="btn-estimate" type="button" title="Métré et estimation indicative en FCFA">Estimation FCFA</button>
             <hr data-archicad hidden>
-            <button id="btn-archicad-send" type="button" data-archicad hidden title="Construire la maison dans le fichier ouvert dans Archicad, sur cet ordinateur">Envoyer vers Archicad</button>
+            <button id="btn-archicad-draw" type="button" data-archicad hidden title="Construire et meubler la maison dans Archicad, puis créer les plans, coupes, façades et planches au style du cabinet">Dessiner dans Archicad</button>
+            <button id="btn-archicad-send" type="button" data-archicad hidden title="Construire la maison dans le fichier ouvert dans Archicad, sur cet ordinateur">Envoyer la maquette seule</button>
             <button id="btn-archicad-control" type="button" data-archicad hidden title="Chercher les défauts de la maquette ouverte dans Archicad et mesurer ses quantités">Contrôler la maquette</button>
+            <button id="btn-archicad-sheets" type="button" data-archicad hidden title="Créer dans Archicad le plan coté, les coupes, les façades et les feuilles A3, puis le PDF">Dossier de plans (Archicad)</button>
             <hr>
             <button id="btn-sublimate" type="button" title="Photoréaliser par IA (OpenRouter) les vues enregistrées dans la visite 3D"><svg class="i" aria-hidden="true"><use href="#i-sparkle"></use></svg> Sublimer avec l’IA</button>
             <button id="btn-advanced" type="button" title="Outils avancés : export BIM, analyse structurelle, bioclimatique…"><svg class="i" aria-hidden="true"><use href="#i-sparkle"></use></svg> Outils avancés</button>
@@ -467,6 +469,7 @@
     <h3 id="dlg-archicad-title">Archicad</h3>
     <p id="archicad-status" class="ed-note" role="status"></p>
     <div id="archicad-body" class="ed-archicad-body"></div>
+    <div id="archicad-style-row" class="ed-field" hidden><label for="archicad-style">Style des plans</label><select id="archicad-style"></select></div>
     <div id="archicad-cabinet-row" class="ed-field" hidden><label for="archicad-cabinet">Habitudes du cabinet</label><select id="archicad-cabinet"></select></div>
     <div class="ed-dialog-actions">
       <button id="archicad-close" type="button">Fermer</button>
@@ -844,7 +847,9 @@
   <script src="js/pdfIdentity.js"></script>
   <script src="js/sheetClassifier.js"></script>
   <script src="js/technicalDrawings.js"></script>
+  <script src="js/planGeometry.js"></script>
   <script src="js/planBook.js"></script>
+  <script src="js/planSymbols.js"></script>
   <script src="js/pdfVectorExtract.js"></script>
   <script src="js/planHomography.js"></script>
   <script src="js/clientBrochurePremium.js"></script>
@@ -864,7 +869,6 @@
   <script src="js/planGraph.js"></script>
   <script src="js/autoFurnish.js"></script>
   <script src="js/editorLive3d.js"></script>
-  <script src="js/planGeometry.js"></script>
   <script src="js/buildShowModel.js"></script>
   <script src="js/buildShow.js"></script>
   <script src="js/confirmDialog.js"></script>

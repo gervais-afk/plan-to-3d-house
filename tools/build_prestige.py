@@ -186,7 +186,7 @@ def build_synthesis_board(path, plan_images):
     box_x, box_y, box_w, box_h = W - 319, H - 91, 289, 48
     c.setFillColorRGB(*white); c.roundRect(box_x, box_y, box_w, box_h, 5, fill=1, stroke=0)
     c.setFillColorRGB(*ink); c.setFont('Sans', 7.5)
-    c.drawString(box_x + 10, box_y + 31, 'MAÎTRE D’ŒUVRE  M. SYLVAIN   ·   CONCEPTION  M. KOA')
+    c.drawString(box_x + 10, box_y + 31, 'CONCEPTION  M. KOA')
     c.setFillColorRGB(*muted); c.setFont('Sans', 7)
     c.drawString(box_x + 10, box_y + 18, 'Sources datées : septembre 2024  ·  échelle portée sur les plans d’origine')
     c.drawString(box_x + 10, box_y + 7, 'Nord : non repéré sur les extraits consultés — à confirmer')

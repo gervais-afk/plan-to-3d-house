@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { copyTree } = require('./helpers/copyTree.cjs');
-const { readSending, readControl } = require('../server/routes/archicad');
+const { readSending, readControl, readSheets, readDrawing } = require('../server/routes/archicad');
 
 const repo = path.join(__dirname, '..');
 let root, bridge, proc, port;
@@ -38,6 +38,19 @@ before(async () => {
 setTimeout(() => { console.log('  [OK] Murs créés      : 3 / 3\\n  [ÉCHEC] Portes percées  : 1 / 2\\n          -> mur trop court'); process.exitCode = 1; }, 400);`);
   tool('archicad-vers-ia.cjs', `fs.writeFileSync(at('livraison/controle/essai.json'), JSON.stringify({ elements_controles: 5, pieces_sans_acces: [{ nom: 'Bureau' }] }));
 fs.writeFileSync(at('ifc/essai.liens.json'), JSON.stringify({ metre: [{ article: 'MACONNERIE_AGGLO15', unite: 'm2', quantite: 12.5, elements: 3 }] }));`);
+  tool('dossier-architecture.cjs', `fs.appendFileSync(at('dossiers.txt'), process.argv.slice(2).join(' ') + '\\n');
+fs.mkdirSync(at('livraison/dossiers/essai'), { recursive: true }); fs.writeFileSync(at('livraison/dossiers/essai/essai-dossier-architecture.pdf'), '%PDF-essai');
+console.log('  [OK] Feuilles A3     : 3 (1/100 pour les plans)\\n  [OK] PDF             : x.pdf');`);
+  tool('de-zero.cjs', `fs.appendFileSync(at('dessins.txt'), process.argv.slice(2).join(' ') + '\\n');
+const say = (t, ms) => new Promise(r => { console.log(t); setTimeout(r, ms); });
+(async () => {
+  await say('\\n== Ancien dossier de plans (essai)\\n== Maquette dans Archicad\\n  [OK] Murs créés      : 3 / 3', 700);
+  if (fs.existsSync(at('panne.txt'))) { console.error('[ERREUR] Stylo manquant.'); process.exitCode = 1; return; }
+  await say('\\n== Meubles, escalier et sols\\n  [OK] Meubles         : 6/7\\n  [ATTENTION] Lit : refusé', 50);
+  await say('\\n== Plans, coupes, façades et PDF\\n  [OK] Feuilles A3     : 4 (1/100)\\n  [OK] PDF             : C:/x/essai-dossier-architecture.pdf', 50);
+  fs.mkdirSync(at('livraison/dossiers/essai'), { recursive: true }); fs.writeFileSync(at('livraison/dossiers/essai/essai-presentation.pdf'), '%PDF-planches');
+  await say('\\n== Planches de présentation\\n  [OK] PDF             : C:/x/essai-presentation.pdf', 0);
+})();`);
   setState(ready);
   port = await freePort();
   proc = spawn(process.execPath, ['serve.js'], { cwd: path.join(root, 'app'), stdio: ['ignore', 'pipe', 'inherit'],
@@ -82,6 +95,61 @@ test('Contrôle : refusé pour un autre projet, sinon constats et quantités en 
   assert.equal(status, 200);
   assert.deepEqual(body.constats, [{ texte: 'Pièce sans porte ni passage : Bureau.', murs: [], fois: 1 }]);
   assert.deepEqual(body.metre, [{ nom: 'Murs en agglos de 15', unite: 'm²', quantite: 12.5, elements: 3 }]);
+});
+
+test('Dossier de plans : refusé sans la bonne maquette ni confirmation, sinon feuilles et PDF', async () => {
+  const pdf = slug => fetch(`http://127.0.0.1:${port}/api/projects/${slug}/archicad/dossier.pdf`);
+  const order = { action: 'dossier', fichier: 'Chantier', dossier: false };
+  assert.equal((await pdf('essai')).status, 404);
+  assert.equal((await call('autre', order)).status, 409);
+  for (const wrong of [{ fichier: 'Autre' }, { dossier: true }, { dossier: undefined }]) assert.equal((await call('essai', { ...order, ...wrong })).status, 409);
+  setState({ ...ready, envoi: { cabinet: 'archicam', planModifie: true } });
+  assert.match((await call('essai', order)).body.error, /a changé depuis/);
+  setState(ready);
+  assert.equal(fs.existsSync(path.join(bridge, 'dossiers.txt')), false);
+  const { status, body } = await call('essai', order);
+  assert.equal(status, 200);
+  assert.deepEqual(body, { ok: true, feuilles: 3, echelles: '1/100 pour les plans', pdf: true, alertes: [] });
+  assert.match(fs.readFileSync(path.join(bridge, 'dossiers.txt'), 'utf8'), /^essai --cabinet archicam --port \d+\n$/);
+  const file = await pdf('essai');
+  assert.equal(file.headers.get('content-type'), 'application/pdf');
+  assert.equal(await file.text(), '%PDF-essai');
+  assert.equal(readSheets(['[OK] Feuilles A3 : 3', '[ATTENTION] Pas de PDF.']).pdf, false);
+});
+
+test('Dessin complet : confirmé, suivi étape par étape, seul dans Archicad, puis bilan et deux PDF', async () => {
+  const styled = { ...ready, aRemplacer: ['essai'], styles: [{ slug: 'mon-cabinet', nom: 'Mon cabinet' }] };
+  setState(styled);
+  const url = part => `http://127.0.0.1:${port}/api/projects/essai/archicad/${part}`, progress = async () => (await fetch(url('avancement'))).json();
+  const finished = async () => { for (;;) { const p = await progress(); if (!p.enCours) return p; await new Promise(r => { setTimeout(r, 60); }); } };
+  const order = { action: 'dessiner', fichier: 'Chantier', elementsDuPont: 5, aRemplacer: ['essai'], style: 'mon-cabinet' }, log = path.join(bridge, 'dessins.txt');
+  assert.equal((await progress()).enCours, false);
+  for (const wrong of [{ fichier: 'Autre' }, { elementsDuPont: 4 }, { aRemplacer: [] }, { aRemplacer: undefined }]) assert.equal((await call('essai', { ...order, ...wrong })).status, 409);
+  assert.equal((await call('essai', { ...order, style: '../x' })).status, 422);
+  setState({ ...styled, bibliotheque: false });
+  assert.match((await call('essai', order)).body.error, /bibliothèque d’objets/);
+  assert.match((await call('essai')).body.empeche, /nouveau projet Archicad/);
+  setState({ ...styled, bibliotheque: true });
+  assert.equal(fs.existsSync(log), false, 'rien n’est lancé sans confirmation exacte');
+
+  const started = await call('essai', order);
+  assert.equal(started.status, 202);
+  assert.equal(started.body.enCours, true);
+  assert.equal((await call('essai', { action: 'envoyer', fichier: 'Chantier', elementsDuPont: 5 })).status, 409, 'Archicad reste réservé au dessin');
+  let seen = 0; for (let i = 0; i < 40 && !seen; i++) { seen = (await progress()).etape; if (!seen) await new Promise(r => { setTimeout(r, 30); }); }
+  assert.equal(seen, 1, 'le retrait des anciennes feuilles ne compte pas comme une étape');
+  const done = await finished();
+  assert.equal(done.etape, 4);
+  assert.deepEqual([done.resultat.refuses, done.resultat.feuilles, done.resultat.dossier, done.resultat.presentation], [1, 4, true, true]);
+  assert.match(fs.readFileSync(log, 'utf8'), /^essai --cabinet archicam --style mon-cabinet --port \d+\n$/);
+  assert.equal(await (await fetch(url('presentation.pdf'))).text(), '%PDF-planches');
+
+  fs.writeFileSync(path.join(bridge, 'panne.txt'), '');
+  assert.equal((await call('essai', { ...order, style: '' })).status, 202);
+  assert.equal((await finished()).erreur, 'Le dessin s’est arrêté à l’étape « Maquette » : Stylo manquant.');
+  assert.equal((await call('essai')).status, 200, 'Archicad est de nouveau libre après une panne');
+  assert.equal(readDrawing([]).dossier, false);
+  setState(ready);
 });
 
 test('Archicad fermé ou occupé : message utile, aucune action lancée', async () => {

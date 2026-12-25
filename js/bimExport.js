@@ -172,7 +172,7 @@ const BIMExport = (() => {
         boxShape(0, 0, size, size, Number(c.h) || H.wall(levelOf(c)))},$)`));
     });
 
-    const STAIR_ENUM = { straight: '.STRAIGHT_RUN_STAIR.', return: '.HALF_TURN_STAIR.', quarter: '.QUARTER_TURN_STAIR.', winder: '.QUARTER_WINDING_STAIR.', helical: '.SPIRAL_STAIR.' };
+    const STAIR_ENUM = { straight: '.STRAIGHT_RUN_STAIR.', return: '.HALF_TURN_STAIR.', returnWinder: '.HALF_WINDING_STAIR.', quarter: '.QUARTER_TURN_STAIR.', winder: '.QUARTER_WINDING_STAIR.', helical: '.SPIRAL_STAIR.' };
     const HA = typeof HouseAuto !== 'undefined' ? HouseAuto : null;
     stairwells.forEach((s, i) => {
       if (!s || ![s.xMin, s.xMax, s.zMin, s.zMax].every(Number.isFinite) || s.xMax <= s.xMin || s.zMax <= s.zMin) return;
