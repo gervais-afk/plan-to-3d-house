@@ -1,0 +1,113 @@
+{
+  "archicadVersion": "30 (build 3001, INT)",
+  "tapirVersion": "3.1.0",
+  "verifiedAt": "2026-12-23",
+  "favorites": {
+    "Wall": [
+      "Structural Wall",
+      "Generic Exterior Wall",
+      "Generic Interior Wall",
+      "Partition Wall",
+      "Wall - Basic Reinforced Concrete"
+    ],
+    "Slab": [
+      "Ceiling",
+      "Slab - Basic Reinforced Concrete",
+      "Generic Slab",
+      "Structural Slab"
+    ],
+    "Roof": [
+      "Flat Roof",
+      "Generic Roof",
+      "Pitch Roof - Metal",
+      "Pitch Roof - Tiles"
+    ],
+    "Door": [
+      "Double Entrance Door",
+      "Entrance Door",
+      "Generic Door",
+      "Internal Door",
+      "Pocket Door",
+      "Sliding Door",
+      "Garage Door",
+      "Revolving Door"
+    ],
+    "Window": [
+      "Bay Window",
+      "European Tilt-Turn Window",
+      "Fixed 3 Pane Window",
+      "Generic Window",
+      "Sliding Window",
+      "Terrace Door"
+    ]
+  },
+  "semanticMapping": {
+    "mur_exterieur": {
+      "archicadFavorite": "Generic Exterior Wall",
+      "ifcClass": "IfcWall",
+      "layer": "ARC-Murs-Ext",
+      "isExternal": true,
+      "loadBearing": true
+    },
+    "cloison": {
+      "archicadFavorite": "Generic Interior Wall",
+      "ifcClass": "IfcWall",
+      "layer": "ARC-Cloisons",
+      "isExternal": false,
+      "loadBearing": false
+    },
+    "porte_entree": {
+      "archicadFavorite": "Entrance Door",
+      "ifcClass": "IfcDoor",
+      "layer": "ARC-Menuiseries"
+    },
+    "porte_interieure": {
+      "archicadFavorite": "Internal Door",
+      "ifcClass": "IfcDoor",
+      "layer": "ARC-Menuiseries"
+    },
+    "fenetre_courante": {
+      "archicadFavorite": "European Tilt-Turn Window",
+      "ifcClass": "IfcWindow",
+      "layer": "ARC-Menuiseries"
+    },
+    "baie_vitree": {
+      "archicadFavorite": "Sliding Window",
+      "ifcClass": "IfcWindow",
+      "layer": "ARC-Menuiseries"
+    },
+    "dalle_interieure": {
+      "archicadFavorite": "Generic Slab",
+      "ifcClass": "IfcSlab",
+      "layer": "ARC-Dalles-Finition"
+    },
+    "dalle_porteuse": {
+      "archicadFavorite": "Slab - Basic Reinforced Concrete",
+      "ifcClass": "IfcSlab",
+      "layer": "STR-Dalles",
+      "loadBearing": true
+    },
+    "toiture_4_pentes": {
+      "note": "CreateRoofs n'accepte pas favoriteName sur Tapir 3.1.0 ; donner la pente dans levels[].levelAngle en radians (22° = 0.383972), jamais dans angle, et le débord dans eavesOverhang avec le contour exact des murs.",
+      "ifcClass": "IfcRoof",
+      "layer": "ARC-Toiture"
+    },
+    "zone_piece": {
+      "ifcClass": "IfcSpace",
+      "layer": "ARC-Zones"
+    }
+  },
+  "customPropertySets": {
+    "Pset_Custom": {
+      "source": "Template_ArchiCam_AI.tpl / Proprietes_IA.xml",
+      "coverage": "311 éléments (IfcWall, IfcColumn, IfcBeam, IfcSlab, IfcDoor, IfcStair, IfcRailing)",
+      "properties": {
+        "Code_Article": "Code DQE / mercuriale (ex. 'SOUB-FON-20')",
+        "Lot": "Lot travaux (ex. '01_Gros_Oeuvre')",
+        "Phase": "Phase projet (ex. '01_ESQ')",
+        "Statut": "Statut élément (ex. '01_Nouveau')",
+        "Cout_Unitaire": "Prix unitaire FCFA (actuellement 0.0 à hydrater depuis CostEstimate / mercuriale cabinet)"
+      }
+    }
+  }
+}

@@ -60,11 +60,11 @@ Menu **Exporter & Livrables** :
 | **Contrôler la maquette** | relit la maquette ouverte dans Archicad, sans la modifier : éléments en double ou qui se recouvrent, éléments sans appui, écarts de volume à l’export IFC, pièces sans accès, éléments sans article, et quantités mesurées par Archicad. |
 | **Dossier de plans** | crée dans Archicad le plan coté, deux coupes, quatre façades et les feuilles A3 avec cartouche, puis le PDF. Relancer remplace le dossier précédent, après confirmation. Les cotes du plan sont accrochées aux murs, portes, fenêtres et poteaux ; les hauteurs des coupes, les noms et les surfaces des pièces ne suivent pas une retouche. |
 
-Conditions : l’atelier et Archicad tournent sur le **même ordinateur**, Archicad est ouvert sur un projet avec l’extension **Tapir**, et le dossier du pont (`ArchiCam-BIM-Bridge`, hors de ce dépôt) est à côté de celui de l’atelier. Sinon les boutons restent masqués ou la fenêtre dit quoi faire.
+Conditions : l’atelier et Archicad tournent sur le **même ordinateur**, Archicad est ouvert sur un projet avec l’extension **Tapir**, et le dossier `pont-archicad/` est présent. Sinon les boutons restent masqués ou la fenêtre dit quoi faire.
 
 | Variable | Rôle | Défaut |
 |---|---|---|
-| `ARCHICAM_PONT_ARCHICAD` | dossier du pont | `../ArchiCam-BIM-Bridge` |
+| `ARCHICAM_PONT_ARCHICAD` | dossier du pont | `pont-archicad` |
 | `ARCHICAD_PORT` | port local d’Archicad | `19723` |
 
 Garde-fous (`server/routes/archicad.js`) : une seule action à la fois ; requêtes de ce poste uniquement, et de l’architecte seul si le portail privé est actif ; envoi refusé si le fichier ouvert a changé depuis la confirmation ; contrôle et dossier refusés si Archicad contient un autre projet ; dossier refusé si le plan a changé depuis l’envoi, ou si le fichier ouvert a changé depuis la confirmation ; avertissement si le plan a changé depuis le dernier envoi. Le contrôle porte sur la géométrie : il ne dimensionne rien et ne remplace ni l’architecte ni l’ingénieur.

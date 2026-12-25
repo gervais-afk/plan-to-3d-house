@@ -1,0 +1,628 @@
+{
+  "@context": {
+    "bot": "https://w3id.org/bot#",
+    "ifc": "https://standards.buildingsmart.org/IFC/DEV/IFC4/ADD2_TC1/OWL#",
+    "ac": "https://archicam-ai.com/ontology#",
+    "rdfs": "http://www.w3.org/2000/01/rdf-schema#"
+  },
+  "@id": "ac:ArchiCamOntology",
+  "@type": "ac:DomainOntology",
+  "rdfs:label": "Ontologie métier ArchiCam Studio (Génie Civil Cameroun / CEMAC)",
+  "version": "1.2",
+  "sourceOfTruth": {
+    "pricing": "js/costEstimate.js",
+    "ifcRules": "archicad_kb/archicam_rules.ids",
+    "tapirSchema": "archicad_kb/tapir_schema.md",
+    "archicadFavorites": "archicad_kb/layers_and_materials.json",
+    "articles": "../../Archi Cam AI/archi-cameroun-ai/data/mercuriale-reference.json",
+    "cabinets": "cabinets/*.json"
+  },
+  "classes": [
+    {
+      "@id": "ac:MurPorteurAgglo20",
+      "rdfs:subClassOf": [
+        "ifc:IfcWall",
+        "bot:Element"
+      ],
+      "discipline": "STR",
+      "layer": "STR-Voiles",
+      "archicadFavorite": "Generic Exterior Wall",
+      "defaultThicknessM": 0.2,
+      "loadBearing": true,
+      "isExternal": true,
+      "dqeCode": null,
+      "lot": "01_Gros_Oeuvre",
+      "unit": "m2",
+      "note": "Aucun article « mur en agglos de 20 en élévation » dans la mercuriale (SOUB-FON-20 désigne un soubassement)."
+    },
+    {
+      "@id": "ac:MurExterieurAgglo15",
+      "rdfs:subClassOf": [
+        "ifc:IfcWall",
+        "bot:Element"
+      ],
+      "discipline": "ARC",
+      "layer": "ARC-Murs-Ext",
+      "archicadFavorite": "Generic Exterior Wall",
+      "defaultThicknessM": 0.15,
+      "isExternal": true,
+      "dqeCode": "MACONNERIE_AGGLO15",
+      "lot": "01_Gros_Oeuvre",
+      "unit": "m2"
+    },
+    {
+      "@id": "ac:CloisonAgglo15",
+      "rdfs:subClassOf": [
+        "ifc:IfcWall",
+        "bot:Element"
+      ],
+      "discipline": "ARC",
+      "layer": "ARC-Cloisons",
+      "archicadFavorite": "Generic Interior Wall",
+      "defaultThicknessM": 0.15,
+      "loadBearing": false,
+      "isExternal": false,
+      "dqeCode": "MACONNERIE_AGGLO15",
+      "lot": "01_Gros_Oeuvre",
+      "unit": "m2"
+    },
+    {
+      "@id": "ac:PoteauBA",
+      "rdfs:subClassOf": [
+        "ifc:IfcColumn",
+        "bot:Element"
+      ],
+      "discipline": "STR",
+      "layer": "STR-Poteaux",
+      "defaultSectionM": [
+        0.2,
+        0.2
+      ],
+      "loadBearing": true,
+      "dqeCode": "BETON_ARME",
+      "lot": "01_Gros_Oeuvre",
+      "unit": "m3"
+    },
+    {
+      "@id": "ac:PoutreBA",
+      "rdfs:subClassOf": [
+        "ifc:IfcBeam",
+        "bot:Element"
+      ],
+      "discipline": "STR",
+      "layer": "STR-Poutres",
+      "defaultSectionM": [
+        0.2,
+        0.4
+      ],
+      "loadBearing": true,
+      "dqeCode": "BETON_ARME",
+      "lot": "01_Gros_Oeuvre",
+      "unit": "m3"
+    },
+    {
+      "@id": "ac:DalleBA",
+      "rdfs:subClassOf": [
+        "ifc:IfcSlab",
+        "bot:Element"
+      ],
+      "discipline": "STR",
+      "layer": "STR-Dalles",
+      "archicadFavorite": "Slab - Basic Reinforced Concrete",
+      "defaultThicknessM": 0.2,
+      "loadBearing": true,
+      "dqeCode": "BETON_ARME",
+      "lot": "01_Gros_Oeuvre",
+      "unit": "m3"
+    },
+    {
+      "@id": "ac:Dallage",
+      "rdfs:subClassOf": [
+        "ac:DalleBA"
+      ],
+      "discipline": "STR",
+      "layer": "STR-Dalles",
+      "dqeCode": "DALLAGE_BETON",
+      "lot": "01_Gros_Oeuvre",
+      "unit": "m2"
+    },
+    {
+      "@id": "ac:PlancherHourdis",
+      "rdfs:subClassOf": [
+        "ac:DalleBA"
+      ],
+      "discipline": "STR",
+      "layer": "STR-Dalles",
+      "dqeCode": "PLANCHER_HOURDIS",
+      "lot": "01_Gros_Oeuvre",
+      "unit": "m2"
+    },
+    {
+      "@id": "ac:ToitureAluzinc",
+      "rdfs:subClassOf": [
+        "ifc:IfcRoof",
+        "bot:Element"
+      ],
+      "discipline": "ARC",
+      "layer": "ARC-Toiture",
+      "defaultSlopeDeg": 22,
+      "defaultOverhangM": 0.65,
+      "dqeCode": "COUVERTURE_BAC_ALU",
+      "lot": "02_Charpente_Couverture",
+      "unit": "m2"
+    },
+    {
+      "@id": "ac:Porte",
+      "rdfs:subClassOf": [
+        "ifc:IfcDoor",
+        "bot:Element"
+      ],
+      "discipline": "ARC",
+      "layer": "ARC-Menuiseries",
+      "archicadFavorite": "Internal Door",
+      "dqeCode": "PORTE_INTERIEURE",
+      "lot": "05_Menuiseries_Interieures",
+      "unit": "u",
+      "rdfs:label": "Porte intérieure"
+    },
+    {
+      "@id": "ac:PassageLibre",
+      "rdfs:label": "Passage libre sans porte",
+      "rdfs:subClassOf": [
+        "ifc:IfcDoor",
+        "bot:Element"
+      ],
+      "discipline": "ARC",
+      "layer": "ARC-Menuiseries",
+      "dqeCode": null,
+      "lot": "01_Gros_Oeuvre",
+      "unit": "u",
+      "horsMetre": true,
+      "note": "Trou dans un mur : rien à acheter, donc absent du métré."
+    },
+    {
+      "@id": "ac:PorteExterieure",
+      "rdfs:subClassOf": [
+        "ifc:IfcDoor",
+        "bot:Element"
+      ],
+      "discipline": "ARC",
+      "layer": "ARC-Menuiseries",
+      "archicadFavorite": "Entrance Door",
+      "dqeCode": null,
+      "lot": "04_Menuiseries_Exterieures",
+      "unit": "u",
+      "note": "Pas d'article « porte extérieure » dans la mercuriale."
+    },
+    {
+      "@id": "ac:Fenetre",
+      "rdfs:subClassOf": [
+        "ifc:IfcWindow",
+        "bot:Element"
+      ],
+      "discipline": "ARC",
+      "layer": "ARC-Menuiseries",
+      "archicadFavorite": "Sliding Window",
+      "dqeCode": "FENETRE_ALUMINIUM",
+      "lot": "04_Menuiseries_Exterieures",
+      "unit": "u"
+    },
+    {
+      "@id": "ac:PieceHabitable",
+      "rdfs:subClassOf": [
+        "ifc:IfcSpace",
+        "bot:Space"
+      ],
+      "discipline": "ARC",
+      "layer": "ARC-Zones"
+    },
+    {
+      "@id": "ac:Sejour",
+      "rdfs:label": "Séjour",
+      "rdfs:subClassOf": [
+        "ac:PieceHabitable"
+      ],
+      "discipline": "ARC",
+      "layer": "ARC-Zones"
+    },
+    {
+      "@id": "ac:SalleAManger",
+      "rdfs:label": "Salle à manger",
+      "rdfs:subClassOf": [
+        "ac:PieceHabitable"
+      ],
+      "discipline": "ARC",
+      "layer": "ARC-Zones"
+    },
+    {
+      "@id": "ac:Chambre",
+      "rdfs:label": "Chambre",
+      "rdfs:subClassOf": [
+        "ac:PieceHabitable"
+      ],
+      "discipline": "ARC",
+      "layer": "ARC-Zones"
+    },
+    {
+      "@id": "ac:Bureau",
+      "rdfs:label": "Bureau",
+      "rdfs:subClassOf": [
+        "ac:PieceHabitable"
+      ],
+      "discipline": "ARC",
+      "layer": "ARC-Zones"
+    },
+    {
+      "@id": "ac:PieceDeService",
+      "rdfs:label": "Pièce de service",
+      "rdfs:subClassOf": [
+        "ifc:IfcSpace",
+        "bot:Space"
+      ],
+      "discipline": "ARC",
+      "layer": "ARC-Zones"
+    },
+    {
+      "@id": "ac:Cuisine",
+      "rdfs:label": "Cuisine",
+      "rdfs:subClassOf": [
+        "ac:PieceDeService"
+      ],
+      "discipline": "ARC",
+      "layer": "ARC-Zones"
+    },
+    {
+      "@id": "ac:PieceEau",
+      "rdfs:label": "Pièce d'eau",
+      "rdfs:subClassOf": [
+        "ac:PieceDeService"
+      ],
+      "discipline": "ARC",
+      "layer": "ARC-Zones"
+    },
+    {
+      "@id": "ac:Circulation",
+      "rdfs:label": "Circulation",
+      "rdfs:subClassOf": [
+        "ac:PieceDeService"
+      ],
+      "discipline": "ARC",
+      "layer": "ARC-Zones"
+    },
+    {
+      "@id": "ac:Escalier",
+      "rdfs:label": "Escalier",
+      "rdfs:subClassOf": [
+        "ac:PieceDeService"
+      ],
+      "discipline": "ARC",
+      "layer": "ARC-Zones"
+    },
+    {
+      "@id": "ac:Rangement",
+      "rdfs:label": "Rangement",
+      "rdfs:subClassOf": [
+        "ac:PieceDeService"
+      ],
+      "discipline": "ARC",
+      "layer": "ARC-Zones"
+    },
+    {
+      "@id": "ac:Garage",
+      "rdfs:label": "Garage",
+      "rdfs:subClassOf": [
+        "ac:PieceDeService"
+      ],
+      "discipline": "ARC",
+      "layer": "ARC-Zones"
+    },
+    {
+      "@id": "ac:EspaceExterieur",
+      "rdfs:label": "Espace extérieur couvert ou non",
+      "rdfs:subClassOf": [
+        "ifc:IfcSpace",
+        "bot:Space"
+      ],
+      "discipline": "ARC",
+      "layer": "ARC-Zones"
+    },
+    {
+      "@id": "ac:PointElectrique",
+      "rdfs:label": "Prise ou luminaire",
+      "rdfs:subClassOf": [
+        "ifc:IfcFlowTerminal",
+        "bot:Element"
+      ],
+      "discipline": "MEP",
+      "layer": "ELE-Appareils",
+      "dqeCode": "POINT_ELECTRIQUE",
+      "lot": "10_Electricite",
+      "unit": "u",
+      "generatedByBridge": false
+    },
+    {
+      "@id": "ac:TableauElectrique",
+      "rdfs:label": "Tableau électrique",
+      "rdfs:subClassOf": [
+        "ifc:IfcElectricDistributionBoard",
+        "bot:Element"
+      ],
+      "discipline": "MEP",
+      "layer": "ELE-Appareils",
+      "dqeCode": "TABLEAU_ELECTRIQUE",
+      "lot": "10_Electricite",
+      "unit": "u",
+      "generatedByBridge": false
+    },
+    {
+      "@id": "ac:PointEau",
+      "rdfs:label": "Arrivée d'eau",
+      "rdfs:subClassOf": [
+        "ifc:IfcFlowTerminal",
+        "bot:Element"
+      ],
+      "discipline": "MEP",
+      "layer": "PLO-Alimentation",
+      "dqeCode": "POINT_EAU",
+      "lot": "09_Plomberie_Sanitaire",
+      "unit": "u",
+      "generatedByBridge": false
+    },
+    {
+      "@id": "ac:EvacuationEau",
+      "rdfs:label": "Évacuation",
+      "rdfs:subClassOf": [
+        "ifc:IfcFlowSegment",
+        "bot:Element"
+      ],
+      "discipline": "MEP",
+      "layer": "PLO-Evacuation",
+      "dqeCode": "EVACUATION_EAU",
+      "lot": "09_Plomberie_Sanitaire",
+      "unit": "u",
+      "generatedByBridge": false
+    },
+    {
+      "@id": "ac:AppareilSanitaire",
+      "rdfs:label": "Appareil sanitaire",
+      "rdfs:subClassOf": [
+        "ifc:IfcSanitaryTerminal",
+        "bot:Element"
+      ],
+      "discipline": "MEP",
+      "layer": "PLO-Appareils",
+      "dqeCode": "APPAREIL_SANITAIRE",
+      "lot": "09_Plomberie_Sanitaire",
+      "unit": "u",
+      "generatedByBridge": false
+    }
+  ],
+  "relations": [
+    {
+      "from": "bot:Site",
+      "predicate": "bot:hasBuilding",
+      "to": "bot:Building"
+    },
+    {
+      "from": "bot:Building",
+      "predicate": "bot:hasStorey",
+      "to": "bot:Storey"
+    },
+    {
+      "from": "bot:Storey",
+      "predicate": "bot:containsElement",
+      "to": "bot:Element",
+      "ifc": "IfcRelContainedInSpatialStructure"
+    },
+    {
+      "from": "bot:Storey",
+      "predicate": "bot:hasSpace",
+      "to": "bot:Space",
+      "ifc": "IfcRelAggregates"
+    },
+    {
+      "from": "ifc:IfcWall",
+      "predicate": "ac:voidedBy",
+      "to": "ifc:IfcOpeningElement",
+      "ifc": "IfcRelVoidsElement"
+    },
+    {
+      "from": "ifc:IfcOpeningElement",
+      "predicate": "ac:filledBy",
+      "to": "ifc:IfcWindow|ifc:IfcDoor",
+      "ifc": "IfcRelFillsElement"
+    },
+    {
+      "from": "bot:Element",
+      "predicate": "ac:hasDQEItem",
+      "to": "ac:DQEItem",
+      "via": "Pset_Custom.Code_Article"
+    },
+    {
+      "from": "ac:DQEItem",
+      "predicate": "ac:hasUnitPriceXAF",
+      "to": "xsd:decimal",
+      "via": "js/costEstimate.js"
+    }
+  ],
+  "inferenceRules": [
+    {
+      "id": "R0_CLASSE_DECLAREE",
+      "if": "propriété Classe_Ontologie renseignée par le pont",
+      "then": {
+        "class": "valeur de Classe_Ontologie"
+      },
+      "note": "Toujours prioritaire sur les règles de déduction."
+    },
+    {
+      "id": "R1_MUR_PORTEUR",
+      "if": "entity == 'IfcWall' and (LoadBearing == true or thickness >= 0.20)",
+      "then": {
+        "class": "ac:MurPorteurAgglo20",
+        "discipline": "STR"
+      }
+    },
+    {
+      "id": "R2_CLOISON",
+      "if": "entity == 'IfcWall' and thickness < 0.20 and LoadBearing != true",
+      "then": {
+        "class": "ac:CloisonAgglo15",
+        "discipline": "ARC",
+        "dqeCode": "MACONNERIE_AGGLO15"
+      }
+    },
+    {
+      "id": "R3_FENETRE_MAL_TYPEE",
+      "if": "entity == 'IfcDoor' and Name matches '^Fen[-_]'",
+      "then": {
+        "flag": "RETYPE_TO_IFCWINDOW",
+        "targetClass": "ac:Fenetre"
+      }
+    },
+    {
+      "id": "R4_PRIX_MANQUANT",
+      "if": "Pset_Custom.Cout_Unitaire in (None, 0, 0.0)",
+      "then": {
+        "flag": "NEEDS_HYDRATION_FROM_MERCURIALE",
+        "source": "js/costEstimate.js"
+      }
+    },
+    {
+      "id": "R5_CONFIANCE_FAIBLE",
+      "if": "detection_confidence < 0.60",
+      "then": {
+        "flag": "ROUTE_TO_HUMAN_REVIEW"
+      }
+    }
+  ],
+  "lots": [
+    "00_Installation_Terrassement",
+    "01_Gros_Oeuvre",
+    "02_Charpente_Couverture",
+    "03_Etancheite",
+    "04_Menuiseries_Exterieures",
+    "05_Menuiseries_Interieures",
+    "06_Platrerie_Faux_Plafonds",
+    "07_Revetements_Sols_Murs",
+    "08_Peinture",
+    "09_Plomberie_Sanitaire",
+    "10_Electricite",
+    "11_Climatisation_Ventilation",
+    "12_VRD"
+  ],
+  "phases": [
+    "01_ESQ",
+    "02_APS",
+    "03_APD",
+    "04_PRO",
+    "05_EXE"
+  ],
+  "statuts": [
+    "01_Nouveau",
+    "02_Existant",
+    "03_A_Demolir",
+    "04_Modifie"
+  ],
+  "articles": {
+    "BETON_PROPRETE": [
+      "IfcSlab",
+      "IfcFooting"
+    ],
+    "BETON_ARME": [
+      "IfcColumn",
+      "IfcBeam",
+      "IfcFooting",
+      "IfcSlab"
+    ],
+    "SOUBASSEMENT_AGGLO20": [
+      "IfcWall"
+    ],
+    "DALLAGE_BETON": [
+      "IfcSlab"
+    ],
+    "PLANCHER_HOURDIS": [
+      "IfcSlab"
+    ],
+    "ESCALIER_BETON": [
+      "IfcStair"
+    ],
+    "MACONNERIE_AGGLO15": [
+      "IfcWall"
+    ],
+    "ENDUIT_CIMENT": [
+      "IfcCovering"
+    ],
+    "CHARPENTE_BOIS": [
+      "IfcMember",
+      "IfcBeam"
+    ],
+    "COUVERTURE_BAC_ALU": [
+      "IfcRoof",
+      "IfcCovering"
+    ],
+    "FAUX_PLAFOND": [
+      "IfcCovering"
+    ],
+    "CARRELAGE_GRAND_FORMAT": [
+      "IfcCovering"
+    ],
+    "CARRELAGE_EXTERIEUR": [
+      "IfcCovering"
+    ],
+    "PLINTHE_PVC": [
+      "IfcCovering"
+    ],
+    "PEINTURE_MUR": [
+      "IfcCovering"
+    ],
+    "PORTE_INTERIEURE": [
+      "IfcDoor"
+    ],
+    "FENETRE_ALUMINIUM": [
+      "IfcWindow"
+    ],
+    "POINT_ELECTRIQUE": [
+      "IfcFlowTerminal",
+      "IfcLightFixture",
+      "IfcOutlet"
+    ],
+    "TABLEAU_ELECTRIQUE": [
+      "IfcElectricDistributionBoard"
+    ],
+    "POINT_EAU": [
+      "IfcFlowTerminal"
+    ],
+    "EVACUATION_EAU": [
+      "IfcPipeSegment",
+      "IfcWasteTerminal"
+    ],
+    "APPAREIL_SANITAIRE": [
+      "IfcSanitaryTerminal"
+    ]
+  },
+  "vocabulaire": {
+    "b.a.": "béton armé",
+    "ba": "béton armé",
+    "parpaing": "agglos creux",
+    "agglo": "agglos creux",
+    "béton maigre": "béton de propreté",
+    "plancher": "plancher corps creux",
+    "hourdis": "corps creux",
+    "dallage": "dallage béton",
+    "fondation": "semelles soubassement",
+    "soubassement": "soubassement",
+    "panne": "charpente bois pannes",
+    "chevron": "charpente bois",
+    "tôle": "couverture bac aluminium",
+    "lampe": "luminaire",
+    "lavabo": "appareil sanitaire",
+    "wc": "appareil sanitaire"
+  },
+  "prioriteStructure": [
+    "IfcFooting",
+    "IfcColumn",
+    "IfcWall",
+    "IfcBeam",
+    "IfcSlab"
+  ]
+}

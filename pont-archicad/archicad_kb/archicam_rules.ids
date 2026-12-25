@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ids:ids xmlns:ids="http://standards.buildingsmart.org/IDS"
+         xmlns:xs="http://www.w3.org/2001/XMLSchema"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://standards.buildingsmart.org/IDS http://standards.buildingsmart.org/IDS/1.0/ids.xsd">
+  <ids:info>
+    <ids:title>ArchiCam Studio — Contrat qualité OpenBIM (Cameroun / CEMAC)</ids:title>
+    <ids:copyright>ArchiCam Studio</ids:copyright>
+    <ids:version>1.0</ids:version>
+    <ids:description>Vérifie la présence des propriétés DQE (Pset_Custom), des fenêtres correctement typées (IfcWindow), des espaces (IfcSpace) et de la contenance spatiale par étage avant chiffrage FCFA.</ids:description>
+    <ids:date>2026-12-24</ids:date>
+  </ids:info>
+  <ids:specifications>
+    <ids:specification name="Murs — Pset_Custom DQE obligatoire" ifcVersion="IFC4">
+      <ids:applicability minOccurs="1" maxOccurs="unbounded">
+        <ids:entity><ids:name><ids:simpleValue>IFCWALL</ids:simpleValue></ids:name></ids:entity>
+      </ids:applicability>
+      <ids:requirements>
+        <ids:partOf relation="IFCRELCONTAINEDINSPATIALSTRUCTURE" cardinality="required">
+          <ids:entity><ids:name><ids:simpleValue>IFCBUILDINGSTOREY</ids:simpleValue></ids:name></ids:entity>
+        </ids:partOf>
+        <ids:property cardinality="required">
+          <ids:propertySet><ids:simpleValue>Pset_Custom</ids:simpleValue></ids:propertySet>
+          <ids:baseName><ids:simpleValue>Code_Article</ids:simpleValue></ids:baseName>
+        </ids:property>
+        <ids:property cardinality="required">
+          <ids:propertySet><ids:simpleValue>Pset_Custom</ids:simpleValue></ids:propertySet>
+          <ids:baseName><ids:simpleValue>Lot</ids:simpleValue></ids:baseName>
+        </ids:property>
+        <ids:property cardinality="required">
+          <ids:propertySet><ids:simpleValue>Pset_Custom</ids:simpleValue></ids:propertySet>
+          <ids:baseName><ids:simpleValue>Cout_Unitaire</ids:simpleValue></ids:baseName>
+        </ids:property>
+      </ids:requirements>
+    </ids:specification>
+
+    <ids:specification name="Poteaux, poutres et dalles — Lot et Code_Article obligatoires" ifcVersion="IFC4">
+      <ids:applicability minOccurs="0" maxOccurs="unbounded">
+        <ids:entity>
+          <ids:name>
+            <xs:restriction base="xs:string">
+              <xs:enumeration value="IFCCOLUMN"/>
+              <xs:enumeration value="IFCBEAM"/>
+              <xs:enumeration value="IFCSLAB"/>
+            </xs:restriction>
+          </ids:name>
+        </ids:entity>
+      </ids:applicability>
+      <ids:requirements>
+        <ids:partOf relation="IFCRELCONTAINEDINSPATIALSTRUCTURE" cardinality="required">
+          <ids:entity><ids:name><ids:simpleValue>IFCBUILDINGSTOREY</ids:simpleValue></ids:name></ids:entity>
+        </ids:partOf>
+        <ids:property cardinality="required">
+          <ids:propertySet><ids:simpleValue>Pset_Custom</ids:simpleValue></ids:propertySet>
+          <ids:baseName><ids:simpleValue>Code_Article</ids:simpleValue></ids:baseName>
+        </ids:property>
+        <ids:property cardinality="required">
+          <ids:propertySet><ids:simpleValue>Pset_Custom</ids:simpleValue></ids:propertySet>
+          <ids:baseName><ids:simpleValue>Lot</ids:simpleValue></ids:baseName>
+        </ids:property>
+      </ids:requirements>
+    </ids:specification>
+
+    <ids:specification name="Fenêtres correctement typées (pas en IfcDoor)" ifcVersion="IFC4">
+      <ids:applicability minOccurs="0" maxOccurs="unbounded">
+        <ids:entity><ids:name><ids:simpleValue>IFCDOOR</ids:simpleValue></ids:name></ids:entity>
+      </ids:applicability>
+      <ids:requirements>
+        <ids:attribute cardinality="required">
+          <ids:name><ids:simpleValue>Name</ids:simpleValue></ids:name>
+          <ids:value>
+            <xs:restriction base="xs:string">
+              <xs:pattern value="(?!^Fen[-_]).*"/>
+            </xs:restriction>
+          </ids:value>
+        </ids:attribute>
+      </ids:requirements>
+    </ids:specification>
+
+    <ids:specification name="Absence de proxies non classifiés" ifcVersion="IFC4">
+      <ids:applicability minOccurs="0" maxOccurs="0">
+        <ids:entity><ids:name><ids:simpleValue>IFCBUILDINGELEMENTPROXY</ids:simpleValue></ids:name></ids:entity>
+      </ids:applicability>
+      <ids:requirements/>
+    </ids:specification>
+  </ids:specifications>
+</ids:ids>

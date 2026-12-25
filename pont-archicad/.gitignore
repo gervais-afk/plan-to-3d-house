@@ -1,0 +1,14 @@
+# État propre à ce poste (éléments créés dans Archicad, derniers envois)
+.creations.json
+.envois.json
+.dossiers.json
+.meubles.json
+.presentations.json
+# Résultats refaits par « Contrôler la maquette », et maquettes : jamais publiés, ce dépôt est public
+livraison/
+ifc/
+# Style de dessin relevé dans les fichiers d'un cabinet (tools/lire-style.cjs)
+cabinets/styles/
+# Démonstration filmée propre à ce poste
+tools/demo-toiture-record.cjs
+__pycache__/

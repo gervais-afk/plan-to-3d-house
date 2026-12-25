@@ -45,7 +45,7 @@ jobs:
         run: node tools/sync-scripts.cjs --check
 
       - name: Tests
-        run: node --test tests/*.test.cjs
+        run: node --test tests/*.test.cjs pont-archicad/tests/*.test.cjs
         shell: bash
 
       - name: Vérification complète (pages, liens, PDF réels)

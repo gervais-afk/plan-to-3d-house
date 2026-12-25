@@ -29,6 +29,8 @@ before(async () => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'archicam-http-'));
   for (const dir of ['server', 'js']) copyTree(path.join(repo, dir), path.join(root, dir));
   for (const file of ['serve.js', 'index.html', 'studio.html']) fs.copyFileSync(path.join(repo, file), path.join(root, file));
+  fs.mkdirSync(path.join(root, 'pont-archicad', 'ifc'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'pont-archicad', 'ifc', 'maison.ifc'), 'maquette privée');
   fs.mkdirSync(path.join(root, 'projects', 'essai'), { recursive: true });
   fs.writeFileSync(path.join(root, 'projects', 'essai', 'project.json'), JSON.stringify({ meta: { name: 'Essai', client: 'Mme X' }, estimate: { perM2: 1 }, walls: [] }));
   port = await new Promise(resolve => { const s = http.createServer().listen(0, '127.0.0.1', () => { const free = s.address().port; s.close(() => resolve(free)); }); });
@@ -104,7 +106,7 @@ test('project.json reste filtré et jamais conservé, même compressé', async (
 });
 
 test('Le code du serveur reste inaccessible, quelle que soit la casse', async () => {
-  for (const url of ['/serve.js', '/server/context.js', '/SERVE.js', '/Server/context.js', '/.env', '/openrouter.key']) {
+  for (const url of ['/serve.js', '/server/context.js', '/SERVE.js', '/Server/context.js', '/pont-archicad/ifc/maison.ifc', '/Pont-Archicad/ifc/maison.ifc', '/.env', '/openrouter.key']) {
     assert.equal((await request(url)).status, 404, url);
   }
 });
