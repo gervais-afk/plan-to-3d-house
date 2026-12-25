@@ -1768,6 +1768,11 @@ button:disabled { opacity: .6; cursor: default; }
 .ed-archicad [hidden], [data-archicad][hidden] { display: none; }
 .ed-archicad-body p { margin: 0 0 8px; font-size: 13px; line-height: 1.5; }
 .ed-archicad-list { margin: 0 0 10px; padding-left: 18px; font-size: 13px; line-height: 1.6; }
+.ed-archicad-steps { list-style: none; padding-left: 0; }
+.ed-archicad-steps li::before { content: '○'; display: inline-block; width: 22px; }
+.ed-archicad-steps .is-done::before { content: '✓'; }
+.ed-archicad-steps .is-now { font-weight: 600; }
+.ed-archicad-steps .is-now::before { content: '▸'; }
 .ed-archicad-see { padding: 1px 8px; font-size: 12px; }
 .ed-archicad-table { width: 100%; margin: 10px 0; border-collapse: collapse; font-size: 13px; }
 .ed-archicad-table caption { padding-bottom: 6px; text-align: left; font-weight: 600; }

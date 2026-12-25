@@ -103,6 +103,11 @@ function buildSynthesizedPlan(program, aiHints = null) {
   const xSplit = round2(W * 0.52); // Zone jour à gauche, zone nuit à droite
   const zDaySplit = round2(D * 0.62); // Séjour devant, cuisine/service derrière
 
+  // R+1 : escalier en U dans l'angle de la cuisine, contre la cloison centrale ; il débouche sur un palier à l'étage.
+  const STAIR_W = 2.1, STAIR_D = 2.9;
+  const xStair = round2(xSplit - STAIR_W);
+  const xKitchen = isR1 ? xStair : xSplit; // largeur de cuisine laissée libre au fond
+
   const walls = [];
   const rooms = [];
   const furniture = [];
@@ -131,7 +136,7 @@ function buildSynthesizedPlan(program, aiHints = null) {
   walls.push({
     from: [0, 0], to: [W, 0], thick: 0.25, type: 'ext', level: 0,
     openings: [
-      { type: 'window', at: round2(xSplit * 0.48), w: round2(clamp(xSplit * 0.36, 1.4, 2.4)), h: 1.35, sill: 0.95, level: 0 },
+      { type: 'window', at: round2(xKitchen * 0.48), w: round2(clamp(xKitchen * 0.36, 1.4, 2.4)), h: 1.35, sill: 0.95, level: 0 },
       { type: 'window', at: round2(xSplit + (W - xSplit) * 0.56), w: round2(clamp((W - xSplit) * 0.36, 1.3, 2.2)), h: 1.35, sill: 0.95, level: 0 }
     ]
   });
@@ -154,7 +159,7 @@ function buildSynthesizedPlan(program, aiHints = null) {
   walls.push({
     from: [xSplit, 0], to: [xSplit, D], thick: 0.15, type: 'int', level: 0,
     openings: [
-      { type: 'open', at: round2(D * 0.55), w: 1.35, h: 2.2, level: 0 }
+      { type: 'open', at: round2(isR1 ? D * 0.81 : D * 0.55), w: 1.35, h: 2.2, level: 0 }
     ]
   });
 
@@ -221,28 +226,31 @@ function buildSynthesizedPlan(program, aiHints = null) {
   furniture.push(
     { id: 'f-sofa', kind: 'sofa', label: 'Canapé', level: 0, x: cx(rSejour), z: round2(cz(rSejour) - 0.3), w: 2.2, d: 0.9, h: 0.85, rotY: 0, dims: 'local' },
     { id: 'f-table', kind: 'table', label: 'Table séjour', level: 0, x: cx(rSejour), z: round2(cz(rSejour) + 0.85), w: 1.5, d: 0.85, h: 0.75, rotY: 0, dims: 'local' },
-    { id: 'f-kitchen', kind: 'counter', label: 'Plan cuisine', level: 0, x: cx(rCuisine), z: round2(rCuisine.bounds.zMin + 0.55), w: round2(clamp(xSplit - 1.2, 1.8, 3.2)), d: 0.65, h: 0.9, rotY: 0, dims: 'local' },
+    { id: 'f-kitchen', kind: 'counter', label: 'Plan cuisine', level: 0, x: round2(xKitchen / 2), z: round2(rCuisine.bounds.zMin + 0.55), w: round2(clamp(xKitchen - 1.2, 1.8, 3.2)), d: 0.65, h: 0.9, rotY: 0, dims: 'local' },
     { id: 'f-bed1', kind: 'bed', label: 'Lit double', level: 0, x: cx(rCh1), z: cz(rCh1), w: 1.8, d: 2.0, h: 0.55, rotY: 0, dims: 'local' },
     { id: 'f-bed2', kind: 'bed', label: 'Lit', level: 0, x: cx(rCh2), z: cz(rCh2), w: 1.4, d: 1.9, h: 0.55, rotY: 0, dims: 'local' }
   );
 
   // --- ÉTAGE R+1 SI PROGRAMME R+1 ---
   if (isR1) {
-    const zR1Split = round2(D * 0.5);
+    const zR1Split = round2(Math.max(D * 0.5, STAIR_D + 1.2)); // palier d'au moins 1,20 m devant l'escalier
+    const zLanding = round2((STAIR_D + zR1Split) / 2);
     walls.push(
-      { from: [0, 0], to: [W, 0], thick: 0.25, type: 'ext', level: 1, openings: [{ type: 'window', at: round2(W * 0.28), w: 1.6, h: 1.35, sill: 0.95, level: 1 }, { type: 'window', at: round2(W * 0.74), w: 1.6, h: 1.35, sill: 0.95, level: 1 }] },
+      { from: [0, 0], to: [W, 0], thick: 0.25, type: 'ext', level: 1, openings: [{ type: 'window', at: round2(xStair * 0.5), w: 1.6, h: 1.35, sill: 0.95, level: 1 }, { type: 'window', at: round2(W * 0.74), w: 1.6, h: 1.35, sill: 0.95, level: 1 }] },
       { from: [0, D], to: [W, D], thick: 0.25, type: 'ext', level: 1, openings: [{ type: 'bay', at: round2(W * 0.3), w: 2.2, h: 2.1, sill: 0.05, level: 1 }, { type: 'window', at: round2(W * 0.72), w: 1.6, h: 1.35, sill: 0.95, level: 1 }] },
-      { from: [0, 0], to: [0, D], thick: 0.25, type: 'ext', level: 1, openings: [{ type: 'window', at: round2(D * 0.5), w: 1.4, h: 1.35, sill: 0.95, level: 1 }] },
-      { from: [W, 0], to: [W, D], thick: 0.25, type: 'ext', level: 1, openings: [{ type: 'window', at: round2(D * 0.5), w: 1.4, h: 1.35, sill: 0.95, level: 1 }] },
-      { from: [xSplit, 0], to: [xSplit, D], thick: 0.15, type: 'int', level: 1, openings: [{ type: 'door', at: round2(D * 0.25), w: 0.9, h: 2.05, level: 1 }, { type: 'door', at: round2(D * 0.75), w: 0.9, h: 2.05, level: 1 }] },
-      { from: [0, zR1Split], to: [xSplit, zR1Split], thick: 0.15, type: 'int', level: 1, openings: [{ type: 'door', at: round2(xSplit * 0.75), w: 0.9, h: 2.05, level: 1 }] },
+      { from: [0, 0], to: [0, D], thick: 0.25, type: 'ext', level: 1, openings: [{ type: 'window', at: round2(zR1Split * 0.5), w: 1.4, h: 1.35, sill: 0.95, level: 1 }] },
+      { from: [W, 0], to: [W, D], thick: 0.25, type: 'ext', level: 1, openings: [{ type: 'window', at: round2(zR1Split * 0.5), w: 1.4, h: 1.35, sill: 0.95, level: 1 }] },
+      { from: [xSplit, 0], to: [xSplit, D], thick: 0.15, type: 'int', level: 1, openings: [{ type: 'door', at: zLanding, w: 0.9, h: 2.05, level: 1 }, { type: 'door', at: round2((zR1Split + D) / 2), w: 0.9, h: 2.05, level: 1 }] },
+      { from: [0, zR1Split], to: [xSplit, zR1Split], thick: 0.15, type: 'int', level: 1, openings: [{ type: 'door', at: round2(xStair + STAIR_W / 2), w: 0.9, h: 2.05, level: 1 }] },
+      { from: [xStair, 0], to: [xStair, zR1Split], thick: 0.15, type: 'int', level: 1, openings: [{ type: 'door', at: zLanding, w: 0.9, h: 2.05, level: 1 }] },
       { from: [xSplit, zR1Split], to: [W, zR1Split], thick: 0.15, type: 'int', level: 1, openings: [] }
     );
     const rMaster = addRoom('suite-r1', 'Suite parentale R+1', 0, xSplit, zR1Split, D, 'parquet', true, 1, 'Suite lumineuse avec vue dégagée.');
-    addRoom('chambre-3', 'Chambre 3', 0, xSplit, 0, zR1Split, 'parquet', true, 1, 'Chambre d’étage.');
+    addRoom('chambre-3', 'Chambre 3', 0, xStair, 0, zR1Split, 'parquet', true, 1, 'Chambre d’étage.');
+    addRoom('palier-r1', 'Palier', xStair, xSplit, 0, zR1Split, 'tile', true, 1, 'Arrivée de l’escalier et distribution de l’étage.');
     addRoom('chambre-4', bedrooms >= 4 ? 'Chambre 4' : 'Salon privé / Bureau', xSplit, W, zR1Split, D, 'parquet', true, 1, 'Espace polyvalent à l’étage.');
     addRoom('sdb-r1', 'Salle de bain R+1', xSplit, W, 0, zR1Split, 'tile', true, 1, 'Salle de bain familiale.');
-    stairwells.push({ id: 'stair-1', level: 1, bounds: { xMin: round2(xSplit - 1.1), xMax: round2(xSplit), zMin: round2(zR1Split - 1.4), zMax: round2(zR1Split + 1.4) } });
+    stairwells.push({ id: 'stair-1', level: 1, name: 'Trémie d’escalier', xMin: xStair, xMax: xSplit, zMin: 0, zMax: STAIR_D });
     furniture.push({ id: 'f-bed-r1', kind: 'bed', label: 'Lit suite R+1', level: 1, x: cx(rMaster), z: cz(rMaster), w: 2.0, d: 2.0, h: 0.55, rotY: 0, dims: 'local' });
   }
 

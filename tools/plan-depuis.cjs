@@ -20,16 +20,23 @@ async function fromPdf(file, pageNumber = 1) {
   const pdfjs = require('../assets/vendor/pdf.min.js');
   pdfjs.GlobalWorkerOptions.workerSrc = path.join(ROOT, 'assets/vendor/pdf.worker.min.js');
   const pdf = await pdfjs.getDocument({ data: new Uint8Array(fs.readFileSync(file)), verbosity: 0 }).promise;
-  const read = await PdfVectorExtract.extractFromPdfPage(await pdf.getPage(pageNumber), { ops: pdfjs.OPS });
+  const page = await pdf.getPage(pageNumber);
+  // Un plan de structure lu comme un plan d'étage donnerait de fausses cloisons (longrines, poutres).
+  const sheet = require('../js/sheetClassifier.js').classify({ text: (await page.getTextContent()).items.map(t => t.str).join('\n'), fileName: path.basename(file) });
+  if (['fondation', 'coffrage', 'ferraillage'].includes(sheet.type) && sheet.confidence === 'title') throw new Error(`Cette page est un plan de ${sheet.type}, pas un plan d’étage.${sheet.type === 'ferraillage' ? '' : ' Lisez-la avec : node tools/lire-structure.cjs plan.pdf'}`);
+  const read = await PdfVectorExtract.extractFromPdfPage(page, { ops: pdfjs.OPS });
   if (!read.walls?.length) throw new Error('Aucun mur lisible : ce PDF est sans doute une image. Ouvrez-le dans l’éditeur, « Lecture IA ».');
-  const project = { config: { wallHeight: 2.8, floorHeight: 3 }, levels: [], walls: [], rooms: [], columns: [], stairwells: [], canopies: [], furniture: [] };
+  const project = { config: { wallHeight: 2.8, floorHeight: 3 }, levels: [], walls: [], rooms: [], columns: [], stairwells: [], steps: [], canopies: [], furniture: [] };
   const toVerify = [];
   let originOffset;
   for (const { level, result } of PdfVectorExtract.splitFloors(read)) {
     const { out } = EditorAI.vectorToProposal(result, { level, originOffset });
     originOffset ||= out.originOffset;
-    for (const r of out.rooms) while (project.rooms.some(o => o.id === r.id)) r.id += `-n${level}`;
-    for (const key of ['walls', 'rooms', 'columns', 'stairwells']) project[key].push(...out[key]);
+    for (const r of out.rooms) while (project.rooms.some(o => o.id === r.id)) {
+      const old = r.id; r.id += `-n${level}`;
+      for (const f of out.furniture) if (f.room === old) f.room = r.id;
+    }
+    for (const key of ['walls', 'rooms', 'columns', 'stairwells', 'steps', 'furniture']) project[key].push(...(out[key] || []));
     if (level === 0 && out.detectedWallHeight) Object.assign(project.config, { wallHeight: out.detectedWallHeight, floorHeight: Math.max(3, out.detectedWallHeight + 0.2) });
     project.levels.push({ id: level, name: level ? `Étage ${level}` : 'RDC', elevation: +(level * project.config.floorHeight).toFixed(2) });
     toVerify.push(...result.toVerify.filter(v => ['floors', 'scale', 'area'].includes(v.kind)).map(v => v.reason));
@@ -39,6 +46,8 @@ async function fromPdf(file, pageNumber = 1) {
 
 async function fromText(brief) {
   const { project } = await require('../server/aiDesignEngine.js').generatePlanFromBrief(brief, { rootDir: ROOT });
+  project.furniture = []; // mobilier schématique du générateur : les règles de l'éditeur meublent toutes les pièces
+  project.levels = [...new Set(project.rooms.map(r => r.level || 0))].sort((a, b) => a - b).map(id => ({ id, name: id ? `Étage ${id}` : 'RDC', elevation: +(id * project.config.floorHeight).toFixed(2) }));
   return { project, toVerify: ['Plan composé à partir d’une description : surfaces et distribution à valider par l’architecte.'] };
 }
 
@@ -46,6 +55,8 @@ async function fromText(brief) {
 function furnish(project) {
   const { computeSmartRoomFurniture } = require('../server/routes/ai.js');
   const empty = [];
+  // Un plan déjà meublé par l'architecte est gardé tel quel : une pièce qu'il laisse vide reste vide.
+  if (project.furniture.filter(f => f.source === 'pdf-vector').length >= 5) return project.rooms.filter(r => !project.furniture.some(f => f.room === r.id)).map(r => r.name);
   for (const room of project.rooms) {
     if (project.furniture.some(f => f.room === room.id)) continue;
     const items = computeSmartRoomFurniture(room, project.walls, project.furniture, project);

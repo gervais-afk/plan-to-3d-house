@@ -298,7 +298,12 @@
     levelWalls.forEach(w => {
       const dx = (w.to[0] - w.from[0]) / w.length, dz = (w.to[1] - w.from[1]) / w.length;
       const nx = -dz, nz = dx;
-      w.openings.filter(op => op.type === 'door').forEach(op => {
+      w.openings.filter(op => op.type === 'door' && op.fold).forEach(op => PlanGeometry.foldLines(op).forEach(line => {
+        g.strokeStyle = '#2b2a28'; g.lineWidth = L(0.035); g.beginPath();
+        line.forEach(([u, v], i) => { const x = X(w.from[0] + dx * (op.at + u) + nx * v), z = Z(w.from[1] + dz * (op.at + u) + nz * v); i ? g.lineTo(x, z) : g.moveTo(x, z); });
+        g.stroke();
+      }));
+      w.openings.filter(op => op.type === 'door' && !op.fold).flatMap(PlanGeometry.doorPanels).forEach(op => {
         const sgn = op.hinge === 'end' ? -1 : 1, side = op.side || 1;
         const hx = op.hinge === 'end' ? op.at + op.w / 2 : op.at - op.w / 2;
         const hX = w.from[0] + dx * hx, hZ = w.from[1] + dz * hx;
@@ -321,8 +326,10 @@
       shadowOn(0.15, 0.1, 0.5);
       g.fillStyle = '#e8e4dc'; g.fillRect(X(col.x - col.base / 2), Z(col.z - col.base / 2), L(col.base), L(col.base));
       shadowOff();
-      g.fillStyle = '#2b2a28'; g.fillRect(X(col.x - col.size / 2), Z(col.z - col.size / 2), L(col.size), L(col.size));
+      g.fillStyle = '#2b2a28'; PlanGeometry.columnParts(col).forEach(r => g.fillRect(X(r.x - r.w / 2), Z(r.z - r.d / 2), L(r.w), L(r.d)));
     });
+    g.strokeStyle = '#2b2a28'; g.lineWidth = 2;
+    if (H.steps?.length) H.steps.filter(onLevel).flatMap(PlanGeometry.stepTreads).forEach(t => g.strokeRect(X(t.xMin), Z(t.zMin), L(t.xMax - t.xMin), L(t.zMax - t.zMin)));
 
     // Pergola (lames) et projection de l'auvent (tirets)
     levelCanopies.forEach(cn => {

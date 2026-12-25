@@ -548,7 +548,7 @@ Rules:
           }
           const base = o.type === 'window'
             ? { type: 'window', at: r2(o.at || 0), w: r2(o.w || 1.2), h: r2(o.h || 1.25), sill: r2(o.sill ?? 0.95) }
-            : { type: 'door', at: r2(o.at || 0), w: r2(o.w || 0.85), h: r2(o.h || 2.1), sill: 0, hinge: o.hinge || 'start', side: o.side || 1 };
+            : { type: 'door', at: r2(o.at || 0), w: r2(o.w || 0.85), h: r2(o.h || 2.1), sill: 0, hinge: o.hinge || 'start', side: o.side || 1, ...(o.fold ? { fold: true } : o.leaves === 2 ? { leaves: 2 } : {}) };
           return base;
         });
         return {
@@ -610,7 +610,7 @@ Rules:
           z: shiftZ((item.coords.from[1] + item.coords.to[1]) / 2)
         };
       }
-      const kindMap = { scale: 'échelle', segment: 'mur', curve: 'ouverture', opening: 'ouverture', text: 'texte', area: 'surface', coherence: 'cohérence', zone: 'pièce' };
+      const kindMap = { scale: 'échelle', segment: 'mur', curve: 'ouverture', opening: 'ouverture', text: 'texte', furniture: 'meuble', area: 'surface', coherence: 'cohérence', zone: 'pièce' };
       toVerify.push({
         type: kindMap[item.kind] || String(item.kind || 'élément'),
         label: item.kind === 'scale' ? 'Échelle du PDF' : (kindMap[item.kind] || 'Élément vectoriel'),
@@ -631,6 +631,7 @@ Rules:
         size: r2(c.size || 0.25),
         base: r2(c.base || ((c.size || 0.25) + 0.06)),
         capital: r2(c.capital || ((c.size || 0.25) + 0.06)),
+        ...(Array.isArray(c.parts) && c.parts.length ? { parts: c.parts } : {}),
         level,
         source: 'pdf-vector'
       }));
@@ -638,16 +639,30 @@ Rules:
     // L'escalier dessiné sur un étage est l'arrivée de la volée qui monte du niveau inférieur : c'est sa trémie.
     const stairwells = level === 0 ? [] : (Array.isArray(vectorResult?.stairs) ? vectorResult.stairs : []).map(s => ({
       name: 'Trémie d’escalier', level, xMin: shiftX(s.xMin), xMax: shiftX(s.xMax), zMin: shiftZ(s.zMin), zMax: shiftZ(s.zMax),
-      steps: s.steps, path: s.path.map(p => [shiftX(p[0]), shiftZ(p[1])]), source: 'pdf-vector'
+      steps: s.steps, ...(s.stairType ? { stairType: s.stairType, dir: s.dir, ...(s.mirror ? { mirror: true } : {}) } : {}), path: s.path.map(p => [shiftX(p[0]), shiftZ(p[1])]), source: 'pdf-vector'
     }));
+
+    // Marches extérieures : bord du sol fini, sens de la descente, nombre et profondeur.
+    const steps = (Array.isArray(vectorResult?.steps) ? vectorResult.steps : []).map(s => ({ level, from: [shiftX(s.from[0]), shiftZ(s.from[1])], to: [shiftX(s.to[0]), shiftZ(s.to[1])], out: s.out, count: s.count, depth: s.depth, source: 'pdf-vector' }));
+
+    // Mobilier dessiné sur le plan, rattaché à la pièce où il se trouve.
+    const furniture = (Array.isArray(vectorResult?.furniture) ? vectorResult.furniture : []).map(f => {
+      const x = shiftX(f.x), z = shiftZ(f.z), at = (Array.isArray(vectorResult?.rooms) ? rooms : []).find(r => {
+        let c = false;
+        for (let i = 0, j = r.poly.length - 1; i < r.poly.length; j = i++) { const [a, b] = r.poly[i], [d, e] = r.poly[j]; if ((b > z) !== (e > z) && x < (d - a) * (z - b) / (e - b) + a) c = !c; }
+        return c;
+      });
+      return { ...f, x, z, level, ...(at ? { room: at.id } : {}) };
+    });
 
     const out = {
       walls,
       rooms,
       columns,
       stairwells,
+      ...(steps.length ? { steps } : {}),
       ...(Number.isFinite(vectorResult?.detectedWallHeight) ? { detectedWallHeight: r2(vectorResult.detectedWallHeight) } : {}),
-      furniture: [],
+      furniture,
       entrySet: false,
       mappedOpenings,
       source: 'pdf-vector',
@@ -916,6 +931,12 @@ Rules:
     S.p.rooms.push(...out.rooms);
     S.p.columns.push(...out.columns);
     S.p.furniture.push(...out.furniture);
+    // Marches extérieures : gardées avec les abords ; celles du même étage sont remplacées.
+    if (out.steps?.length) {
+      const level = out.steps[0].level;
+      S.extras = { ...S.extras, steps: [...(S.extras?.steps || []).filter(s => (Number(s.level) || 0) !== level), ...out.steps] };
+      S.keepExtras = true;
+    }
     if (out.stairwells?.length && Array.isArray(S.p.stairwells)) S.p.stairwells.splice(0, S.p.stairwells.length, ...out.stairwells);
     // Hauteur sous plafond lue sur le plan d'architecte (« hsp: 2,80 m ») : celle du rez-de-chaussée devient
     // la référence du projet, celle d'un étage est enregistrée pour ce niveau seulement.
@@ -971,7 +992,7 @@ Rules:
     const blockNote = pendingSession && !pendingSession.canApply()
       ? ` · ${pendingSession.getBlockingPending().length} anomalie(s) bloquante(s) à traiter`
       : '';
-    $('ai-status').textContent = `Extraction vectorielle PDF (hors ligne, 0,00 $) : ${out.walls.length} murs, ${out.mappedOpenings} ouvertures, ${out.rooms.length} pièces${verifyNote}${blockNote}. Rien n’est encore appliqué.`;
+    $('ai-status').textContent = `Extraction vectorielle PDF (hors ligne, 0,00 $) : ${out.walls.length} murs, ${out.mappedOpenings} ouvertures, ${out.rooms.length} pièces${out.furniture?.length ? `, ${out.furniture.length} meubles` : ''}${verifyNote}${blockNote}. Rien n’est encore appliqué.`;
     return { out, assessment };
   }
   api.openVectorProposalReview = openVectorProposalReview;

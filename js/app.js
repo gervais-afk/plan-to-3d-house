@@ -3093,7 +3093,7 @@ window.startProjectViewer = () => {
     setMode('walk'); walkController.clearMovement();
     climb = {elapsed:0,lastStep:-1};
     stairsButton.dataset.progress='0.00';
-    guidedAnnouncement.textContent=`Montée vers l’étage : ${houseScene.stairSteps} marches${{ return: ', deux volées et un palier', quarter: ', quart tournant avec palier', winder: ', quart tournant balancé', helical: ' en hélice autour du poteau', straight: ' d’une seule volée' }[houseScene.stairType] || ''}.`;
+    guidedAnnouncement.textContent=`Montée vers l’étage : ${houseScene.stairSteps} marches${{ return: ', deux volées et un palier', returnWinder: ', deux volées et des marches tournantes', quarter: ', quart tournant avec palier', winder: ', quart tournant balancé', helical: ' en hélice autour du poteau', straight: ' d’une seule volée' }[houseScene.stairType] || ''}.`;
   };
   function advanceStair(dt) {
     const pts=houseScene.stairPath, end=pts.length-1;

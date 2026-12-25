@@ -126,7 +126,8 @@ const HouseAuto = (() => {
   // ESCALIERS — une seule géométrie pour la 3D (scene.js), la visite libre (walkController.js),
   // le parcours guidé et l'éditeur. La trémie est dessinée sur l'étage `s.level`.
   //   s.stairType : 'return' (deux volées et palier, défaut) | 'straight' (une volée) | 'quarter' (quart tournant
-  //                 avec palier) | 'winder' (quart tournant balancé : 3 marches dansantes) | 'helical' (hélicoïdal)
+  //                 avec palier) | 'returnWinder' (deux volées et marches tournantes, sans palier) | 'winder' (quart tournant balancé : 3 marches dansantes) | 'helical' (hélicoïdal)
+  //   s.mirror    : la première volée passe de l'autre côté ; s.steps : nombre de marches lu sur le plan (returnWinder)
   //   s.dir       : sens de montée de la première volée : '-x' (défaut historique), '+x', '-z', '+z'
   // Repère local : u = sens de montée de la 1re volée, v = travers. 16 contremarches jusqu'à 3,04 m entre
   // niveaux ; au-delà, assez pour rester à 19 cm de haut, tant que la trémie laisse des marches praticables.
@@ -134,19 +135,19 @@ const HouseAuto = (() => {
   // ---------------------------------------------------------------------------
   const STAIR_LANDING = 0.84, RISERS = 16, MIN_TREAD = 0.22, MAX_RISER = 0.19;
   const WINDER_WIDTH = 0.9, HELIX_SWEEP = 330, HELIX_POST = 0.1;
-  const STAIR_TYPES = ['return', 'straight', 'quarter', 'winder', 'helical'];
+  const STAIR_TYPES = ['return', 'returnWinder', 'straight', 'quarter', 'winder', 'helical'];
   const STAIR_DIRS = ['-x', '+x', '-z', '+z'];
   function stairFrame(s) {
     const dir = STAIR_DIRS.includes(s.dir) ? s.dir : '-x';
     const alongX = dir.endsWith('x');
     const Lu = alongX ? s.xMax - s.xMin : s.zMax - s.zMin, Lv = alongX ? s.zMax - s.zMin : s.xMax - s.xMin;
     // (u, v) → monde ; chaque sens est une rotation du cas historique '-x'.
-    const toWorld = {
+    const place = {
       '-x': (u, v) => v2(s.xMax - u, s.zMax - v),
       '+x': (u, v) => v2(s.xMin + u, s.zMin + v),
       '-z': (u, v) => v2(s.xMin + v, s.zMax - u),
       '+z': (u, v) => v2(s.xMax - v, s.zMin + u)
-    }[dir];
+    }[dir], toWorld = s.mirror ? (u, v) => place(u, Lv - v) : place;
     return { dir, alongX, Lu, Lv, toWorld };
   }
   function stairType(s) {
@@ -164,9 +165,12 @@ const HouseAuto = (() => {
       case 'winder': return Lu >= 0.8 + 6 * MIN_TREAD && Lv >= 0.8 + 7 * MIN_TREAD;
       // Hélicoïdal : diamètre minimal courant d'un escalier de service intérieur.
       case 'helical': return Math.min(Lu, Lv) >= 1.6;
+      case 'returnWinder': return Lv >= 1.6 && Lu >= turn(Lv).w && treadDepth('returnWinder', stairRisers(s), Lu, Lv) >= 0.2;
       default: return Lu >= STAIR_LANDING + 8 * 0.2 && Lv >= 1.5;
     }
   }
+  /** Escalier en U tournant : largeur des volées et vide central ; la foulée passe au milieu des volées. */
+  function turn(Lv) { const gap = Math.max(0.05, Math.min(0.2, Lv - 1.6)), w = (Lv - gap) / 2; return { gap, w, arc: Math.PI * (w + gap) / 2 }; }
   /** Giron obtenu avec `n` contremarches dans la trémie (hélicoïdal : aux deux tiers du rayon). */
   function treadDepth(type, n, Lu, Lv) {
     switch (type) {
@@ -176,6 +180,7 @@ const HouseAuto = (() => {
         const a = Math.floor((n - 3) / 2), b = n - 3 - a, w = Math.min(WINDER_WIDTH, Lu - a * MIN_TREAD, Lv - b * MIN_TREAD);
         return w < 0.8 ? 0 : Math.min((Lu - w) / a, (Lv - w) / b);
       }
+      case 'returnWinder': { const { w, arc } = turn(Lv); return (2 * (Lu - w) + arc) / n; }
       case 'helical': return (Math.min(Lu, Lv) / 2 - 0.05) * 2 / 3 * HELIX_SWEEP * Math.PI / 180 / n;
       default: return (Lu - STAIR_LANDING) / (n / 2);
     }
@@ -183,6 +188,7 @@ const HouseAuto = (() => {
   /** Nombre de contremarches, pair (deux volées égales) ; la trémie trop courte garde les 16 d'origine. */
   function stairRisers(s, floorHeight = 3) {
     const { Lu, Lv } = stairFrame(s), type = stairType(s);
+    if (type === 'returnWinder' && Number(s.steps) >= 8) return Math.round(Number(s.steps)); // compté sur le plan
     let n = Math.max(RISERS, Math.ceil(floorHeight / MAX_RISER - 1e-9));
     n += n % 2;
     while (n > RISERS && treadDepth(type, n, Lu, Lv) < MIN_TREAD - 1e-9) n -= 2;
@@ -228,6 +234,19 @@ const HouseAuto = (() => {
       }) });
       flights.push({ treads: Array.from({ length: n2 }, (_, i) => rect(Lu - w, Lu, w + i * t2, w + (i + 1) * t2, (n1 + 4 + i) * H / N)) });
       bottomUV = [-0.42, w / 2]; topUV = [Lu - w / 2, Lv + 0.55]; midUV = [Lu - w * 0.35, w * 0.35];
+    } else if (type === 'returnWinder') {
+      // Deux volées droites et, entre elles, des marches qui rayonnent autour du bout du mur (ou du vide) central.
+      const { w, arc } = turn(Lv), run = Lu - w, tread = (2 * run + arc) / N, n1 = Math.max(0, Math.min(Math.floor((N - 3) / 2), Math.round(run / tread))), n2 = N - 2 * n1, t = n1 ? run / n1 : 0;
+      const corner = Math.atan2(w, Lv / 2);
+      const outer = a => { const r = Math.min(Math.sin(a) > 1e-9 ? w / Math.sin(a) : Infinity, Math.abs(Math.cos(a)) > 1e-9 ? Lv / 2 / Math.abs(Math.cos(a)) : Infinity); return [run + Math.sin(a) * r, Lv / 2 - Math.cos(a) * r]; };
+      const inner = a => [run, w + (Lv - 2 * w) * a / Math.PI];
+      if (n1) flights.push({ treads: Array.from({ length: n1 }, (_, i) => rect(i * t, (i + 1) * t, 0, w, (i + 1) * H / N)), outerUV: [0, 0] });
+      flights.push({ winder: true, pivot: F.toWorld(run, Lv / 2), treads: Array.from({ length: n2 }, (_, i) => {
+        const a0 = Math.PI * i / n2, a1 = Math.PI * (i + 1) / n2;
+        return polyTread([inner(a0), outer(a0), ...[corner, Math.PI - corner].filter(c => c > a0 + 1e-6 && c < a1 - 1e-6).map(outer), outer(a1), inner(a1)], (n1 + 1 + i) * H / N);
+      }) });
+      if (n1) flights.push({ treads: Array.from({ length: n1 }, (_, i) => rect(run - (i + 1) * t, run - i * t, Lv - w, Lv, (n1 + n2 + 1 + i) * H / N)), outerUV: [Lv, Lv] });
+      bottomUV = [-0.42, w / 2]; topUV = [-0.55, Lv - w / 2]; midUV = [run + w / 2, Lv / 2];
     } else if (type === 'helical') {
       // Hélicoïdal : un secteur par marche autour d'un poteau central, sur 330° (l'arrivée ne surplombe pas le départ).
       const R = Math.min(Lu, Lv) / 2 - 0.05, c = [Lu / 2, Lv / 2], step = HELIX_SWEEP / N;

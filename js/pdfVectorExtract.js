@@ -15,6 +15,7 @@
  */
 const PdfVectorExtract = (() => {
   // Codes d'opérateurs PDF.js (compatibles PDF.js 3.x / 4.x)
+  const Symbols = typeof PlanSymbols !== 'undefined' ? PlanSymbols : typeof require === 'function' ? require('./planSymbols.js') : null;
   const DEFAULT_OPS = {
     save: 10,
     restore: 11,
@@ -249,6 +250,7 @@ const PdfVectorExtract = (() => {
     const segments = [];
     const curves = [];
     const filledPolys = [];
+    const images = [];
 
     let ctm = [1, 0, 0, 1, 0, 0];
     // État graphique suivi avec la matrice : épaisseur (unités utilisateur) et couleurs RVB 0–255.
@@ -415,6 +417,8 @@ const PdfVectorExtract = (() => {
         flush(true, false);
       } else if (fn === OPS.fillStroke || fn === OPS.eoFillStroke) {
         flush(true, true);
+      } else if (fn !== undefined && (fn === OPS.paintImageXObject || fn === OPS.paintInlineImageXObject)) {
+        images.push([[0, 0], [1, 0], [1, 1], [0, 1]].map(([x, y]) => applyMatrix(ctm, x, y))); // carré unité placé par la matrice
       } else if (fn === OPS.endPath) {
         clear();
       }
@@ -422,7 +426,7 @@ const PdfVectorExtract = (() => {
     // Certains générateurs laissent un chemin sans opérateur stroke final dans un flux minimal
     if (pendingSegs.length || pendingCurves.length) flush(false);
 
-    return { segments, curves, filledPolys };
+    return { segments, curves, filledPolys, images };
   }
 
   function segInfo(s) {
@@ -2063,7 +2067,7 @@ const PdfVectorExtract = (() => {
     const order = parts.map((p, i) => ({ p, level: levels[i] })).sort((a, b) => a.level - b.level);
     // Un sous-sol est le niveau 0 de la maquette ArchiCam : les niveaux se comptent depuis le plus bas.
     const lowest = Math.min(0, order[0].level), base = order[0].p.walls;
-    const out = { ...order[0].p, walls: [], doors: [], windows: [], columns: [], rooms: [], stairs: [], toVerify: [], floors: [] };
+    const out = { ...order[0].p, walls: [], doors: [], windows: [], columns: [], rooms: [], stairs: [], steps: undefined, furniture: undefined, toVerify: [], floors: [] };
     for (const { p, level: declared } of order) {
       const level = declared - lowest, [dx, dz] = p.walls === base ? [0, 0] : alignShift(base, p.walls);
       const at = pt => [r3(pt[0] + dx), r3(pt[1] + dz)], offset = out.walls.length;
@@ -2072,6 +2076,8 @@ const PdfVectorExtract = (() => {
       out.doors.push(...p.doors.map(opening));
       out.windows.push(...p.windows.map(opening));
       out.columns.push(...p.columns.map(c => ({ ...c, level, x: r3(c.x + dx), z: r3(c.z + dz) })));
+      if (p.steps) (out.steps ||= []).push(...p.steps.map(s => ({ ...s, level, from: at(s.from), to: at(s.to) })));
+      if (p.furniture) (out.furniture ||= []).push(...p.furniture.map(f => ({ ...f, level, x: r3(f.x + dx), z: r3(f.z + dz) })));
       out.stairs.push(...p.stairs.map(s => ({ ...s, level, path: s.path.map(at), xMin: r3(s.xMin + dx), xMax: r3(s.xMax + dx), zMin: r3(s.zMin + dz), zMax: r3(s.zMax + dz) })));
       out.rooms.push(...p.rooms.map(r => ({
         ...r, level, center: r.center && at(r.center),
@@ -2128,10 +2134,89 @@ const PdfVectorExtract = (() => {
   }
 
   /**
+   * Forme de l'escalier d'après le chemin des numéros : sens de la première volée, côté de la seconde, et marches
+   * tournantes quand des numéros sont écrits entre les deux volées (sinon c'est un palier). Forme inconnue : rien.
+   */
+  function stairShape(path) {
+    const step = (a, b) => { const dx = b[0] - a[0], dz = b[1] - a[1]; return Math.abs(dx) > Math.abs(dz) ? [Math.sign(dx), 0] : [0, Math.sign(dz)]; };
+    const up = step(path[0], path[1]), end = step(path.at(-2), path.at(-1)), dir = up[0] ? (up[0] > 0 ? '+x' : '-x') : (up[1] > 0 ? '+z' : '-z');
+    // travers : même repère que HouseAuto.stairGeometry (v croissant), la première volée est en v = 0
+    const v = { '-x': p => -p[1], '+x': p => p[1], '-z': p => p[0], '+z': p => -p[0] }[dir], across = path.map(p => v(p) - v(path[0])), width = across.at(-1);
+    if (up[0] === -end[0] && up[1] === -end[1] && Math.abs(width) > 0.5) {
+      const turning = across.filter(a => a / width > 0.12 && a / width < 0.88).length;
+      return { stairType: turning >= 2 ? 'returnWinder' : 'return', dir, ...(width < 0 ? { mirror: true } : {}) };
+    }
+    return up[0] === end[0] && up[1] === end[1] && across.every(a => Math.abs(a) < 0.3) ? { stairType: 'straight', dir } : {};
+  }
+
+  /**
+   * Cloison fine (3 à 8 cm) entre les deux volées d'un escalier : trop mince pour la lecture des murs, elle est
+   * pourtant dessinée au trait de coupe et sépare les pièces de part et d'autre (placard ou magasin sous l'escalier).
+   */
+  function addStairPartitions(cutLines, walls, stairs, toVerify) {
+    for (const s of stairs) for (const axis of [0, 1]) {
+      const o = 1 - axis, box = [[s.xMin, s.xMax], [s.zMin, s.zMax]], at = l => [[l.x1, l.z1], [l.x2, l.z2]];
+      const lines = cutLines.map(at).filter(([p, q]) => Math.abs(p[axis] - q[axis]) < 0.01 && p[axis] > box[axis][0] + 0.3 && p[axis] < box[axis][1] - 0.3)
+        .map(([p, q]) => ({ c: p[axis], lo: Math.min(p[o], q[o]), hi: Math.max(p[o], q[o]) })).filter(l => l.hi - l.lo > 0.8 && l.lo < box[o][1] && l.hi > box[o][0]);
+      for (const a of lines) for (const b of lines) {
+        const thick = b.c - a.c, lo = Math.max(a.lo, b.lo), hi = Math.min(a.hi, b.hi);
+        if (thick < 0.03 || thick > WALL_MIN_THICK || hi - lo < 0.8) continue;
+        const c = (a.c + b.c) / 2, pt = v => (axis ? [r3(v), r3(c)] : [r3(c), r3(v)]);
+        // Un bout au moins touche un mur : la cloison va alors jusqu'à son axe.
+        const reach = v => walls.map(w => ({ w, d: Math.abs((w.from[o] + w.to[o]) / 2 - v) })).filter(({ w, d }) => Math.abs(w.from[o] - w.to[o]) < 0.03 && d < w.thick / 2 + 0.05 && c > Math.min(w.from[axis], w.to[axis]) - 0.05 && c < Math.max(w.from[axis], w.to[axis]) + 0.05).sort((x, y) => x.d - y.d)[0];
+        const [p, q] = [reach(lo), reach(hi)];
+        if (!p && !q) continue;
+        walls.push({ from: pt(p ? (p.w.from[o] + p.w.to[o]) / 2 : lo), to: pt(q ? (q.w.from[o] + q.w.to[o]) / 2 : hi), thick: r3(thick), type: 'int', level: 0, provenance: 'vector', openings: [] });
+        toVerify.push({ kind: 'wall', reason: `Cloison fine de ${r2(thick * 100)} cm lue au milieu de l'escalier : à confirmer.`, coords: { at: pt((lo + hi) / 2) } });
+      }
+    }
+  }
+
+  /**
+   * Une pièce ouverte sur l'espace au pied (ou sous l'arrivée) d'un escalier le comprend : le plan n'y écrit aucun
+   * nom. Le contour passe par le passage libre et s'arrête aux marches.
+   */
+  function extendRoomsToStairs(rooms, walls, stairs) {
+    const flat = walls.map(w => (Math.abs(w.from[0] - w.to[0]) < 0.03 ? { k: 0, c: (w.from[0] + w.to[0]) / 2, lo: Math.min(w.from[1], w.to[1]), hi: Math.max(w.from[1], w.to[1]) } : Math.abs(w.from[1] - w.to[1]) < 0.03 ? { k: 1, c: (w.from[1] + w.to[1]) / 2, lo: Math.min(w.from[0], w.to[0]), hi: Math.max(w.from[0], w.to[0]) } : null)).filter(Boolean);
+    // Un bord décalé de quelques centimètres (deux murs presque alignés) est redressé sur le mur qui le porte.
+    const squared = poly => {
+      const pts = poly.map(p => [...p]);
+      pts.forEach((p, i) => { const q = pts[(i + 1) % pts.length]; for (const k of [0, 1]) { const d = Math.abs(p[k] - q[k]); if (d > 0 && d < 0.1 && Math.abs(p[1 - k] - q[1 - k]) > 0.4) p[k] = q[k] = [p[k], q[k]].find(v => flat.some(f => f.k === k && Math.abs(f.c - v) < 0.005)) ?? p[k]; } });
+      return pts;
+    };
+    const inRoom = p => rooms.find(r => r.polygon && pointInPoly(r.polygon, p[0], p[1]));
+    for (const w of walls) for (const o of w.openings) {
+      if (o.type !== 'open') continue;
+      const L = Math.hypot(w.to[0] - w.from[0], w.to[1] - w.from[1]) || 1, u = [(w.to[0] - w.from[0]) / L, (w.to[1] - w.from[1]) / L], m = [w.from[0] + u[0] * o.at, w.from[1] + u[1] * o.at];
+      for (const sg of [1, -1]) {
+        const p = [m[0] - sg * u[1] * 0.3, m[1] + sg * u[0] * 0.3], room = inRoom([2 * m[0] - p[0], 2 * m[1] - p[1]]);
+        if (!room || inRoom(p) || stairs.some(s => p[0] > s.xMin && p[0] < s.xMax && p[1] > s.zMin && p[1] < s.zMax)) continue;
+        const lines = [...flat, ...stairs.flatMap(s => [[0, s.xMin, s.zMin, s.zMax], [0, s.xMax, s.zMin, s.zMax], [1, s.zMin, s.xMin, s.xMax], [1, s.zMax, s.xMin, s.xMax]].map(([k, c, lo, hi]) => ({ k, c, lo, hi, stair: true })))];
+        const side = (k, dir) => lines.filter(l => l.k === k && p[1 - k] > l.lo - 0.02 && p[1 - k] < l.hi + 0.02 && (l.c - p[k]) * dir > 0).sort((a, b) => (a.c - b.c) * dir)[0];
+        const box = [side(0, -1), side(0, 1), side(1, -1), side(1, 1)];
+        if (box.some(b => !b) || !box.some(b => b.stair)) continue;
+        const [x0, x1, z0, z1] = box.map(b => b.c);
+        if ((x1 - x0) * (z1 - z0) > 6) continue;
+        const outline = squared(room.polygon);
+        if (!isRectilinear(outline)) continue;
+        const merged = unionRectilinear([outline, [[x0, z0], [x1, z0], [x1, z1], [x0, z1]]]);
+        if (!merged || merged.length < 4) continue;
+        // La pièce voisine partage le bord redressé : ses sommets suivent, sinon les deux se chevaucheraient.
+        room.polygon.forEach((a, i) => {
+          if (a[0] === outline[i][0] && a[1] === outline[i][1]) return;
+          for (const other of rooms) if (other !== room && other.polygon) other.poly = other.polygon = other.polygon.map(q => (Math.hypot(q[0] - a[0], q[1] - a[1]) < 0.02 ? [r3(outline[i][0]), r3(outline[i][1])] : q));
+        });
+        const poly = cleanPolygon(merged.map(([x, z]) => [r3(x), r3(z)])), b = bboxOf(poly);
+        Object.assign(room, { polygon: poly, poly, bounds: { xMin: r3(b.xMin), xMax: r3(b.xMax), zMin: r3(b.zMin), zMax: r3(b.zMax) }, area: r2(polygonAreaShoelace(poly)) });
+      }
+    }
+  }
+
+  /**
    * Escalier lu par ses marches numérotées (1, 2, 3… N) : la suite des numéros donne l'emprise, le nombre de
    * marches et le sens de la montée. Sans numéros, rien n'est deviné.
    */
-  function detectStairs(texts, walls) {
+  function detectStairs(texts, walls, thin = []) {
     const numbers = texts.filter(t => /^\d{1,2}$/.test(t.str)).map(t => ({ n: Number(t.str), x: t.x, z: t.z }));
     const stairs = [];
     for (const first of numbers.filter(t => t.n === 1)) {
@@ -2151,9 +2236,13 @@ const PdfVectorExtract = (() => {
           const k = axis ? 1 : 0, o = 1 - k, a = Math.min(w.from[o], w.to[o]), b = Math.max(w.from[o], w.to[o]);
           return { gap: sg * ((w.from[k] + w.to[k]) / 2 - v) - w.thick / 2, over: Math.min(b, hi) - Math.max(a, lo) };
         }).filter(c => c.gap > 0 && c.gap < 0.9 && c.over > (hi - lo) * 0.4).sort((a, b) => a.gap - b.gap)[0];
-        return r3(v + sg * (near ? near.gap : 0.12));
+        if (near) return r3(v + sg * near.gap);
+        // Côté ouvert : le nez de la première marche, trait fin juste après son numéro.
+        const nose = thin.filter(s => Math.abs(axis ? s.z1 - s.z2 : s.x1 - s.x2) < 0.01).map(s => ({ gap: sg * ((axis ? s.z1 : s.x1) - v), over: Math.min(Math.max(axis ? s.x1 : s.z1, axis ? s.x2 : s.z2), hi) - Math.max(Math.min(axis ? s.x1 : s.z1, axis ? s.x2 : s.z2), lo) }))
+          .filter(c => c.gap > 0.03 && c.gap < 0.25 && c.over > (hi - lo) * 0.3).sort((a, b) => a.gap - b.gap)[0];
+        return r3(v + sg * (nose ? nose.gap : 0.12));
       };
-      stairs.push({ steps: path.length, path: path.map(p => [p.x, p.z]), xMin: reach('xMin', 0), xMax: reach('xMax', 0), zMin: reach('zMin', 1), zMax: reach('zMax', 1) });
+      stairs.push({ steps: path.length, ...stairShape(path.map(p => [p.x, p.z])), path: path.map(p => [p.x, p.z]), xMin: reach('xMin', 0), xMax: reach('xMax', 0), zMin: reach('zMin', 1), zMax: reach('zMax', 1) });
     }
     return stairs;
   }
@@ -2208,8 +2297,78 @@ const PdfVectorExtract = (() => {
       const kept = result.walls.map((w, i) => (w.level === level ? i : -1)).filter(i => i >= 0);
       const index = list => mine(list).map(o => ({ ...o, wallIndex: kept.indexOf(o.wallIndex) }));
       const { floors, ...rest } = result;
-      return { level, result: { ...rest, walls: mine(result.walls), rooms: mine(result.rooms), columns: mine(result.columns), stairs: mine(result.stairs), doors: index(result.doors), windows: index(result.windows), toVerify: result.toVerify.filter(v => v.level === undefined || v.level === level) } };
+      return { level, result: { ...rest, walls: mine(result.walls), rooms: mine(result.rooms), columns: mine(result.columns), stairs: mine(result.stairs), steps: mine(result.steps), furniture: mine(result.furniture), doors: index(result.doors), windows: index(result.windows), toVerify: result.toVerify.filter(v => v.level === undefined || v.level === level) } };
     });
+  }
+
+  const OUTDOOR_RE = /terrasse|v[ée]randa|balcon|porche|perron|loggia|pergola/i;
+  /**
+   * Vérandas, terrasses et balcons : leur bord n'est pas un mur mais un trait fin. Depuis chaque nom de pièce
+   * extérieure, on cherche le premier trait ou mur dans les quatre directions ; les traits parallèles qui suivent
+   * le bord tous les 22 à 45 cm sont des marches. Les lignes de cote sont écartées par le nombre écrit à côté.
+   * Rend les bords (à l'axe, comme des murs) et les marches ; un « mur » lu sur un bord ouvert est coupé.
+   */
+  function readOutdoors({ walls, thin, texts, openings, toVerify }) {
+    const edges = [], steps = [], labels = texts.filter(t => OUTDOOR_RE.test(t.str));
+    if (!labels.length) return { edges, steps };
+    const numbers = texts.map(t => ({ ...t, v: /^\d{1,2}[.,]\d{1,2}$/.test(t.str) ? Number(t.str.replace(',', '.')) : /^\d{2,3}$/.test(t.str) ? Number(t.str) / 100 : null })).filter(t => t.v);
+    // horiz : trait le long de x, à la profondeur f ; sinon le long de z, à l'abscisse f
+    const flat = (x1, z1, x2, z2) => (Math.abs(z1 - z2) < 0.01 ? { horiz: true, f: (z1 + z2) / 2, lo: Math.min(x1, x2), hi: Math.max(x1, x2) } : Math.abs(x1 - x2) < 0.01 ? { horiz: false, f: (x1 + x2) / 2, lo: Math.min(z1, z2), hi: Math.max(z1, z2) } : null);
+    // Jusqu'à 3 m des murs, et jamais plus long que la maison : le cadre de la feuille est toujours plus grand.
+    const box = bboxOf(walls.flatMap(w => [w.from, w.to]));
+    const inReach = l => { const [a, b, c, d] = l.horiz ? [box.xMin, box.xMax, box.zMin, box.zMax] : [box.zMin, box.zMax, box.xMin, box.xMax]; return l.hi - l.lo < b - a + 0.6 && l.lo > a - 3 && l.hi < b + 3 && l.f > c - 3 && l.f < d + 3; };
+    const lines = thin.map(s => flat(s.x1, s.z1, s.x2, s.z2)).filter(l => l && l.hi - l.lo >= 0.8 && inReach(l) && !numbers.some(t => {
+      const L = l.hi - l.lo, [u, v] = l.horiz ? [t.x, t.z] : [t.z, t.x];
+      return Math.abs(v - l.f) < 0.35 && Math.abs(u - (l.lo + l.hi) / 2) < L * 0.3 + 0.1 && t.v > L - 0.05 && t.v < L + 0.6;
+    }));
+    const bands = () => walls.map(w => ({ w, l: flat(w.from[0], w.from[1], w.to[0], w.to[1]) })).filter(b => b.l);
+    const at = (b, u) => { const forward = b.l.horiz ? b.w.from[0] <= b.w.to[0] : b.w.from[1] <= b.w.to[1]; return forward ? u - b.l.lo : b.l.hi - u; };
+    const found = [];
+    for (const t of labels) for (const horiz of [true, false]) for (const sg of [1, -1]) {
+      const [u, v] = horiz ? [t.x, t.z] : [t.z, t.x], ahead = f => (f - v) * sg;
+      const wall = bands().filter(b => b.l.horiz === horiz && u > b.l.lo - 0.05 && u < b.l.hi + 0.05 && ahead(b.l.f) > 0).sort((a, b) => ahead(a.l.f) - ahead(b.l.f))[0];
+      const line = lines.filter(l => l.horiz === horiz && u > l.lo && u < l.hi && ahead(l.f) > 0.15).sort((a, b) => ahead(a.f) - ahead(b.f))[0];
+      if (!line) continue;
+      const hole = wall && wall.w.openings.find(o => o.type === 'open' && o.w > 1.2 && Math.abs(at(wall, u) - o.at) < o.w / 2);
+      const onFace = wall && Math.abs(Math.abs(line.f - wall.l.f) - wall.w.thick / 2) < 0.04;
+      if (wall && !(ahead(line.f) < ahead(wall.l.f) - 0.12 || (hole && onFace))) continue;
+      if (hole && onFace) {
+        // Le « mur » continuait par-dessus la véranda : il s'arrête de part et d'autre.
+        const w = wall.w, L = Math.hypot(w.to[0] - w.from[0], w.to[1] - w.from[1]), p = d => [r3(w.from[0] + (w.to[0] - w.from[0]) * d / L), r3(w.from[1] + (w.to[1] - w.from[1]) * d / L)];
+        const a = hole.at - hole.w / 2, b = hole.at + hole.w / 2, index = walls.indexOf(w), rest = { ...w, from: p(b), openings: w.openings.filter(o => o.at > b).map(o => ({ ...o, at: r3(o.at - b) })) };
+        for (const o of openings) if (o.wallIndex === index && o.at > b) { o.wallIndex = walls.length; o.at = r3(o.at - b); }
+        w.to = p(a); w.openings = w.openings.filter(o => o.at < a);
+        if (L - b > 0.1) walls.push(rest);
+      }
+      if (!found.some(e => e.line === line)) found.push({ line, sg });
+    }
+    for (const { line, sg } of found) {
+      // Le bord dessiné est le nu extérieur : on le ramène à l'axe des murs, dont il prolonge souvent la face.
+      const host = bands().find(b => b.l.horiz === line.horiz && Math.abs((line.f - b.l.f) * sg - b.w.thick / 2) < 0.04);
+      const f = host ? host.l.f : line.f - sg * 0.075, point = u => (line.horiz ? [r3(u), r3(f)] : [r3(f), r3(u)]);
+      let free = [[line.lo, line.hi]];
+      for (const b of bands()) if (b.l.horiz === line.horiz && Math.abs(b.l.f - f) < 0.1) free = free.flatMap(([lo, hi]) => [[lo, Math.min(hi, b.l.lo)], [Math.max(lo, b.l.hi), hi]].filter(([p, q]) => q - p > 0.3));
+      for (const [lo, hi] of free) edges.push({ from: point(lo), to: point(hi), thick: 0.15, openings: [], horiz: line.horiz, f, lo, hi, sg });
+      // Marches : traits de même longueur, à pas régulier, vers l'extérieur.
+      let last = line.f, count = 0, depth = 0;
+      for (;;) {
+        const next = lines.filter(l => l.horiz === line.horiz && (l.f - last) * sg > 0.22 && (l.f - last) * sg < 0.45 && Math.abs(l.lo - line.lo) < 0.4 && Math.abs(l.hi - line.hi) < 0.4).sort((a, b) => (a.f - b.f) * sg)[0];
+        if (!next) break;
+        depth += (next.f - last) * sg; last = next.f; count++;
+      }
+      if (count) {
+        const q = u => (line.horiz ? [r3(u), r3(line.f)] : [r3(line.f), r3(u)]);
+        steps.push({ from: q(line.lo), to: q(line.hi), out: line.horiz ? [0, sg] : [sg, 0], count, depth: r2(depth / count), level: 0, provenance: 'vector' });
+        toVerify.push({ kind: 'segment', reason: `${count} marche(s) extérieure(s) de ${r2(depth / count)} m lue(s) devant un sol extérieur : à confirmer.`, coords: { at: q((line.lo + line.hi) / 2) } });
+      }
+    }
+    // Chaque bord rejoint l'axe du mur ou du bord perpendiculaire le plus proche, pour fermer le contour.
+    const cross = [...bands().map(b => b.l), ...edges.map(e => ({ horiz: e.horiz, f: e.f, lo: e.lo, hi: e.hi }))];
+    for (const e of edges) for (const end of ['lo', 'hi']) {
+      const c = cross.filter(l => l.horiz !== e.horiz && Math.abs(l.f - e[end]) < 0.35 && e.f > l.lo - 0.35 && e.f < l.hi + 0.35).sort((a, b) => Math.abs(a.f - e[end]) - Math.abs(b.f - e[end]))[0];
+      if (c) e[end === 'lo' ? 'from' : 'to'] = e.horiz ? [r3(c.f), r3(e.f)] : [r3(e.f), r3(c.f)];
+    }
+    return { edges, steps };
   }
 
   /**
@@ -2229,8 +2388,15 @@ const PdfVectorExtract = (() => {
     };
     const kept = [...long];
     let alone = pieces.filter(w => len(w) <= 0.45 && long.every(l => toWall(mid(w), l) > 0.6));
+    // Deux petits rectangles parallèles côte à côte forment un poteau jumelé, même dans l'axe d'un mur.
+    const twin = (w, o) => {
+      const a = wallInfo(w), b = wallInfo(o);
+      return w !== o && a && b && Math.abs(a.ux * b.ux + a.uz * b.uz) > 0.999 && Math.abs(len(w) - len(o)) < 0.05
+        && Math.abs((mid(o)[0] - mid(w)[0]) * a.ux + (mid(o)[1] - mid(w)[1]) * a.uz) < 0.05 && Math.hypot(mid(o)[0] - mid(w)[0], mid(o)[1] - mid(w)[1]) < 0.35;
+    };
+    const twins = new Set(alone.filter(w => alone.some(o => twin(w, o))));
     for (;;) {
-      const piers = alone.filter(w => kept.some(l => inLine(w, l)));
+      const piers = alone.filter(w => !twins.has(w) && kept.some(l => inLine(w, l)));
       if (!piers.length) break;
       kept.push(...piers);
       alone = alone.filter(w => !piers.includes(w));
@@ -2240,7 +2406,12 @@ const PdfVectorExtract = (() => {
       const g = groups.find(x => x.some(o => Math.hypot(mid(o)[0] - mid(w)[0], mid(o)[1] - mid(w)[1]) < 0.4));
       if (g) g.push(w); else groups.push([w]);
     }
-    const posts = groups.map(g => { const b = pieceBox(g); return { x: r3((b.xMin + b.xMax) / 2), z: r3((b.zMin + b.zMax) / 2), size: r2(Math.max(0.15, ...g.map(len))), level: 0, provenance: 'vector' }; });
+    const posts = groups.map(g => {
+      const b = pieceBox(g), x = r3((b.xMin + b.xMax) / 2), z = r3((b.zMin + b.zMax) / 2);
+      // Section réelle de chaque montant, repérée depuis le centre du poteau.
+      const parts = g.map(w => { const a = wallInfo(w), along = Math.abs(a.ux) > 0.7, t = w.thick || 0.1; return { dx: r3(mid(w)[0] - x), dz: r3(mid(w)[1] - z), w: r2(along ? len(w) : t), d: r2(along ? t : len(w)) }; });
+      return { x, z, size: r2(Math.max(0.15, ...g.map(len))), parts, level: 0, provenance: 'vector' };
+    });
     return { walls: pieces.filter(w => !alone.includes(w)), posts };
   }
 
@@ -2345,6 +2516,7 @@ const PdfVectorExtract = (() => {
       if (poly.fillGroup) p.fillGroup = poly.fillGroup;
       return p;
     }).filter(p => p.length && inRegion(p[0]));
+    const planImages = (parsed.images || []).map(q => q.map(pt => toPlanCoords(pt[0], pt[1]))).filter(q => inRegion(q[0])).map(q => { const b = bboxOf(q); return [b.xMin, b.xMax, b.zMin, b.zMax]; });
     const positionedTexts = textItems.map((item, idx) => {
       const str = String(item?.str || '').trim();
       const tr = Array.isArray(item?.transform) && item.transform.length >= 6 ? item.transform : [1, 0, 0, 1, 0, 0];
@@ -2479,7 +2651,7 @@ const PdfVectorExtract = (() => {
       doorRes = detectDoors(planCurves, wallRes.walls, winRes.remaining);
       annotRes = applyTextAnnotations(textItems, wallRes.walls, winRes.windows, doorRes.doors, toPlanCoords);
     }
-    let roomRes;
+    let roomRes, outdoorSteps = [], stairs = null;
     let textsOutside = 0, dimensionTexts = 0;
     if (fillRooms.rooms.length) {
       const unmatchedTexts = [];
@@ -2492,6 +2664,11 @@ const PdfVectorExtract = (() => {
       roomRes = { rooms: fillRooms.rooms, unmatchedTexts };
       toVerify.push(...fillRooms.toVerify);
     } else {
+      if (cutPen) {
+        const cut = new Set(cutPen.segments);
+        stairs = detectStairs(positionedTexts, wallRes.walls, planSegments.filter(s => s.stroked && !cut.has(s)));
+        addStairPartitions(cutPen.segments, wallRes.walls, stairs, toVerify);
+      }
       const zoneTexts = zoneBox
         ? textItems.filter(item => {
           const tr = Array.isArray(item?.transform) ? item.transform : [1, 0, 0, 1, 0, 0];
@@ -2502,9 +2679,56 @@ const PdfVectorExtract = (() => {
           return ok;
         })
         : textItems;
-      roomRes = splitSharedRooms(walls => extractRoomsFromText(zoneTexts, walls, toPlanCoords), wallRes.walls, toVerify);
+      const cutSet = new Set(cutPen?.segments);
+      const outdoors = cutPen ? readOutdoors({ walls: wallRes.walls, thin: planSegments.filter(s => s.stroked && !cutSet.has(s)), texts: positionedTexts, openings: [...doorRes.doors, ...winRes.windows], toVerify }) : { edges: [], steps: [] };
+      outdoorSteps = outdoors.steps;
+      roomRes = splitSharedRooms(walls => extractRoomsFromText(zoneTexts, [...walls, ...outdoors.edges], toPlanCoords), wallRes.walls, toVerify);
+      // Un passage entre une pièce et une véranda est fermé : porte pliante ou coulissante dessinée sans battant.
+      if (outdoors.edges.length) for (const w of wallRes.walls) for (const o of w.openings) {
+        const L = Math.hypot(w.to[0] - w.from[0], w.to[1] - w.from[1]) || 1, ux = (w.to[0] - w.from[0]) / L, uz = (w.to[1] - w.from[1]) / L;
+        if (o.type !== 'open' || o.w < 0.6 || o.w > 3) continue;
+        const [a, b] = [0.3, -0.3].map(d => { const x = w.from[0] + ux * o.at - uz * d, z = w.from[1] + uz * o.at + ux * d; return roomRes.rooms.find(r => r.polygon && pointInPoly(r.polygon, x, z)); });
+        if (!a || !b || OUTDOOR_RE.test(a.name) === OUTDOOR_RE.test(b.name)) continue;
+        // Vitrage : au moins deux traits dans l'épaisseur du mur, sur toute la largeur de la baie.
+        const glass = [];
+        for (const s of planSegments) {
+          if (!s.stroked) continue;
+          const [p, q] = [[s.x1, s.z1], [s.x2, s.z2]].map(([x, z]) => ({ t: (x - w.from[0]) * ux + (z - w.from[1]) * uz, n: (z - w.from[1]) * ux - (x - w.from[0]) * uz }));
+          if (Math.abs(p.n - q.n) < 0.02 && Math.abs(p.n) < w.thick / 2 + 0.03 && Math.min(Math.max(p.t, q.t), o.at + o.w / 2) - Math.max(Math.min(p.t, q.t), o.at - o.w / 2) > o.w * 0.8) glass.push(p.n);
+        }
+        const window = glass.length > 1 && Math.max(...glass) - Math.min(...glass) > 0.05, seen = window ? 'fenêtre' : 'porte';
+        const model = window && wallRes.walls.flatMap(x => x.openings).find(x => x.type === 'window');
+        Object.assign(o, window ? { type: 'window', h: model?.h || 1.15, sill: model?.sill ?? 0.95 } : { type: 'door', hinge: 'start', side: 1 });
+        toVerify.push({ kind: 'opening', reason: `Passage de ${r2(o.w)} m entre « ${a.name} » et « ${b.name} » : ${seen} retenue, à confirmer.`, coords: { at: [r3(w.from[0] + ux * o.at), r3(w.from[1] + uz * o.at)] } });
+      }
+      extendRoomsToStairs(roomRes.rooms, wallRes.walls, stairs || []);
       toVerify.push(...roomRes.mismatches);
       toVerify.push(...fillRooms.toVerify);
+    }
+
+    // Battants puis mobilier, tels que dessinés au trait fin.
+    let furniture = [];
+    stairs ||= detectStairs(positionedTexts, wallRes.walls);
+    if (cutPen && Symbols) {
+      const cut = new Set(cutPen.segments), thin = planSegments.filter(s => s.stroked && !cut.has(s));
+      const { changes, partitions } = Symbols.readLeaves({ walls: wallRes.walls, segments: thin, curves: allPlanCurves });
+      for (const { wall, opening: o, was } of changes) {
+        const wallIndex = wallRes.walls.indexOf(wall), known = doorRes.doors.find(d => d.wallIndex === wallIndex && Math.abs(d.at - o.at) < 0.05);
+        const L = Math.hypot(wall.to[0] - wall.from[0], wall.to[1] - wall.from[1]) || 1, center = [r3(wall.from[0] + (wall.to[0] - wall.from[0]) * o.at / L), r3(wall.from[1] + (wall.to[1] - wall.from[1]) * o.at / L)];
+        if (known) { delete known.leaves; Object.assign(known, o); } else doorRes.doors.push({ wallIndex, ...o, center });
+        for (let i = toVerify.length - 1; i >= 0; i--) if (/passage|interruption/i.test(toVerify[i].reason) && toVerify[i].coords?.at && Math.hypot(toVerify[i].coords.at[0] - center[0], toVerify[i].coords.at[1] - center[1]) < 0.3) toVerify.splice(i, 1);
+        if (was === 'open' || o.leaves || o.fold) {
+          toVerify.push({ kind: 'opening', reason: `Porte ${o.fold ? 'pliante' : o.leaves === 2 ? 'à deux battants' : 'battante'} de ${r2(o.w)} m lue sur ses vantaux : à confirmer.`, coords: { at: center } });
+        }
+      }
+      for (const p of partitions) {
+        wallRes.walls.push({ from: p.from, to: p.to, thick: 0.1, type: 'int', level: 0, provenance: 'vector', openings: [{ type: 'door', fold: true, hinge: 'start', side: p.side, at: p.at, w: p.w, h: 2.1, sill: 0, provenance: 'vector', heightSource: 'défaut' }] });
+        doorRes.doors.push({ wallIndex: wallRes.walls.length - 1, ...wallRes.walls.at(-1).openings[0] });
+        toVerify.push({ kind: 'opening', reason: `Cloison pliante de ${r2(p.w)} m lue entre deux murs, sans mur coupé : à confirmer.`, coords: { at: [r3((p.from[0] + p.to[0]) / 2), r3((p.from[1] + p.to[1]) / 2)] } });
+      }
+      const seen = Symbols.readFurniture({ fills: planFilledPolys, images: planImages, segments: thin, curves: allPlanCurves, texts: positionedTexts, walls: wallRes.walls, columns, stairs, rooms: roomRes.rooms });
+      furniture = seen.furniture;
+      for (const u of seen.unknown) toVerify.push({ kind: 'furniture', reason: `Symbole de ${r2(u.w)} × ${r2(u.d)} m non reconnu : meuble à placer à la main si besoin.`, coords: { at: [r3(u.x), r3(u.z)] } });
     }
 
     // Trier les ouvertures par position `at` sur chaque mur
@@ -2565,7 +2789,9 @@ const PdfVectorExtract = (() => {
 
     return {
       ok: true,
-      stairs: detectStairs(positionedTexts, wallRes.walls),
+      stairs,
+      ...(furniture.length ? { furniture } : {}),
+      ...(outdoorSteps.length ? { steps: outdoorSteps } : {}),
       ...(region ? { regionLevel: levelFromTitles(positionedTexts.map(t => t.str)) } : {}),
       needsScaleConfirmation: !scaleConfirmed,
       scaleConfirmed,

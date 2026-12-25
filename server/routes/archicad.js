@@ -16,9 +16,9 @@ const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 let busy = null; // Archicad ne traite qu'une commande à la fois
 
 /** Lance un outil du pont, sans passer par un interpréteur de commandes. */
-function run(tool, args, timeout) {
+function run(tool, args, timeout, onOutput) {
   return new Promise(resolve => {
-    execFile(process.execPath, [path.join(bridge(), 'tools', tool), ...args, '--port', port()],
+    const child = execFile(process.execPath, [path.join(bridge(), 'tools', tool), ...args, '--port', port()],
       { cwd: bridge(), timeout, windowsHide: true, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, ARCHICAM_ROOT: ROOT } },
       (error, stdout, stderr) => {
         const lines = `${stdout}\n${stderr}`.split(/\r?\n/).map(l => l.trim());
@@ -26,6 +26,7 @@ function run(tool, args, timeout) {
         if (error) log('warn', 'archicad', { tool, message: (fatal || error.message).slice(0, 300) });
         resolve({ ok: !error, expired: Boolean(error?.killed), fatal, stdout, lines });
       });
+    if (onOutput) child.stdout.on('data', onOutput);
   });
 }
 
@@ -39,7 +40,7 @@ async function readState(slug) {
   const result = await run('suivi.cjs', [slug], 20000);
   try {
     const state = JSON.parse(result.stdout);
-    return { ...state, ...(state.connecte ? {} : { message: reason(state.raison) }) };
+    return { ...state, ...(state.bibliotheque === false ? { empeche: NO_LIBRARY } : {}), ...(state.connecte ? {} : { message: reason(state.raison) }) };
   } catch { return { connecte: false, cabinets: [], envoi: null, message: result.fatal || 'Le pont Archicad ne répond pas.' }; }
 }
 
@@ -126,18 +127,60 @@ async function sheets(res, slug, body) {
     return sendJson(res, 409, { error: 'Le fichier ouvert dans Archicad a changé depuis l’affichage. Vérifiez la destination, puis recommencez.' });
   }
   const cabinet = state.cabinets.find(c => c.slug === state.envoi?.cabinet)?.slug || 'archicam';
-  const result = await run('dossier-architecture.cjs', [slug, '--cabinet', cabinet], 8 * 60000);
+  const style = state.styles?.find(s => s.slug === state.envoi?.style)?.slug;
+  const result = await run('dossier-architecture.cjs', [slug, '--cabinet', cabinet, ...(style ? ['--style', style] : [])], 8 * 60000);
   if (result.expired) return sendJson(res, 504, { error: 'Archicad met trop de temps à répondre : le dossier est peut-être incomplet. Relancez-le quand Archicad est disponible.' });
   const summary = readSheets(result.lines);
   if (!result.ok || !summary.feuilles) return sendJson(res, 502, { error: `Le dossier s’est arrêté : ${result.fatal || 'raison inconnue'}` });
   return sendJson(res, 200, { ok: true, ...summary });
 }
 
-/** Le PDF du dernier dossier, écrit par le pont. */
-function sendPdf(res, slug) {
-  fs.readFile(path.join(bridge(), 'livraison', 'dossiers', slug, `${slug}-dossier-architecture.pdf`), (error, pdf) => {
-    if (error) return sendJson(res, 404, { error: 'Aucun dossier de plans en PDF pour ce projet.' });
-    res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Length': pdf.length, 'Cache-Control': 'no-store', 'Content-Disposition': `inline; filename="${slug}-dossier-architecture.pdf"` });
+/** Les quatre étapes du dessin complet, reconnues aux titres « == … » de l'outil du pont. */
+const DRAWING = [['Maquette', /^Maquette/], ['Meubles, escalier et sols', /^Meubles/], ['Plans, coupes et façades', /^Plans/], ['Planches de présentation', /^Planches/]];
+const NO_LIBRARY = 'La bibliothèque d’objets d’Archicad 30 n’est pas chargée dans ce fichier : ni portes, ni fenêtres, ni meubles ne peuvent y être dessinés. Ouvrez un nouveau projet Archicad, ou ajoutez à celui-ci les « Archicad Library Packages » dans le Gestionnaire de bibliothèques, puis réessayez.';
+let drawing = null; // dernier dessin complet : il dure plusieurs minutes, l'éditeur vient lire l'avancement
+const progress = slug => (drawing?.slug === slug
+  ? { enCours: !drawing.fini, etape: drawing.etape, etapes: DRAWING.map(([nom]) => nom), secondes: Math.round(((drawing.fini || Date.now()) - drawing.debut) / 1000), resultat: drawing.resultat, erreur: drawing.erreur }
+  : { enCours: false, etape: 0, etapes: DRAWING.map(([nom]) => nom) });
+
+/** Bilan du dessin complet. */
+function readDrawing(lines) {
+  const wrote = name => lines.some(l => /^\[OK\]\s*PDF\s*:/.test(l) && l.endsWith(`-${name}.pdf`)), { etapes, refuses, alertes } = readSending(lines);
+  return { etapes, refuses, feuilles: readSheets(lines).feuilles, dossier: wrote('dossier-architecture'), presentation: wrote('presentation'), alertes: [...new Set(alertes)] };
+}
+
+/** Maquette, meubles, plans et planches d'un seul geste. Répond tout de suite ; la suite se lit dans « avancement ». */
+async function draw(res, slug, body) {
+  const state = await readState(slug);
+  if (!state.connecte) return sendJson(res, 503, { error: state.message });
+  // Tout ce que le pont a déjà posé est remplacé : l'utilisateur doit avoir confirmé pour ce fichier précis.
+  if (body.fichier !== state.fichier || body.elementsDuPont !== state.elementsDuPont || JSON.stringify(body.aRemplacer) !== JSON.stringify(state.aRemplacer || [])) {
+    return sendJson(res, 409, { error: 'Le fichier ouvert dans Archicad a changé depuis l’affichage. Vérifiez la destination, puis recommencez.' });
+  }
+  if (state.bibliotheque === false) return sendJson(res, 422, { error: NO_LIBRARY });
+  const cabinet = body.cabinet || 'archicam';
+  if (!state.cabinets.some(c => c.slug === cabinet)) return sendJson(res, 422, { error: 'Profil de cabinet inconnu.' });
+  if (body.style && !(state.styles || []).some(s => s.slug === body.style)) return sendJson(res, 422, { error: 'Style de cabinet inconnu.' });
+  const job = drawing = { slug, debut: Date.now(), etape: 0 };
+  let rest = '';
+  job.travail = run('de-zero.cjs', [slug, '--cabinet', cabinet, ...(body.style ? ['--style', body.style] : [])], 25 * 60000, chunk => {
+    const lines = (rest + chunk).split(/\r?\n/); rest = lines.pop();
+    for (const l of lines) { const title = /^== (.+)/.exec(l.trim())?.[1], i = title ? DRAWING.findIndex(([, re]) => re.test(title)) : -1; if (i >= 0) job.etape = i + 1; }
+  }).then(result => {
+    const where = job.etape ? ` à l’étape « ${DRAWING[job.etape - 1][0]} »` : ' avant de commencer';
+    if (result.expired) job.erreur = `Archicad met trop de temps à répondre : le dessin s’est arrêté${where}.`;
+    else if (!result.ok) job.erreur = `Le dessin s’est arrêté${where} : ${result.fatal || 'raison inconnue'}`;
+    else job.resultat = readDrawing(result.lines);
+  }).catch(error => { job.erreur = `Le dessin s’est arrêté : ${error.message}`; }).finally(() => { job.fini = Date.now(); busy = null; });
+  return sendJson(res, 202, progress(slug));
+}
+
+/** Un PDF écrit par le pont : dossier de plans ou planches de présentation. */
+function sendPdf(res, slug, kind) {
+  const name = `${slug}-${kind === 'presentation' ? 'presentation' : 'dossier-architecture'}.pdf`;
+  fs.readFile(path.join(bridge(), 'livraison', 'dossiers', slug, name), (error, pdf) => {
+    if (error) return sendJson(res, 404, { error: kind === 'presentation' ? 'Aucune planche de présentation en PDF pour ce projet.' : 'Aucun dossier de plans en PDF pour ce projet.' });
+    res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Length': pdf.length, 'Cache-Control': 'no-store', 'Content-Disposition': `inline; filename="${name}"` });
     res.end(pdf);
   });
 }
@@ -164,28 +207,29 @@ function archicadPresence(req, res, access = {}) {
   return sendJson(res, 200, { installe: allowed && installed() });
 }
 
-/** GET /api/projects/<slug>/archicad : état. POST { action: 'envoyer' | 'controler' | 'dossier', … } : action.
- *  GET /api/projects/<slug>/archicad/dossier.pdf : dernier dossier de plans. */
+/** GET /api/projects/<slug>/archicad : état. POST { action: 'dessiner' | 'envoyer' | 'controler' | 'dossier', … } : action.
+ *  GET …/archicad/avancement : où en est le dessin complet. GET …/dossier.pdf, …/presentation.pdf : derniers PDF. */
 async function archicadApi(req, res, urlPath, access = {}) {
   if (portal.enabled && access?.session?.role !== 'architect') return sendJson(res, 403, { error: 'Accès réservé à l’architecte.' });
   if (!fromThisComputer(req)) return sendJson(res, 403, { error: 'Le pont Archicad ne s’utilise que sur l’ordinateur où Archicad est ouvert.' });
-  const [, slug, pdf] = /^\/api\/projects\/([a-z0-9][a-z0-9-]{0,59})\/archicad(\/dossier\.pdf)?$/.exec(urlPath) || [];
+  const [, slug, part] = /^\/api\/projects\/([a-z0-9][a-z0-9-]{0,59})\/archicad(?:\/(dossier\.pdf|presentation\.pdf|avancement))?$/.exec(urlPath) || [];
   if (!slug) return sendJson(res, 400, { error: 'Identifiant de projet invalide.' });
-  if (!(pdf ? ['GET'] : ['GET', 'POST']).includes(req.method)) return sendJson(res, 405, { error: 'Méthode non autorisée.' });
+  if (!(part ? ['GET'] : ['GET', 'POST']).includes(req.method)) return sendJson(res, 405, { error: 'Méthode non autorisée.' });
   if (!installed()) return sendJson(res, 503, { error: 'Le pont Archicad n’est pas installé sur cet ordinateur.' });
   if (!fs.existsSync(path.join(PROJECTS, slug, 'project.json'))) return sendJson(res, 404, { error: 'Projet non enregistré.' });
-  if (pdf) return sendPdf(res, slug);
-  const wait = { error: 'Un envoi, un contrôle ou un dossier est déjà en cours dans Archicad. Attendez qu’il se termine.' };
+  if (part === 'avancement') return sendJson(res, 200, progress(slug));
+  if (part) return sendPdf(res, slug, part.slice(0, -4));
+  const wait = { error: 'Un dessin, un envoi, un contrôle ou un dossier est déjà en cours dans Archicad. Attendez qu’il se termine.' };
   if (busy) return sendJson(res, 409, wait);
   if (req.method === 'GET') return sendJson(res, 200, await readState(slug));
   if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') return sendJson(res, 415, { error: 'JSON requis.' });
   return readBody(req, res, 4 * 1024, async body => {
-    const action = { envoyer: send, controler: control, dossier: sheets }[body?.action];
+    const action = { dessiner: draw, envoyer: send, controler: control, dossier: sheets }[body?.action];
     if (!action) return sendJson(res, 422, { error: 'Action inconnue.' });
     if (busy) return sendJson(res, 409, wait);
     busy = action;
-    try { await action(res, slug, body); } finally { busy = null; }
+    try { await action(res, slug, body); } finally { if (!drawing || drawing.fini) busy = null; } // un dessin complet garde la place jusqu'à sa fin
   });
 }
 
-module.exports = { archicadPresence, archicadApi, readSending, readControl, readSheets };
+module.exports = { archicadPresence, archicadApi, readSending, readControl, readSheets, readDrawing };

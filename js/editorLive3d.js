@@ -679,8 +679,9 @@
               modelRoot.add(pane);
             } else if (op.type === 'door') {
               // Vantail entrouvert à 35° pour lisibilité architecturale
-              const leafW = Math.max(0.4, e - s);
-              const hingeAt = op.hinge === 'end' ? e : s;
+              PlanGeometry.doorPanels({ ...op, at: mid, w: e - s }).forEach(op => {
+              const leafW = op.w;
+              const hingeAt = op.at + (op.hinge === 'end' ? leafW : -leafW) / 2;
               const pivot = new THREE.Group();
               pivot.position.set(w.from[0] + ux * hingeAt, y0, w.from[1] + uz * hingeAt);
               const sgn = op.hinge === 'end' ? -1 : 1;
@@ -691,6 +692,7 @@
               leaf.castShadow = true;
               pivot.add(leaf);
               modelRoot.add(pivot);
+              });
             }
             cursor = Math.max(cursor, e);
           });
@@ -699,11 +701,12 @@
 
         // Colonnes
         (ld.columns || []).forEach(c => {
-          const sz = Number(c.size) || 0.35;
-          const mesh = new THREE.Mesh(new THREE.BoxGeometry(sz, wallH, sz), colMat);
-          mesh.position.set(c.x, y0 + wallH / 2, c.z);
-          mesh.castShadow = mesh.receiveShadow = true;
-          modelRoot.add(mesh);
+          PlanGeometry.columnParts({ ...c, size: Number(c.size) || 0.35 }).forEach(r => {
+            const mesh = new THREE.Mesh(new THREE.BoxGeometry(r.w, wallH, r.d), colMat);
+            mesh.position.set(r.x, y0 + wallH / 2, r.z);
+            mesh.castShadow = mesh.receiveShadow = true;
+            modelRoot.add(mesh);
+          });
         });
 
         // Auvents & Pergolas

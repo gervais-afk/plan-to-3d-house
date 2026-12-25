@@ -218,13 +218,14 @@ const BuildShowModel = (() => {
       });
     });
     (project.columns || []).filter(c => [c?.x, c?.z].every(Number.isFinite)).forEach(c => {
-      const level = levelOf(c), y0 = LevelHeights.floorElevation(config, level), H = LevelHeights.wallHeight(config, level), size = finite(c.size, 0.3);
-      const geometry = new T.BoxGeometry(size, H, size);
-      geometry.translate(0, H / 2, 0);
-      const m = mesh(geometry, smoothMat);
-      m.position.set(c.x, y0, c.z);
-      const start = phaseOf(level) + share * (level ? 0.22 : 0.05);
-      part(m, STAGE.walls, start, start + share * 0.6, grow(H));
+      const level = levelOf(c), y0 = LevelHeights.floorElevation(config, level), H = LevelHeights.wallHeight(config, level), start = phaseOf(level) + share * (level ? 0.22 : 0.05);
+      PlanGeometry.columnParts({ ...c, size: finite(c.size, 0.3) }).forEach(r => {
+        const geometry = new T.BoxGeometry(r.w, H, r.d);
+        geometry.translate(0, H / 2, 0);
+        const m = mesh(geometry, smoothMat);
+        m.position.set(r.x, y0, r.z);
+        part(m, STAGE.walls, start, start + share * 0.6, grow(H));
+      });
     });
     levels.filter(level => level > 0).forEach(level => {
       const y = LevelHeights.floorElevation(config, level) - 0.18, at = phaseOf(level);
@@ -335,7 +336,10 @@ const BuildShowModel = (() => {
           const leaves = Math.max(1, Math.round(op.w / 0.8));
           for (let i = 1; i < leaves; i++) add(f * 0.8, op.h, depth * 0.8, -op.w / 2 + op.w * i / leaves, 0, frameMat);
           add(op.w - f, op.h - f, 0.02, 0, 0, glassMat, false);
-        } else add(op.w - f * 2, op.h - f, 0.05, 0, -f / 2, doorMat);
+        } else {
+          const n = op.fold ? 6 : Number(op.leaves) === 2 ? 2 : 1, W = (op.w - f * 2) / n;
+          for (let i = 0; i < n; i++) add(W - (n > 1 ? 0.01 : 0), op.h - f, 0.05, (i - (n - 1) / 2) * W, -f / 2, doorMat);
+        }
         root.add(group);
         const at = 0.02 + 0.72 * (levels.indexOf(levelOf(w)) + sweep(x, z)) / levels.length;
         part(group, STAGE.openings, at, at + 0.2, pop);

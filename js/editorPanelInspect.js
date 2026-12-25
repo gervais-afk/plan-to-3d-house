@@ -321,7 +321,7 @@ const EditorPanelInspect = (() => {
         form('Trémie d’escalier', s.obj, [
           { key: 'name', label: 'Nom' },
           { key: 'stairType', label: 'Type d’escalier', type: 'select', get: o => o.stairType || 'return',
-            options: { return: 'À retour (deux volées, palier)', straight: 'Droit (une volée)', quarter: 'Quart tournant (palier d’angle)', winder: 'Quart tournant balancé (marches dansantes)', helical: 'Hélicoïdal (poteau central)' } },
+            options: { return: 'À retour (deux volées, palier)', returnWinder: 'À retour, marches tournantes', straight: 'Droit (une volée)', quarter: 'Quart tournant (palier d’angle)', winder: 'Quart tournant balancé (marches dansantes)', helical: 'Hélicoïdal (poteau central)' } },
           { key: 'dir', label: 'Sens de montée', type: 'select', get: o => o.dir || '-x',
             options: { '-x': '← vers l’ouest (−X)', '+x': '→ vers l’est (+X)', '-z': '↑ vers le nord (−Z)', '+z': '↓ vers le sud (+Z)' } },
           { key: 'xMin', label: 'X min (m)', type: 'number', step: 0.05 },

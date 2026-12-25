@@ -844,6 +844,7 @@ const IfcImport = (() => {
       STRAIGHT_RUN_STAIR: 'straight',
       HALF_TURN_STAIR: 'return',
       QUARTER_TURN_STAIR: 'quarter',
+      HALF_WINDING_STAIR: 'returnWinder',
       QUARTER_WINDING_STAIR: 'winder',
       SPIRAL_STAIR: 'helical'
     };

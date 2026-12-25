@@ -341,7 +341,9 @@ class HouseScene {
 
     const roughness = { parquet: 0.34, tiles: 0.18, stone: 0.8, concrete: 0.7 };
 
-    HOUSE_DATA.rooms.forEach(room => {
+    // Une cage d'escalier sans nom sur le plan n'est pas une pièce : son sol manquerait et montrerait la pelouse.
+    const underStairs = PlanGeometry.unnamedStairFloors(HOUSE_DATA);
+    [...HOUSE_DATA.rooms, ...underStairs].forEach(room => {
       const levelY = this.levelOffset(room.level);
       const b = room.bounds;
       const w = b.xMax - b.xMin;
@@ -417,7 +419,7 @@ class HouseScene {
       this.scene.add(mesh);
       return mesh;
     };
-    const ground = PlanGeometry.region(rooms.filter(room => !(levelOf(room) > 0)).map(PlanGeometry.roomPolygon));
+    const ground = PlanGeometry.region([...rooms, ...underStairs].filter(room => !(levelOf(room) > 0)).map(PlanGeometry.roomPolygon));
     if (ground.length) {
       const mesh = plate(ground, 0.16, foundationMat);
       mesh.position.set(0, -0.2, 0); mesh.visible = false;
@@ -750,6 +752,11 @@ class HouseScene {
     (HOUSE_DATA.columns || []).forEach(c => {
       const H = LevelHeights.wallHeight(HOUSE_DATA.config, c.level);
       const baseH = 0.15, capH = 0.15, levelY = this.levelOffset(c.level);
+      const parts = PlanGeometry.columnParts(c);
+      if (parts.length > 1) { // poteau jumelé : deux montants droits, sans base ni chapiteau
+        parts.forEach(r => this.addElevated(new THREE.BoxGeometry(r.w, H, r.d), this.columnMaterial, r.x, r.z, levelY, H));
+        return;
+      }
       this.addElevated(new THREE.BoxGeometry(c.base, baseH, c.base), this.columnMaterial, c.x, c.z, levelY, baseH);
       this.addElevated(new THREE.BoxGeometry(c.size, H - baseH - capH, c.size), this.columnMaterial, c.x, c.z, levelY + baseH, H - baseH - capH);
       this.addElevated(new THREE.BoxGeometry(c.capital, capH, c.capital), this.columnMaterial, c.x, c.z, levelY + H - capH, capH);
@@ -1000,7 +1007,7 @@ class HouseScene {
       if (length < 0.05) return;
       const ux = dx / length, uz = dz / length, nx = -uz, nz = ux;
 
-      (w.openings || []).filter(op => op.type === 'door').forEach(op => {
+      (w.openings || []).filter(op => op.type === 'door').forEach(opening => PlanGeometry.doorPanels(opening).forEach(op => {
         const pose = geometry?.leafPose(w, op);
         if (!pose) return;
         const hLeaf = Math.max(0.5, pose.height - 0.02);
@@ -1033,11 +1040,11 @@ class HouseScene {
           item: { name: 'Porte battante', level: w.level, decor: true },
           isDoorPivot: true,
           hinge: { ...hinge },
-          opening: op
+          opening
         };
         this.scene.add(pivot);
         this.furnitureMeshes.push(pivot);
-      });
+      }));
     });
   }
 
@@ -1062,7 +1069,7 @@ class HouseScene {
       const levelY = this.levelOffset(w.level) + 0.03;
       const dx = w.to[0] - w.from[0], dz = w.to[1] - w.from[1], length = Math.hypot(dx, dz) || 1;
       const ux = dx / length, uz = dz / length, nx = -uz, nz = ux;
-      (w.openings || []).filter(op => op.type === 'door').forEach(op => {
+      (w.openings || []).filter(op => op.type === 'door').flatMap(PlanGeometry.doorPanels).forEach(op => {
         const hingeEnd = op.hinge === 'end', sign = hingeEnd ? -1 : 1, side = op.side || 1;
         const hx = hingeEnd ? op.at + op.w / 2 : op.at - op.w / 2;
         const hxw = w.from[0] + ux * hx, hzw = w.from[1] + uz * hx;
@@ -1469,9 +1476,8 @@ class HouseScene {
     const pieces = PlanGeometry.wallPieces(HOUSE_DATA.walls);
     const outlines = (HOUSE_DATA.walls || []).flatMap((w, i) => (Number(w.level) || 0) === level && w.length
       ? PlanGeometry.wallSolids(w, pieces[i], H).filter(s => s.y < cut && s.y + s.height > cut).map(s => PlanGeometry.spanFootprint(w, s.span)) : []);
-    (HOUSE_DATA.columns || []).filter(c => (Number(c.level) || 0) === level).forEach(({ x, z, size }) => {
-      const h = size / 2;
-      outlines.push([[x - h, z - h], [x + h, z - h], [x + h, z + h], [x - h, z + h]]);
+    (HOUSE_DATA.columns || []).filter(c => (Number(c.level) || 0) === level).flatMap(PlanGeometry.columnParts).forEach(({ x, z, w, d }) => {
+      outlines.push([[x - w / 2, z - d / 2], [x + w / 2, z - d / 2], [x + w / 2, z + d / 2], [x - w / 2, z + d / 2]]);
     });
     const parts = PlanGeometry.region(outlines);
     if (!parts.length) return null;
